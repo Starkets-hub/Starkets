@@ -360,11 +360,18 @@ contract StockPathGateTest is StarkgateFork {
         assertEq(payload[2], _shortStringFelt(IERC20(t.l1).symbol()), "deploy payload symbol felt");
         assertEq(payload[3], 18, "deploy payload decimals");
 
+        _logMaxTotalBalance(t);
         s.ok = true;
         s.text = "OK";
         if (bytes(name).length > 31) {
             s.note = string.concat("L2 name truncated ", vm.toString(bytes(name).length), "->31 bytes by safeToFelt");
         }
+    }
+
+    /// StarkGate governance can cap the total balance the bridge accepts per token; record it at the fork block.
+    function _logMaxTotalBalance(Ticker memory t) internal view {
+        uint256 cap = IStarknetTokenBridge(bridge).getMaxTotalBalance(t.l1);
+        console2.log(string.concat(t.symbol, " StarkGate max total balance ", vm.toString(cap)));
     }
 
     function _deposit(Ticker memory t, address user) internal returns (Step memory s) {
