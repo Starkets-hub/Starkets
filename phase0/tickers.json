@@ -1,0 +1,7 @@
+[
+  { "symbol": "SPYon", "underlying": "SPY", "l1": "0xFeDC5f4a6c38211c1338aa411018DFAf26612c08" },
+  { "symbol": "NVDAon", "underlying": "NVDA", "l1": "0x2D1F7226Bd1F780AF6B9A49DCC0aE00E8Df4bDEE" },
+  { "symbol": "TSLAon", "underlying": "TSLA", "l1": "0xf6b1117ec07684D3958caD8BEb1b302bfD21103f" },
+  { "symbol": "AAPLon", "underlying": "AAPL", "l1": "0x14c3abF95Cb9C93a8b82C1CdCB76D72Cb87b2d4c" },
+  { "symbol": "COINon", "underlying": "COIN", "l1": "0xF042cfa86cf1D598a75Bdb55c3507a1F39f9493b" }
+]
