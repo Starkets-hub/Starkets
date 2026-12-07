@@ -71,9 +71,7 @@ contract StockPathGateTest is StarkgateFork {
     function test_enroll_SPYon() public {
         Ticker memory t = _ticker("SPYon");
         assertEq(bytes(IERC20(t.l1).name()).length, 33, "SPYon name length changed");
-        Step memory e = _enroll(t);
-        assertTrue(e.ok, "SPYon enrollment expected to succeed with a truncated name");
-        console2.log(string.concat("SPYon ENROLL ", e.text, _suffix(e.note)));
+        _logAndRequire(_stepPrefix("SPYon", "ENROLL"), _enroll(t));
     }
 
     function test_enroll_NVDAon() public { _testEnroll("NVDAon"); }
@@ -99,7 +97,10 @@ contract StockPathGateTest is StarkgateFork {
     function test_release_AAPLon() public { _testRelease("AAPLon"); }
     function test_release_COINon() public { _testRelease("COINon"); }
 
-    /// Runs every step for every ticker from a clean fork state and prints one line per ticker.
+    /// Reporter for Task 4: runs every step for every ticker from a clean fork state and prints one
+    /// line per ticker. Unlike the per-ticker tests it does not fail on an attributed REVERT or SKIPPED
+    /// result (those are the line's content); it still fails on an unattributed revert or a broken
+    /// post-condition. Use the per-ticker tests for the pass/fail gate.
     function test_summary() public {
         Ticker[] memory all = _tickers();
         string[] memory lines = new string[](all.length);
@@ -159,47 +160,41 @@ contract StockPathGateTest is StarkgateFork {
         assertEq(s.text, "REVERT Ondo compliance: UserBlocked()");
     }
 
+    // Per-ticker tests are the gate: every step they depend on must be OK, and a failure carries
+    // the step's attributed result (REVERT <origin>: <reason>) as its message.
+
     function _testEnroll(string memory symbol) internal {
-        Step memory e = _enroll(_ticker(symbol));
-        console2.log(string.concat(symbol, " ENROLL ", e.text, _suffix(e.note)));
+        _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(_ticker(symbol)));
     }
 
     function _testDepositHolder(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
-        Step memory e = _enroll(t);
-        if (!e.ok) {
-            console2.log(string.concat(symbol, " DEPOSIT_HOLDER SKIPPED (enroll: ", e.text, ")"));
-            return;
-        }
-        Step memory d = _deposit(t, _holder(symbol));
-        console2.log(string.concat(symbol, " DEPOSIT_HOLDER ", d.text, _suffix(d.note)));
+        _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _logAndRequire(_stepPrefix(symbol, "DEPOSIT_HOLDER"), _deposit(t, _holder(symbol)));
     }
 
     function _testDepositFresh(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
-        Step memory e = _enroll(t);
-        if (!e.ok) {
-            console2.log(string.concat(symbol, " DEPOSIT_FRESH SKIPPED (enroll: ", e.text, ")"));
-            return;
-        }
-        Step memory d = _deposit(t, _freshFunded(t));
-        console2.log(string.concat(symbol, " DEPOSIT_FRESH ", d.text, _suffix(d.note)));
+        _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _logAndRequire(_stepPrefix(symbol, "DEPOSIT_FRESH"), _deposit(t, _freshFunded(t)));
     }
 
     function _testRelease(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
-        Step memory e = _enroll(t);
-        if (!e.ok) {
-            console2.log(string.concat(symbol, " RELEASE SKIPPED (enroll: ", e.text, ")"));
-            return;
-        }
-        Step memory d = _deposit(t, _freshFunded(t));
-        if (!d.ok) {
-            console2.log(string.concat(symbol, " RELEASE SKIPPED (deposit: ", d.text, ")"));
-            return;
-        }
-        Step memory r = _release(t);
-        console2.log(string.concat(symbol, " RELEASE ", r.text, _suffix(r.note)));
+        _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _logAndRequire(_stepPrefix(symbol, "DEPOSIT_FRESH"), _deposit(t, _freshFunded(t)));
+        _logAndRequire(_stepPrefix(symbol, "RELEASE"), _release(t));
+    }
+
+    function _stepPrefix(string memory symbol, string memory step) internal pure returns (string memory) {
+        return string.concat(symbol, " ", step, " ");
+    }
+
+    /// Logs "<SYM> <STEP> <result> (<note>)" and fails the test with that line unless the step is OK.
+    function _logAndRequire(string memory prefix, Step memory step) internal pure {
+        string memory line = string.concat(prefix, step.text, _suffix(step.note));
+        console2.log(line);
+        assertTrue(step.ok, line);
     }
 
     function _runTicker(Ticker memory t) internal returns (string memory) {
