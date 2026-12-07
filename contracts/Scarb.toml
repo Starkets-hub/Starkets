@@ -1,0 +1,28 @@
+[package]
+name = "starkets"
+version = "0.1.0"
+edition = "2024_07"
+
+[dependencies]
+starknet = "2.22.0"
+openzeppelin = "4.0.1"
+
+[dev-dependencies]
+snforge_std = "0.65.0"
+
+[[target.starknet-contract]]
+sierra = true
+casm = true
+
+[tool.scarb]
+allow-prebuilt-plugins = ["snforge_std"]
+
+[scripts]
+test = "snforge test"
+
+# Mainnet fork used by the integration tests against the real Ekubo contracts.
+# Public endpoint, no API key. State is pinned to block 19145000 (2026-12-08).
+[[tool.snforge.fork]]
+name = "MAINNET"
+url = "https://starknet-rpc.publicnode.com"
+block_id.number = "19145000"
