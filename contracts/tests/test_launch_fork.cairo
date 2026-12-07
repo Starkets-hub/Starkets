@@ -23,7 +23,7 @@ use starkets::math::fees::tax_bps_to_pool_fee;
 use starkets::math::ticks;
 use starknet::ContractAddress;
 use super::fork_utils::{
-    CORE, ETH, FEE_ROUTER, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, TRADE_ROUTER, USDC,
+    CORE, ETH, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, TRADE_ROUTER, USDC,
     USDC_START_TICK, buy, deploy_stack, fund, sell,
 };
 
@@ -64,7 +64,7 @@ fn params(quote: ContractAddress, salt: felt252) -> LaunchParams {
 }
 
 fn exempt(stack: Stack) -> Array<ContractAddress> {
-    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, TRADE_ROUTER(), FEE_ROUTER()]
+    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, TRADE_ROUTER(), stack.fee_router]
 }
 
 /// Address the Launcher's `deploy_syscall` gives the token for `creator` and `p`, at `NOW`.

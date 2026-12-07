@@ -10,7 +10,7 @@ use starkets::ekubo::{
     IClearDispatcher, IClearDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait, PoolKey,
     RouteNode, TokenAmount, i129,
 };
-use starkets::interfaces::QuoteConfig;
+use starkets::interfaces::{IFeeRouterDispatcher, IFeeRouterDispatcherTrait, QuoteConfig};
 use starknet::{ClassHash, ContractAddress};
 
 fn addr(value: felt252) -> ContractAddress {
@@ -75,12 +75,8 @@ pub fn fund(token: ContractAddress, to: ContractAddress, amount: u256) {
     store(token, slot, array![amount.low.into(), amount.high.into()].span());
 }
 
-// Placeholders until the FeeRouter and TradeRouter exist. The Launcher only uses them as
-// guard-exempt addresses and as the token's trade router.
-pub fn FEE_ROUTER() -> ContractAddress {
-    addr('FEE_ROUTER')
-}
-
+// Placeholder until the TradeRouter exists. The Launcher only uses it as a guard-exempt
+// address and as the token's trade router.
 pub fn TRADE_ROUTER() -> ContractAddress {
     addr('TRADE_ROUTER')
 }
@@ -88,6 +84,27 @@ pub fn TRADE_ROUTER() -> ContractAddress {
 pub fn REGISTRY_OWNER() -> ContractAddress {
     addr('REGISTRY_OWNER')
 }
+
+// FeeRouter roles.
+pub fn FEE_OWNER() -> ContractAddress {
+    addr('FEE_OWNER')
+}
+
+pub fn TREASURY() -> ContractAddress {
+    addr('TREASURY')
+}
+
+pub fn GROWTH() -> ContractAddress {
+    addr('GROWTH')
+}
+
+pub fn KEEPER() -> ContractAddress {
+    addr('KEEPER')
+}
+
+// Treasury inflow at which the FeeRouter moves to stage 2: 10,000 USDC, small enough to
+// cross in a test. The production default is 50,000 USDC (spec section 5.3).
+pub const STAGE_THRESHOLD_USDC: u256 = 10_000 * 1_000_000;
 
 // Meme-as-token0 start ticks for a $4,500 opening FDV, from `scripts/start_ticks.py`.
 // USD prices are read from Ekubo pools at the fork block (fee 0.05%, tick spacing 1000),
@@ -107,6 +124,7 @@ pub const USDC_START_TICK: i129 = i129 { mag: 39942474, sign: true };
 #[derive(Copy, Drop)]
 pub struct Stack {
     pub launcher: ContractAddress,
+    pub fee_router: ContractAddress,
     pub registry: ContractAddress,
     pub token_class: ClassHash,
 }
@@ -115,8 +133,24 @@ fn live_quote(start_tick: i129) -> QuoteConfig {
     QuoteConfig { start_tick, is_stock: false, enabled: true }
 }
 
+/// Deploys a FeeRouter paying native USDC to `TREASURY` and `GROWTH`, swapping through
+/// the mainnet Ekubo Router, with `STAGE_THRESHOLD_USDC`. No launcher is set.
+pub fn deploy_fee_router() -> ContractAddress {
+    let mut calldata = array![];
+    FEE_OWNER().serialize(ref calldata);
+    USDC().serialize(ref calldata);
+    TREASURY().serialize(ref calldata);
+    GROWTH().serialize(ref calldata);
+    STAGE_THRESHOLD_USDC.serialize(ref calldata);
+    KEEPER().serialize(ref calldata);
+    ROUTER().serialize(ref calldata);
+    let (fee_router, _) = declare("FeeRouter").unwrap().contract_class().deploy(@calldata).unwrap();
+    fee_router
+}
+
 /// Declares the LaunchToken class, deploys the QuoteRegistry with STRK, USDC and ETH
-/// enabled, and deploys the Launcher against the mainnet Ekubo contracts.
+/// enabled, deploys the FeeRouter, deploys the Launcher against the mainnet Ekubo
+/// contracts and registers it with the FeeRouter.
 pub fn deploy_stack() -> Stack {
     let token_class = *declare("LaunchToken").unwrap().contract_class().class_hash;
 
@@ -133,17 +167,23 @@ pub fn deploy_stack() -> Stack {
         .deploy(@calldata)
         .unwrap();
 
+    let fee_router = deploy_fee_router();
+
     let mut calldata = array![];
     token_class.serialize(ref calldata);
     registry.serialize(ref calldata);
-    FEE_ROUTER().serialize(ref calldata);
+    fee_router.serialize(ref calldata);
     TRADE_ROUTER().serialize(ref calldata);
     CORE().serialize(ref calldata);
     POSITIONS().serialize(ref calldata);
     ROUTER().serialize(ref calldata);
     let (launcher, _) = declare("Launcher").unwrap().contract_class().deploy(@calldata).unwrap();
 
-    Stack { launcher, registry, token_class }
+    start_cheat_caller_address(fee_router, FEE_OWNER());
+    IFeeRouterDispatcher { contract_address: fee_router }.set_launcher(launcher);
+    stop_cheat_caller_address(fee_router);
+
+    Stack { launcher, fee_router, registry, token_class }
 }
 
 /// Swaps an exact `amount` of `token_in` for `token_out` through the Ekubo Router, the
