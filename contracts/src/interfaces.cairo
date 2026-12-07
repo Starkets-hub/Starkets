@@ -1,7 +1,7 @@
 //! External interfaces of the Starkets contracts.
 
 use starknet::ContractAddress;
-use crate::ekubo::{Bounds, PoolKey, i129};
+use crate::ekubo::{Bounds, PoolKey, RouteNode, i129};
 
 /// Launch token surface beyond standard ERC20 and ERC20 metadata.
 #[starknet::interface]
@@ -101,4 +101,73 @@ pub trait ILauncher<TContractState> {
     /// Launch record of `token`. Panics with `'UNKNOWN_TOKEN'` for a token this launcher did
     /// not deploy.
     fn info(self: @TContractState, token: ContractAddress) -> LaunchInfo;
+}
+
+/// Receives the protocol and creator-buyback shares of trading fees and turns them into
+/// USDC paid to treasury and growth, and into burns of creator tokens and the platform
+/// token. Funds are tracked by pending counters only; tokens sent to the contract any other
+/// way are never spent. No function sends a token to an address chosen by its caller.
+#[starknet::interface]
+pub trait IFeeRouter<TContractState> {
+    /// Owner only, once (`'ALREADY_SET'`). The only address allowed to call `notify`.
+    fn set_launcher(ref self: TContractState, launcher: ContractAddress);
+    /// Owner only, once (`'ALREADY_SET'`). Protocol fees of this token's own pools buy it
+    /// back, and so does the buyback share of every USDC split.
+    fn set_platform_token(ref self: TContractState, token: ContractAddress);
+    /// Owner only. Replaces the address allowed to run the swap functions.
+    fn set_keeper(ref self: TContractState, keeper: ContractAddress);
+    /// Launcher only (`'ONLY_LAUNCHER'`). Credits fees the Launcher has already transferred
+    /// to this contract: `creator_buyback_quote` to the creator buyback of `meme`, and
+    /// `protocol_quote` to the platform buyback (on the platform token's own pools), to the
+    /// unsplit USDC (USDC pools) or to the pending protocol share of `quote`.
+    fn notify(
+        ref self: TContractState,
+        meme: ContractAddress,
+        quote: ContractAddress,
+        creator_buyback_quote: u256,
+        protocol_quote: u256,
+    );
+    /// Callable by anyone. Splits all unsplit USDC with the stage in force at the start of
+    /// the call: pays treasury and growth, and adds the buyback part to the platform
+    /// buyback of USDC. Advances to stage 2, for good, once the cumulative treasury inflow
+    /// reaches the threshold. Does nothing when there is nothing to split.
+    fn split_usdc(ref self: TContractState);
+    /// Keeper only. Swaps the whole pending protocol share of `quote` to USDC along `route`
+    /// and adds the output to the unsplit USDC. Unspent input stays pending.
+    fn convert_protocol(
+        ref self: TContractState,
+        quote: ContractAddress,
+        route: Array<RouteNode>,
+        min_usdc_out: u256,
+    );
+    /// Keeper only. Swaps the whole pending creator buyback of (`meme`, `quote`) to `meme`
+    /// along `route` and burns the output. Unspent input stays pending.
+    fn execute_creator_buyback(
+        ref self: TContractState,
+        meme: ContractAddress,
+        quote: ContractAddress,
+        route: Array<RouteNode>,
+        min_out: u256,
+    );
+    /// Keeper only. Swaps the whole pending platform buyback of `token_in` to the platform
+    /// token along `route` and burns the output. Unspent input stays pending.
+    fn execute_platform_buyback(
+        ref self: TContractState, token_in: ContractAddress, route: Array<RouteNode>, min_out: u256,
+    );
+    /// 1 until the treasury inflow threshold is reached, then 2.
+    fn stage(self: @TContractState) -> u8;
+    /// USDC paid to treasury by `split_usdc` so far.
+    fn treasury_inflow_usdc(self: @TContractState) -> u256;
+    /// USDC waiting for `split_usdc`.
+    fn unsplit_usdc(self: @TContractState) -> u256;
+    fn pending_protocol(self: @TContractState, quote: ContractAddress) -> u256;
+    fn pending_creator_buyback(
+        self: @TContractState, meme: ContractAddress, quote: ContractAddress,
+    ) -> u256;
+    fn pending_platform_buyback(self: @TContractState, token: ContractAddress) -> u256;
+    /// Zero until set.
+    fn launcher(self: @TContractState) -> ContractAddress;
+    /// Zero until set.
+    fn platform_token(self: @TContractState) -> ContractAddress;
+    fn keeper(self: @TContractState) -> ContractAddress;
 }
