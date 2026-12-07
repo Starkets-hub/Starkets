@@ -29,6 +29,7 @@ pub mod FeeRouter {
     };
     use crate::interfaces::{IFeeRouter, ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait};
     use crate::math::fees::split_protocol_usdc;
+    use crate::route::assert_route;
 
     component!(path: OwnableComponent, storage: ownable, event: OwnableEvent);
 
@@ -46,7 +47,6 @@ pub mod FeeRouter {
         pub const NOTHING_PENDING: felt252 = 'NOTHING_PENDING';
         pub const NO_PLATFORM_TOKEN: felt252 = 'NO_PLATFORM_TOKEN';
         pub const ALREADY_USDC: felt252 = 'ALREADY_USDC';
-        pub const BAD_ROUTE: felt252 = 'BAD_ROUTE';
         pub const AMOUNT_TOO_LARGE: felt252 = 'AMOUNT_TOO_LARGE';
         pub const TRANSFER_FAILED: felt252 = 'TRANSFER_FAILED';
     }
@@ -418,24 +418,6 @@ pub mod FeeRouter {
             }
             self.emit(BuybackBurned { token, token_in, amount_in, burned });
         }
-    }
-
-    /// Asserts that `route` is a non-empty chain of pools leading from `token_in` to
-    /// `token_out`, hop by hop, the way Ekubo walks an exact-input route.
-    fn assert_route(route: Span<RouteNode>, token_in: ContractAddress, token_out: ContractAddress) {
-        assert(route.len() > 0 && token_in != token_out, Errors::BAD_ROUTE);
-        let mut current = token_in;
-        for node in route {
-            let key = *node.pool_key;
-            current =
-                if current == key.token0 {
-                    key.token1
-                } else {
-                    assert(current == key.token1, Errors::BAD_ROUTE);
-                    key.token0
-                };
-        }
-        assert(current == token_out, Errors::BAD_ROUTE);
     }
 
     /// Input actually spent. A refund above `amount` (stray Router balance) means none.
