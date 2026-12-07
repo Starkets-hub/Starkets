@@ -505,7 +505,7 @@ Guiding rules:
 - A platform token with automatic buyback & burn from volume.
 - Bot-grade trading built into the website. No Telegram bot.
 - An Agent Kit (SDK, MCP, skill, API) for users' own AI agents.
-- Engineering: micro commits under the brand identity only.
+- Engineering: micro commits under the brand identity only, with no other authors or trailers.
 
 **My calls (owner to confirm)**
 - Two-stage protocol split (40/35/25, then 60/20/20 after a $50K treasury threshold).
