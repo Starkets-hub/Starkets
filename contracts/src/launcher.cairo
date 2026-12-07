@@ -181,6 +181,8 @@ pub mod Launcher {
             // contract and clears unused tokens back to it.
             let meme = IERC20Dispatcher { contract_address: token };
             meme.transfer(positions, TOTAL_SUPPLY);
+            // The quote cleared back is only what Positions held before this call (the
+            // position takes none); it stays in this contract.
             let (position_id, _, cleared0, cleared1) = IPositionsDispatcher {
                 contract_address: positions,
             }
