@@ -45,5 +45,6 @@ Ondo's transfer hook checks a pause flag, then a compliance contract that holds 
 - Ondo compliance is a blocklist plus a sanctions list that Ondo controls. If the bridge escrow were blocklisted, deposits and releases would stop for every ticker at once. The control tests show this failure.
 - Ondo can pause per token or globally.
 - Issuers can act on the escrow balance.
+- StarkGate governance can deactivate or block a token, set a maximum total balance, and enable withdrawal limits. At block 26580128 `getMaxTotalBalance` returns the `uint256` maximum for all five tokens after enrollment, so no cap is set.
 
 Containment is covered in spec section 6.4 and is not redesigned here.
