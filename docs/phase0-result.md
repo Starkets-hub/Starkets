@@ -1,6 +1,6 @@
 # Phase 0 result: stock path gate
 
-**Verdict: GO, proven on a mainnet fork, Ethereum side.** Ondo Global Markets (GM) stock tokens can be enrolled on StarkGate, deposited from a holder and from a fresh address, and released from the bridge escrow, for all five candidate tickers.
+**Verdict: GO, proven on a mainnet fork, Ethereum side.** Ondo Global Markets (GM) stock tokens can be enrolled on StarkGate, deposited from a holder and from a fresh address, and paid out of the bridge escrow in a simulated release (a token transfer with the bridge as sender), for all five candidate tickers.
 
 Decision rule: at least one ticker is GO, so Plan 1 proceeds as written.
 
@@ -21,7 +21,7 @@ Decision rule: at least one ticker is GO, so Plan 1 proceeds as written.
 | AAPLon | `0x14c3abF95Cb9C93a8b82C1CdCB76D72Cb87b2d4c` | 18 dec, not enrolled, not paused, name <= 31 | OK | OK | OK | OK | **GO** |
 | COINon | `0xF042cfa86cf1D598a75Bdb55c3507a1F39f9493b` | 18 dec, not enrolled, not paused, name <= 31 | OK | OK | OK | OK | **GO** |
 
-All five are beacon proxies sharing one beacon, with one shared pause manager. No ticker needed status forcing: the registry reports the bridge as Pending after enrollment, and Pending is a servicing status, so deposits succeed without intervention. No ticker is `GO*`.
+All five are beacon proxies sharing one beacon, with one shared pause manager. No ticker needed status forcing: the bridge reports the token as Pending after enrollment, and Pending is a servicing status, so deposits succeed without intervention. No ticker is `GO*`.
 
 **SPYon.** Its name, "SPDR S&P 500 ETF (Ondo Tokenized)", is 33 bytes. The deployed bridge's `safeToFelt` truncates to 31 bytes instead of reverting, so enrollment succeeds and the Starknet token name is cut to "SPDR S&P 500 ETF (Ondo Tokenize". The app should show the full name from its own metadata.
 
@@ -31,7 +31,7 @@ SPY, NVDA, TSLA, AAPL, COIN (all five, at the five-ticker limit).
 
 ## Why Ondo compliance does not block the bridge
 
-Ondo's transfer hook checks a pause flag, then a compliance contract that holds a blocklist and a sanctions list. It is a deny list, not an allowlist, so the bridge escrow and fresh addresses pass by default. Control tests in `StockPathGate.t.sol` mock each failure and confirm it is attributed correctly: an unenrolled token (`TOKEN_NOT_SERVICED`), a paused token, and a blocklisted bridge on both deposit and release.
+Ondo's transfer hook checks a pause flag, then a compliance contract that holds a blocklist and a sanctions list. It is a deny list, not an allowlist, so the bridge escrow and fresh addresses pass by default. Control tests in `StockPathGate.t.sol` confirm each failure is attributed correctly. The unenrolled-token control (`TOKEN_NOT_SERVICED`) is real, with no mocking. The paused-token and blocklisted-bridge controls (the latter on both deposit and release) are mocked, since neither state exists on the fork.
 
 ## Not proven
 
