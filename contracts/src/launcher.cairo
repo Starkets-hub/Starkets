@@ -22,8 +22,9 @@ pub mod Launcher {
         get_contract_address,
     };
     use crate::constants::{
-        BPS_DENOMINATOR, DEV_BUY_MAX_OUT, LAUNCH_MAX_RETURNED, MAX_SQRT_RATIO, MIN_SQRT_RATIO,
-        NAME_MAX_BYTES, SYMBOL_MAX_BYTES, TICK_SPACING, TOTAL_SUPPLY, is_guard_option,
+        BPS_DENOMINATOR, DEV_BUY_MAX_OUT, GRAD_CONFIRM_SECONDS, LAUNCH_MAX_RETURNED, MAX_SQRT_RATIO,
+        MIN_SQRT_RATIO, NAME_MAX_BYTES, SYMBOL_MAX_BYTES, TICK_SPACING, TOTAL_SUPPLY,
+        is_guard_option,
     };
     use crate::ekubo::{
         IClearDispatcher, IClearDispatcherTrait, ICoreDispatcher, ICoreDispatcherTrait,
@@ -69,6 +70,9 @@ pub mod Launcher {
     pub enum Event {
         TokenLaunched: TokenLaunched,
         FeesCollected: FeesCollected,
+        GradArmed: GradArmed,
+        GradReset: GradReset,
+        Graduated: Graduated,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -93,6 +97,29 @@ pub mod Launcher {
         #[key]
         pub token: ContractAddress,
         pub split: FeeSplit,
+    }
+
+    /// The price first sat beyond the graduation threshold; the confirmation timer started.
+    #[derive(Drop, starknet::Event)]
+    pub struct GradArmed {
+        #[key]
+        pub token: ContractAddress,
+        pub at: u64,
+    }
+
+    /// The price fell back under the threshold before confirmation; the timer was cleared.
+    #[derive(Drop, starknet::Event)]
+    pub struct GradReset {
+        #[key]
+        pub token: ContractAddress,
+    }
+
+    /// The price held beyond the threshold for the confirmation period. Emitted once.
+    #[derive(Drop, starknet::Event)]
+    pub struct Graduated {
+        #[key]
+        pub token: ContractAddress,
+        pub at: u64,
     }
 
     /// Every address is fixed for the life of the contract.
@@ -334,6 +361,39 @@ pub mod Launcher {
 
             self.emit(FeesCollected { token, split });
             split
+        }
+
+        fn poke_graduation(ref self: ContractState, token: ContractAddress) -> bool {
+            let mut info = self.info(token);
+            if info.graduated {
+                return true;
+            }
+            let tick = ICoreDispatcher { contract_address: self.ekubo_core.read() }
+                .get_pool_price(info.pool_key)
+                .tick;
+            if !ticks::graduated_tick_reached(tick, info.initial_tick, info.meme_is_token0) {
+                // A dip restarts the confirmation; storage is written only if a timer ran.
+                if info.grad_first_seen != 0 {
+                    info.grad_first_seen = 0;
+                    self.infos.write(token, info);
+                    self.emit(GradReset { token });
+                }
+                return false;
+            }
+            let now = get_block_timestamp();
+            if info.grad_first_seen == 0 {
+                info.grad_first_seen = now;
+                self.infos.write(token, info);
+                self.emit(GradArmed { token, at: now });
+                return false;
+            }
+            if now - info.grad_first_seen < GRAD_CONFIRM_SECONDS {
+                return false;
+            }
+            info.graduated = true;
+            self.infos.write(token, info);
+            self.emit(Graduated { token, at: now });
+            true
         }
     }
 

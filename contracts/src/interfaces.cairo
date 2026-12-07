@@ -108,6 +108,15 @@ pub trait ILauncher<TContractState> {
     /// FeeRouter. Returns the split; all zero when no fees have accrued. Panics with
     /// `'UNKNOWN_TOKEN'` for a token this launcher did not deploy.
     fn collect(ref self: TContractState, token: ContractAddress) -> FeeSplit;
+    /// Callable by anyone. Advances the graduation check of `token` and returns whether it
+    /// has graduated. The check passes when the pool tick sits `GRAD_TICK_DELTA` ticks
+    /// beyond the launch tick in the meme-raising direction (a 17x price). The first poke
+    /// that sees it records the time; a later poke at least `GRAD_CONFIRM_SECONDS` after
+    /// that, with the tick still beyond the threshold, sets the permanent `graduated` flag.
+    /// A poke below the threshold clears a recorded time. Graduation is a milestone only:
+    /// it moves no funds and changes no pool or position. Panics with `'UNKNOWN_TOKEN'` for
+    /// a token this launcher did not deploy.
+    fn poke_graduation(ref self: TContractState, token: ContractAddress) -> bool;
 }
 
 /// Receives the protocol and creator-buyback shares of trading fees and turns them into
