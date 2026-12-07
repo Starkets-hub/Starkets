@@ -188,6 +188,29 @@ contract StockPathGateTest is StarkgateFork {
         ), "already-enrolled line");
     }
 
+    /// Controls: a per-token pause and a global pause each turn the deposit steps into a PAUSED skip.
+    function test_control_pauseStates() public {
+        Ticker memory t = _ticker("NVDAon");
+        address pm = IGMToken(t.l1).tokenPauseManager();
+        string memory expected = string.concat(
+            "NVDAon | ENROLL OK | DEPOSIT_HOLDER SKIPPED (PAUSED at block 26580128)",
+            " | DEPOSIT_FRESH SKIPPED (PAUSED at block 26580128) | RELEASE SKIPPED (PAUSED at block 26580128)"
+        );
+
+        vm.mockCall(pm, abi.encodeCall(ITokenPauseManager.isTokenPaused, (t.l1)), abi.encode(true));
+        assertEq(_pausedLine(t), "NVDAon PAUSED at block 26580128");
+        string memory line = _runTicker(t);
+        console2.log(string.concat("control token paused -> ", line));
+        assertEq(line, expected);
+        vm.clearMockedCalls();
+
+        vm.mockCall(pm, abi.encodeCall(ITokenPauseManager.allTokensPaused, ()), abi.encode(true));
+        assertEq(_pausedLine(t), "NVDAon PAUSED at block 26580128");
+        line = _runTicker(t);
+        console2.log(string.concat("control all tokens paused -> ", line));
+        assertEq(line, expected);
+    }
+
     function _testEnroll(string memory symbol) internal {
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(_ticker(symbol)));
     }
@@ -195,24 +218,42 @@ contract StockPathGateTest is StarkgateFork {
     function _testDepositHolder(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _skipIfPaused(t);
         _logAndRequire(_stepPrefix(symbol, "DEPOSIT_HOLDER"), _deposit(t, _holder(symbol)));
     }
 
     function _testDepositFresh(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _skipIfPaused(t);
         _logAndRequire(_stepPrefix(symbol, "DEPOSIT_FRESH"), _deposit(t, _freshFunded(t)));
     }
 
     function _testRelease(string memory symbol) internal {
         Ticker memory t = _ticker(symbol);
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(t));
+        _skipIfPaused(t);
         _logAndRequire(_stepPrefix(symbol, "DEPOSIT_FRESH"), _deposit(t, _freshFunded(t)));
         _logAndRequire(_stepPrefix(symbol, "RELEASE"), _release(t));
     }
 
     function _stepPrefix(string memory symbol, string memory step) internal pure returns (string memory) {
         return string.concat(symbol, " ", step, " ");
+    }
+
+    /// A paused token (per-token or global pause on its TokenPauseManager) cannot move, so deposit and
+    /// release tests are skipped rather than reported as an Ondo revert.
+    function _skipIfPaused(Ticker memory t) internal {
+        string memory paused = _pausedLine(t);
+        if (bytes(paused).length == 0) return;
+        console2.log(paused);
+        vm.skip(true, paused);
+    }
+
+    function _pausedLine(Ticker memory t) internal view returns (string memory) {
+        ITokenPauseManager pm = ITokenPauseManager(IGMToken(t.l1).tokenPauseManager());
+        if (!pm.isTokenPaused(t.l1) && !pm.allTokensPaused()) return "";
+        return string.concat(t.symbol, " PAUSED at block ", vm.toString(FORK_BLOCK));
     }
 
     /// Logs "<SYM> <STEP> <result> (<note>)" and fails the test with that line unless the step is OK.
@@ -222,43 +263,59 @@ contract StockPathGateTest is StarkgateFork {
         assertTrue(step.ok, line);
     }
 
-    function _runTicker(Ticker memory t) internal returns (string memory) {
+    function _runTicker(Ticker memory t) internal returns (string memory out) {
         bridge = _bridge();
         uint256 clean = vm.snapshotState();
         Step memory e = _enroll(t);
         string memory line = string.concat(t.symbol, " | ENROLL ", e.text);
-        string memory notes = e.note;
+        string memory paused = e.ok ? _pausedLine(t) : "";
         if (!e.ok) {
-            vm.revertToState(clean);
-            return string.concat(
-                line,
-                " | DEPOSIT_HOLDER SKIPPED (not enrollable) | DEPOSIT_FRESH SKIPPED (not enrollable)",
-                " | RELEASE SKIPPED (not enrollable)",
-                _suffix(notes)
+            out = _skippedLine(line, "SKIPPED (not enrollable)", e.note);
+        } else if (bytes(paused).length != 0) {
+            console2.log(paused);
+            out = _skippedLine(
+                line, string.concat("SKIPPED (PAUSED at block ", vm.toString(FORK_BLOCK), ")"), e.note
             );
+        } else {
+            out = string.concat(line, _runDeposits(t, e.note));
         }
+        vm.revertToState(clean);
+    }
+
+    /// Holder deposit, then (from the same enrolled state) fresh deposit and release.
+    function _runDeposits(Ticker memory t, string memory notes) internal returns (string memory) {
         uint256 enrolled = vm.snapshotState();
         uint8 statusBefore = IStarknetTokenBridge(bridge).getStatus(t.l1);
         Step memory h = _deposit(t, _holder(t.symbol));
         vm.revertToState(enrolled);
         Step memory f = _deposit(t, _freshFunded(t));
         Step memory r = f.ok ? _release(t) : Step(false, "SKIPPED (no deposit)", "");
-        vm.revertToState(clean);
 
         notes = _join(notes, string.concat("holder ", vm.toString(_holder(t.symbol))));
-        notes = _join(notes, h.note);
-        notes = _join(notes, f.note);
-        notes = _join(notes, r.note);
+        notes = _join(notes, _join(h.note, _join(f.note, r.note)));
         if ((h.ok || f.ok) && !_contains(notes, "STATUS_FORCED")) {
             string memory which = h.ok && f.ok ? "holder+fresh deposits" : h.ok ? "holder deposit" : "fresh deposit";
             notes = _join(notes, string.concat(_statusName(statusBefore), " status accepted ", which, ", no STATUS_FORCED"));
         }
         return string.concat(
-            line,
             " | DEPOSIT_HOLDER ", h.text,
             " | DEPOSIT_FRESH ", f.text,
             " | RELEASE ", r.text,
             " | ", notes
+        );
+    }
+
+    function _skippedLine(string memory line, string memory skipped, string memory notes)
+        internal
+        pure
+        returns (string memory)
+    {
+        return string.concat(
+            line,
+            " | DEPOSIT_HOLDER ", skipped,
+            " | DEPOSIT_FRESH ", skipped,
+            " | RELEASE ", skipped,
+            _suffix(notes)
         );
     }
 
