@@ -4,7 +4,7 @@
 
 **Architecture:** A Foundry project (`phase0/`) forks Ethereum mainnet and drives the real StarkgateManager, StarkgateRegistry, bridge and Ondo GM token contracts. Read-only checks run first; state-changing checks (enroll, deposit, release) run only on the fork. Nothing is sent to a live network. The result is a written verdict that gates Plan 1's quote-asset list.
 
-**Tech Stack:** Foundry (forge, anvil, cast) on Windows, Solidity 0.8.x tests, Ethereum mainnet RPC.
+**Tech Stack:** Foundry (forge, anvil, cast), Solidity 0.8.x tests, Ethereum mainnet RPC.
 
 **Spec:** `docs/specs/2026-12-07-starknet-stock-launchpad-design.md` (§4.1, §6.4, §8 Phase 0)
 
@@ -37,12 +37,12 @@
 - Create: `.gitignore`, `README.md`, `phase0/foundry.toml`, `phase0/.env.example`
 
 **Interfaces:**
-- Produces: a git repo with brand identity; `forge`, `scarb`, `snforge`, `sncast` on PATH at the pinned versions (Plan 1 relies on `scarb 2.22.0` and `snforge 0.65.0`).
+- Produces: a git repo at the repository root with brand identity; `forge`, `scarb`, `snforge`, `sncast` on PATH at the pinned versions (Plan 1 relies on `scarb 2.22.0` and `snforge 0.65.0`).
 
-- [ ] **Step 1: Check the machine's git state.** Run `git config --global user.email` and note it. It belongs to another project and must not appear in this repo's history.
-- [ ] **Step 2: Install the toolchain on Windows.**
-  - Scarb `v2.22.0` and Starknet Foundry `v0.65.0`: Windows `x86_64-pc-windows-msvc` release archives from `software-mansion/scarb` and `foundry-rs/starknet-foundry`, plus `universal-sierra-compiler` (required by snforge), each added to the user PATH.
-  - Foundry: `foundryup` from Git Bash.
+- [ ] **Step 1: Check the machine's git state.** Run `git config --global user.email` and note the global email; it must never appear in this repo's history.
+- [ ] **Step 2: Install the toolchain.** On platforms without a native Starknet Foundry build, use WSL or Linux.
+  - Scarb `v2.22.0` and Starknet Foundry `v0.65.0`: release archives for the platform from `software-mansion/scarb` and `foundry-rs/starknet-foundry`, plus `universal-sierra-compiler` (required by snforge), each added to the user PATH.
+  - Foundry: `foundryup`.
   - Run: `scarb --version; snforge --version; sncast --version; forge --version`
   - Expected: `scarb 2.22.0`, `snforge 0.65.0`, `sncast 0.65.0`, a `forge` version line.
 - [ ] **Step 3: Initialise the repo with brand identity.**

@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Same git rules as Plan 0: brand identity only, micro commits, English only.
+- Same git rules as Plan 0: brand identity only, micro commits, no other authors or trailers, English only.
 - **No contract holding funds is upgradeable.** None of the five contracts has an upgrade path.
 - **Launch liquidity is withdrawable by no one, ever.** `Launcher` never calls any Ekubo `withdraw*`, `unsafe_burn`, NFT `transfer*` or `approve` on a position.
 - Do not vendor Ekubo source (proprietary licence). `src/ekubo.cairo` declares our own ABI-compatible structs and interface subsets.
