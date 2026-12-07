@@ -1,6 +1,8 @@
 //! Shared helpers for tests that run against a Starknet mainnet fork.
 
+use core::pedersen::pedersen;
 use openzeppelin::interfaces::token::erc20::{IERC20Dispatcher, IERC20DispatcherTrait};
+use openzeppelin::utils::deployments::calculate_contract_address_from_deploy_syscall;
 use snforge_std::{
     ContractClassTrait, DeclareResultTrait, declare, map_entry_address, start_cheat_caller_address,
     stop_cheat_caller_address, store,
@@ -10,7 +12,10 @@ use starkets::ekubo::{
     IClearDispatcher, IClearDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait, PoolKey,
     RouteNode, TokenAmount, i129,
 };
-use starkets::interfaces::{IFeeRouterDispatcher, IFeeRouterDispatcherTrait, QuoteConfig};
+use starkets::interfaces::{
+    IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait,
+    LaunchParams, QuoteConfig,
+};
 use starknet::{ClassHash, ContractAddress};
 
 fn addr(value: felt252) -> ContractAddress {
@@ -184,6 +189,73 @@ pub fn deploy_stack() -> Stack {
     stop_cheat_caller_address(fee_router);
 
     Stack { launcher, fee_router, registry, token_class }
+}
+
+// Fixed clock for launch tests, so a token's constructor calldata (and so its address) is
+// predictable.
+pub const NOW: u64 = 1_800_000_000;
+
+/// Addresses the Launcher passes to every token as guard-exempt.
+pub fn exempt(stack: Stack) -> Array<ContractAddress> {
+    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, TRADE_ROUTER(), stack.fee_router]
+}
+
+/// Address the Launcher's `deploy_syscall` gives the token for `creator` and `p`, at `NOW`.
+pub fn predict(stack: Stack, creator: ContractAddress, p: @LaunchParams) -> ContractAddress {
+    let guard_end = if *p.guard_seconds == 0 {
+        0
+    } else {
+        NOW + *p.guard_seconds
+    };
+    let mut calldata = array![];
+    p.name.serialize(ref calldata);
+    p.symbol.serialize(ref calldata);
+    p.metadata_uri.serialize(ref calldata);
+    stack.launcher.serialize(ref calldata);
+    TRADE_ROUTER().serialize(ref calldata);
+    guard_end.serialize(ref calldata);
+    exempt(stack).span().serialize(ref calldata);
+    calculate_contract_address_from_deploy_syscall(
+        pedersen(creator.into(), *p.salt), stack.token_class, calldata.span(), stack.launcher,
+    )
+}
+
+/// `a < b` as unsigned address values, the order Ekubo requires of token0 and token1.
+pub fn below(a: ContractAddress, b: ContractAddress) -> bool {
+    let a: felt252 = a.into();
+    let b: felt252 = b.into();
+    let a: u256 = a.into();
+    a < b.into()
+}
+
+/// Sets `p.salt` to the first salt whose token sorts below (`token0`) or above the quote.
+pub fn pick_salt(stack: Stack, creator: ContractAddress, ref p: LaunchParams, token0: bool) {
+    let mut salt = 1;
+    loop {
+        p.salt = salt;
+        if below(predict(stack, creator, @p), p.quote_token) == token0 {
+            break;
+        }
+        salt += 1;
+    }
+}
+
+/// Calls `launch` with `creator` as the caller. Returns the token.
+pub fn launch_as(
+    launcher: ILauncherDispatcher, creator: ContractAddress, p: LaunchParams,
+) -> ContractAddress {
+    start_cheat_caller_address(launcher.contract_address, creator);
+    let token = launcher.launch(p);
+    stop_cheat_caller_address(launcher.contract_address);
+    token
+}
+
+pub fn balance(token: ContractAddress, account: ContractAddress) -> u256 {
+    IERC20Dispatcher { contract_address: token }.balance_of(account)
+}
+
+pub fn supply(token: ContractAddress) -> u256 {
+    IERC20Dispatcher { contract_address: token }.total_supply()
 }
 
 /// Swaps an exact `amount` of `token_in` for `token_out` through the Ekubo Router, the

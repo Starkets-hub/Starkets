@@ -1,10 +1,8 @@
-use core::pedersen::pedersen;
 use openzeppelin::interfaces::token::erc20::{
     IERC20Dispatcher, IERC20DispatcherTrait, IERC20MetadataDispatcher,
     IERC20MetadataDispatcherTrait,
 };
 use openzeppelin::interfaces::token::erc721::{IERC721Dispatcher, IERC721DispatcherTrait};
-use openzeppelin::utils::deployments::calculate_contract_address_from_deploy_syscall;
 use snforge_std::{
     EventSpy, EventSpyAssertionsTrait, EventSpyTrait, EventsFilterTrait, spy_events,
     start_cheat_block_timestamp_global, start_cheat_caller_address, stop_cheat_caller_address,
@@ -23,12 +21,10 @@ use starkets::math::fees::tax_bps_to_pool_fee;
 use starkets::math::ticks;
 use starknet::ContractAddress;
 use super::fork_utils::{
-    CORE, ETH, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, TRADE_ROUTER, USDC,
-    USDC_START_TICK, buy, deploy_stack, fund, sell,
+    CORE, ETH, NOW, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, USDC, USDC_START_TICK,
+    balance, below, buy, deploy_stack, exempt, fund, launch_as, pick_salt, predict, sell, supply,
 };
 
-// Fixed clock, so the token's constructor calldata (and so its address) is predictable.
-const NOW: u64 = 1_800_000_000;
 const GUARD_SECONDS: u64 = 1800;
 const TAX_BPS: u16 = 100;
 // One USDC in raw units.
@@ -63,70 +59,10 @@ fn params(quote: ContractAddress, salt: felt252) -> LaunchParams {
     }
 }
 
-fn exempt(stack: Stack) -> Array<ContractAddress> {
-    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, TRADE_ROUTER(), stack.fee_router]
-}
-
-/// Address the Launcher's `deploy_syscall` gives the token for `creator` and `p`, at `NOW`.
-fn predict(stack: Stack, creator: ContractAddress, p: @LaunchParams) -> ContractAddress {
-    let guard_end = if *p.guard_seconds == 0 {
-        0
-    } else {
-        NOW + *p.guard_seconds
-    };
-    let mut calldata = array![];
-    p.name.serialize(ref calldata);
-    p.symbol.serialize(ref calldata);
-    p.metadata_uri.serialize(ref calldata);
-    stack.launcher.serialize(ref calldata);
-    TRADE_ROUTER().serialize(ref calldata);
-    guard_end.serialize(ref calldata);
-    exempt(stack).span().serialize(ref calldata);
-    calculate_contract_address_from_deploy_syscall(
-        pedersen(creator.into(), *p.salt), stack.token_class, calldata.span(), stack.launcher,
-    )
-}
-
-fn below(a: ContractAddress, b: ContractAddress) -> bool {
-    let a: felt252 = a.into();
-    let b: felt252 = b.into();
-    let a: u256 = a.into();
-    a < b.into()
-}
-
-/// Sets `p.salt` to the first salt whose token sorts below (`token0`) or above the quote.
-fn pick_salt(stack: Stack, creator: ContractAddress, ref p: LaunchParams, token0: bool) {
-    let mut salt = 1;
-    loop {
-        p.salt = salt;
-        if below(predict(stack, creator, @p), p.quote_token) == token0 {
-            break;
-        }
-        salt += 1;
-    }
-}
-
 fn setup() -> (Stack, ILauncherDispatcher) {
     start_cheat_block_timestamp_global(NOW);
     let stack = deploy_stack();
     (stack, ILauncherDispatcher { contract_address: stack.launcher })
-}
-
-fn launch_as(
-    launcher: ILauncherDispatcher, creator: ContractAddress, p: LaunchParams,
-) -> ContractAddress {
-    start_cheat_caller_address(launcher.contract_address, creator);
-    let token = launcher.launch(p);
-    stop_cheat_caller_address(launcher.contract_address);
-    token
-}
-
-fn balance(token: ContractAddress, account: ContractAddress) -> u256 {
-    IERC20Dispatcher { contract_address: token }.balance_of(account)
-}
-
-fn supply(token: ContractAddress) -> u256 {
-    IERC20Dispatcher { contract_address: token }.total_supply()
 }
 
 /// Asserts every `Transfer` of `token` caught by `spy` goes to one of `allowed`.
