@@ -6,7 +6,7 @@ The spec covers six subsystems. Each gets its own plan, and each plan ships work
 
 | # | Plan | Status | Consumes | Produces |
 |---|---|---|---|---|
-| 0 | `2026-12-08-phase0-stock-path-gate.md`: Ondo GM × StarkGate fork test, ticker addresses, toolchain, repo identity | **Written** | Nothing | Go/no-go on the stock path; pinned ticker list; working toolchain; git repo |
+| 0 | `2026-12-08-phase0-stock-path-gate.md`: Ondo GM × StarkGate fork test, ticker addresses, toolchain, repo identity | **Done: GO (Ethereum side), see [phase0-result.md](../phase0-result.md)** | Nothing | Go/no-go on the stock path; pinned ticker list; working toolchain; git repo |
 | 1 | `2026-12-08-core-contracts.md`: LaunchToken, QuoteRegistry, Launcher, FeeRouter, TradeRouter, graduation | **Written** | Plan 0 toolchain | Cairo contracts, ABIs, events, Sepolia deployment |
 | 2 | Indexer + API (markets, OHLC, trades, holders, Points ledger, geoblocking edge) | To write after Plan 1 Task 6 | Plan 1 events and ABIs | REST/WS API |
 | 3 | Web app (design system §5.9.4, `/launch`, markets, token page, trade panel, Stocks page, portfolio) | To write after Plan 2's API schema | Plans 1–2 | Next.js app |
