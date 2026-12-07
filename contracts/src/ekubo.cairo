@@ -7,7 +7,7 @@
 use starknet::ContractAddress;
 
 /// Signed 129-bit integer: magnitude plus sign flag (`sign == true` means negative).
-#[derive(Copy, Drop, Serde, PartialEq, Debug)]
+#[derive(Copy, Drop, Serde, PartialEq, Debug, starknet::Store)]
 pub struct i129 {
     pub mag: u128,
     pub sign: bool,
