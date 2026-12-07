@@ -1,7 +1,17 @@
 //! Shared helpers for tests that run against a Starknet mainnet fork.
 
-use snforge_std::{map_entry_address, store};
-use starknet::ContractAddress;
+use openzeppelin::interfaces::token::erc20::{IERC20Dispatcher, IERC20DispatcherTrait};
+use snforge_std::{
+    ContractClassTrait, DeclareResultTrait, declare, map_entry_address, start_cheat_caller_address,
+    stop_cheat_caller_address, store,
+};
+use starkets::constants::{MAX_SQRT_RATIO, MIN_SQRT_RATIO};
+use starkets::ekubo::{
+    IClearDispatcher, IClearDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait, PoolKey,
+    RouteNode, TokenAmount, i129,
+};
+use starkets::interfaces::QuoteConfig;
+use starknet::{ClassHash, ContractAddress};
 
 fn addr(value: felt252) -> ContractAddress {
     value.try_into().unwrap()
@@ -63,4 +73,128 @@ pub fn fund(token: ContractAddress, to: ContractAddress, amount: u256) {
     };
     let slot = map_entry_address(map, array![to.into()].span());
     store(token, slot, array![amount.low.into(), amount.high.into()].span());
+}
+
+// Placeholders until the FeeRouter and TradeRouter exist. The Launcher only uses them as
+// guard-exempt addresses and as the token's trade router.
+pub fn FEE_ROUTER() -> ContractAddress {
+    addr('FEE_ROUTER')
+}
+
+pub fn TRADE_ROUTER() -> ContractAddress {
+    addr('TRADE_ROUTER')
+}
+
+pub fn REGISTRY_OWNER() -> ContractAddress {
+    addr('REGISTRY_OWNER')
+}
+
+// Meme-as-token0 start ticks for a $4,500 opening FDV, from `scripts/start_ticks.py`.
+// USD prices are read from Ekubo pools at the fork block (fee 0.05%, tick spacing 1000),
+// valuing native USDC at $1.00.
+//
+// STRK: $0.0534, from the USDC/STRK pool, sqrt_ratio
+// 1472410367698359956418201195194738622058306428 (tick 30560796).
+// `start_ticks.py 0.0534 18` -> `9381493 true`.
+pub const STRK_START_TICK: i129 = i129 { mag: 9381493, sign: true };
+// ETH: $1,469.27, from the USDC/ETH pool, sqrt_ratio
+// 8877467912007900651661709076533060722229248 (tick 20338512).
+// `start_ticks.py 1469.27 18` -> `19603963 true`.
+pub const ETH_START_TICK: i129 = i129 { mag: 19603963, sign: true };
+// USDC: $1.00. `start_ticks.py 1 6` -> `39942474 true`.
+pub const USDC_START_TICK: i129 = i129 { mag: 39942474, sign: true };
+
+#[derive(Copy, Drop)]
+pub struct Stack {
+    pub launcher: ContractAddress,
+    pub registry: ContractAddress,
+    pub token_class: ClassHash,
+}
+
+fn live_quote(start_tick: i129) -> QuoteConfig {
+    QuoteConfig { start_tick, is_stock: false, enabled: true }
+}
+
+/// Declares the LaunchToken class, deploys the QuoteRegistry with STRK, USDC and ETH
+/// enabled, and deploys the Launcher against the mainnet Ekubo contracts.
+pub fn deploy_stack() -> Stack {
+    let token_class = *declare("LaunchToken").unwrap().contract_class().class_hash;
+
+    let initial = array![
+        (STRK(), live_quote(STRK_START_TICK)), (USDC(), live_quote(USDC_START_TICK)),
+        (ETH(), live_quote(ETH_START_TICK)),
+    ];
+    let mut calldata = array![];
+    REGISTRY_OWNER().serialize(ref calldata);
+    initial.span().serialize(ref calldata);
+    let (registry, _) = declare("QuoteRegistry")
+        .unwrap()
+        .contract_class()
+        .deploy(@calldata)
+        .unwrap();
+
+    let mut calldata = array![];
+    token_class.serialize(ref calldata);
+    registry.serialize(ref calldata);
+    FEE_ROUTER().serialize(ref calldata);
+    TRADE_ROUTER().serialize(ref calldata);
+    CORE().serialize(ref calldata);
+    POSITIONS().serialize(ref calldata);
+    ROUTER().serialize(ref calldata);
+    let (launcher, _) = declare("Launcher").unwrap().contract_class().deploy(@calldata).unwrap();
+
+    Stack { launcher, registry, token_class }
+}
+
+/// Swaps an exact `amount` of `token_in` for `token_out` through the Ekubo Router, the
+/// way a wallet does it: `trader` sends the input to the Router, the swap runs, the output
+/// is cleared to `trader` and any unspent input is refunded. Returns the amount out.
+fn swap(
+    trader: ContractAddress,
+    pool_key: PoolKey,
+    token_in: ContractAddress,
+    token_out: ContractAddress,
+    amount: u128,
+) -> u256 {
+    start_cheat_caller_address(token_in, trader);
+    IERC20Dispatcher { contract_address: token_in }.transfer(ROUTER(), amount.into());
+    stop_cheat_caller_address(token_in);
+
+    // Ekubo prices token1 in token0. Buying token0 (paying token1) raises the price.
+    let sqrt_ratio_limit = if token_in == pool_key.token1 {
+        MAX_SQRT_RATIO
+    } else {
+        MIN_SQRT_RATIO
+    };
+    IRouterDispatcher { contract_address: ROUTER() }
+        .multihop_swap(
+            array![RouteNode { pool_key, sqrt_ratio_limit, skip_ahead: 0 }],
+            TokenAmount { token: token_in, amount: i129 { mag: amount, sign: false } },
+        );
+    let clear = IClearDispatcher { contract_address: ROUTER() };
+    let out = clear.clear_minimum_to_recipient(token_out, 0, trader);
+    clear.clear_minimum_to_recipient(token_in, 0, trader);
+    out
+}
+
+/// Buys `meme` with an exact `amount` of `quote` held by `buyer`. Returns the meme out.
+pub fn buy(
+    buyer: ContractAddress,
+    pool_key: PoolKey,
+    meme: ContractAddress,
+    quote: ContractAddress,
+    amount: u128,
+) -> u256 {
+    swap(buyer, pool_key, quote, meme, amount)
+}
+
+/// Sells an exact `amount` of `meme` held by `seller` for `quote`. Returns the quote out.
+pub fn sell(
+    seller: ContractAddress,
+    pool_key: PoolKey,
+    meme: ContractAddress,
+    quote: ContractAddress,
+    amount: u128,
+) -> u256 {
+    swap(seller, pool_key, meme, quote, amount)
 }
