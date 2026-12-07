@@ -14,6 +14,8 @@ import {StarkgateFork} from "./StarkgateFork.sol";
 contract StockPathGateTest is StarkgateFork {
     uint256 constant AMOUNT = 1e18;
     uint256 constant L2_RECIPIENT = 0x1234;
+    // StarkgateConstants.BLOCKED_TOKEN
+    address constant BLOCKED_TOKEN = address(1);
 
     // StarknetTokenStorage.TokenStatus
     uint8 constant STATUS_PENDING = 1;
@@ -163,6 +165,29 @@ contract StockPathGateTest is StarkgateFork {
     // Per-ticker tests are the gate: every step they depend on must be OK, and a failure carries
     // the step's attributed result (REVERT <origin>: <reason>) as its message.
 
+    /// Controls: the registry branches of _enroll are reachable and print the right summary line.
+    function test_control_registryStates() public {
+        Ticker memory t = _ticker("NVDAon");
+
+        // BLOCKED: registry returns address(1).
+        vm.mockCall(REGISTRY, abi.encodeCall(IStarkgateRegistry.getBridge, (t.l1)), abi.encode(BLOCKED_TOKEN));
+        string memory line = _runTicker(t);
+        console2.log(string.concat("control blocked -> ", line));
+        assertTrue(_startsWith(bytes(line), bytes(string.concat(
+            "NVDAon | ENROLL BLOCKED (registry getBridge == 0x1) -> NO-GO",
+            " | DEPOSIT_HOLDER SKIPPED (not enrollable)"
+        ))), "blocked line");
+        vm.clearMockedCalls();
+
+        // ALREADY ENROLLED: a real enrollment first, then the gate runs against the serving bridge.
+        assertTrue(_enroll(t).ok, "control enroll");
+        line = _runTicker(t);
+        console2.log(string.concat("control already enrolled -> ", line));
+        assertTrue(_startsWith(
+            bytes(line), "NVDAon | ENROLL ALREADY ENROLLED -> GO | DEPOSIT_HOLDER OK | DEPOSIT_FRESH OK | RELEASE OK"
+        ), "already-enrolled line");
+    }
+
     function _testEnroll(string memory symbol) internal {
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(_ticker(symbol)));
     }
@@ -198,6 +223,7 @@ contract StockPathGateTest is StarkgateFork {
     }
 
     function _runTicker(Ticker memory t) internal returns (string memory) {
+        bridge = _bridge();
         uint256 clean = vm.snapshotState();
         Step memory e = _enroll(t);
         string memory line = string.concat(t.symbol, " | ENROLL ", e.text);
@@ -240,8 +266,20 @@ contract StockPathGateTest is StarkgateFork {
 
     function _enroll(Ticker memory t) internal returns (Step memory s) {
         IStarkgateRegistry registry = IStarkgateRegistry(REGISTRY);
+        // Registry: address(0) unknown, address(1) blocked/deactivated, anything else the serving bridge.
+        address current = registry.getBridge(t.l1);
+        if (current == BLOCKED_TOKEN) {
+            s.text = "BLOCKED (registry getBridge == 0x1) -> NO-GO";
+            return s;
+        }
+        if (current != address(0)) {
+            bridge = current; // deposit and release go through the bridge that already serves the token
+            s.ok = true;
+            s.text = "ALREADY ENROLLED -> GO";
+            s.note = string.concat("registry bridge ", vm.toString(current));
+            return s;
+        }
         IStarknetTokenBridge b = IStarknetTokenBridge(bridge);
-        assertEq(registry.getBridge(t.l1), address(0), "token not UNKNOWN in registry at fork block");
 
         uint256 fee = b.estimateEnrollmentFeeWei();
         address enroller = makeAddr("enroller");
