@@ -14,7 +14,10 @@ use starkets::ekubo::{
     ICoreDispatcher, ICoreDispatcherTrait, IPositionsDispatcher, IPositionsDispatcherTrait,
     IRouterDispatcher, IRouterDispatcherTrait, PoolKey, RouteNode, TokenAmount, i129,
 };
-use starkets::interfaces::{ILauncherDispatcher, ILauncherDispatcherTrait, LaunchInfo, LaunchParams};
+use starkets::interfaces::{
+    ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncherDispatcher,
+    ILauncherDispatcherTrait, LaunchInfo, LaunchParams,
+};
 use starkets::launcher::Launcher;
 use starkets::math::fees::tax_bps_to_pool_fee;
 use starkets::math::ticks;
@@ -372,6 +375,27 @@ fn test_launch_dev_buy_paid_to_creator() {
 #[fork("MAINNET")]
 fn test_launch_dev_buy_paid_to_creator_token0() {
     check_dev_buy(true);
+}
+
+// The dev buy may exceed the 3% wallet cap inside the guard window: the meme is cleared to
+// the exempt Launcher and sent on from the launcher, which the guard never caps.
+// The position holds the supply S from the opening price to the top tick, so y USD of quote
+// after the pool fee buys S * y / (FDV + y). At the $4,500 opening FDV and the 1% tax, $200
+// nets $198 and buys 198 / 4698 = about 4.2% of supply: above 3%, below 5%.
+#[test]
+#[fork("MAINNET")]
+fn test_launch_dev_buy_above_wallet_cap_in_guard_window() {
+    let (stack, token, info) = launch_with_dev_buy(200 * USD, false);
+    assert(guard_end_of(token) == NOW + GUARD_SECONDS, 'guard not active');
+    assert(info.launched_at < guard_end_of(token), 'outside window');
+    let got = balance(token, CREATOR());
+    assert(got > WALLET_CAP, 'not above wallet cap');
+    assert(got <= DEV_BUY_MAX_OUT, 'over dev buy cap');
+    assert(balance(token, stack.launcher) == 0, 'launcher meme');
+}
+
+fn guard_end_of(token: ContractAddress) -> u64 {
+    ILaunchTokenDispatcher { contract_address: token }.guard_end()
 }
 
 // $300 at a $4,500 opening FDV buys over 5% of the supply.
