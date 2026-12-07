@@ -1,7 +1,7 @@
 //! External interfaces of the Starkets contracts.
 
 use starknet::ContractAddress;
-use crate::ekubo::i129;
+use crate::ekubo::{Bounds, PoolKey, i129};
 
 /// Launch token surface beyond standard ERC20 and ERC20 metadata.
 #[starknet::interface]
@@ -43,4 +43,62 @@ pub trait IQuoteRegistry<TContractState> {
     fn set_enabled(ref self: TContractState, token: ContractAddress, enabled: bool);
     /// Pending config and its eta. Nothing pending returns the zero config and eta 0.
     fn pending(self: @TContractState, token: ContractAddress) -> (QuoteConfig, u64);
+}
+
+/// Arguments of `ILauncher::launch`.
+#[derive(Drop, Serde)]
+pub struct LaunchParams {
+    /// 1 to `NAME_MAX_BYTES` bytes.
+    pub name: ByteArray,
+    /// 1 to `SYMBOL_MAX_BYTES` bytes.
+    pub symbol: ByteArray,
+    pub metadata_uri: ByteArray,
+    /// Must be enabled in the quote registry.
+    pub quote_token: ContractAddress,
+    /// Pool fee in basis points, fixed for the life of the pool.
+    pub tax_bps: u16,
+    /// Share of the creator side of fees paid to `payout_wallet`; the rest buys back and burns.
+    pub creator_wallet_bps: u16,
+    pub payout_wallet: ContractAddress,
+    /// One of the guard options in `constants`; 0 disables the launch guard.
+    pub guard_seconds: u64,
+    /// Quote the caller spends on the dev buy; 0 skips it. Pulled with `transfer_from`.
+    pub dev_buy_quote_amount: u128,
+    /// Least meme the dev buy must return.
+    pub dev_buy_min_out: u128,
+    /// Combined with the caller address into the token's deploy salt.
+    pub salt: felt252,
+    /// Set by agent front ends; recorded only.
+    pub via_agent: bool,
+}
+
+/// Launch record of one token, frozen at launch except for the graduation fields.
+#[derive(Copy, Drop, Serde, starknet::Store)]
+pub struct LaunchInfo {
+    pub creator: ContractAddress,
+    pub payout_wallet: ContractAddress,
+    pub quote_token: ContractAddress,
+    pub pool_key: PoolKey,
+    pub bounds: Bounds,
+    /// Ekubo position NFT id. The launcher holds the NFT for good.
+    pub position_id: u64,
+    pub meme_is_token0: bool,
+    pub initial_tick: i129,
+    pub tax_bps: u16,
+    pub creator_wallet_bps: u16,
+    pub launched_at: u64,
+    pub graduated: bool,
+    pub grad_first_seen: u64,
+    pub via_agent: bool,
+}
+
+/// Deploys launch tokens and holds their liquidity positions.
+#[starknet::interface]
+pub trait ILauncher<TContractState> {
+    /// Deploys a token, locks its whole supply in a single-sided Ekubo position and runs the
+    /// optional dev buy. Returns the token address.
+    fn launch(ref self: TContractState, params: LaunchParams) -> ContractAddress;
+    /// Launch record of `token`. Panics with `'UNKNOWN_TOKEN'` for a token this launcher did
+    /// not deploy.
+    fn info(self: @TContractState, token: ContractAddress) -> LaunchInfo;
 }

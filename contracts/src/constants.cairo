@@ -68,3 +68,8 @@ pub const MAX_TICK_MAGNITUDE: u128 = 88722883;
 // Pass these as `sqrt_ratio_limit` for an unbounded swap.
 pub const MIN_SQRT_RATIO: u256 = 18446748437148339061;
 pub const MAX_SQRT_RATIO: u256 = 6277100250585753475930931601400621808602321654880405518632;
+
+// Most meme the launch deposit may hand back. The deposit leaves only rounding dust (well
+// under one token); more means the pool price sits inside the launch tick rather than on
+// its boundary, so the position could not take the supply single-sided.
+pub const LAUNCH_MAX_RETURNED: u256 = WAD;

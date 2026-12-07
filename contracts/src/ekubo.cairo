@@ -15,7 +15,7 @@ pub struct i129 {
 
 /// Identifies a pool. `token0` must be numerically below `token1`.
 /// `fee` is a 0.128 fixed-point fraction (1% is 2**128 / 100).
-#[derive(Copy, Drop, Serde, PartialEq, Debug)]
+#[derive(Copy, Drop, Serde, PartialEq, Debug, starknet::Store)]
 pub struct PoolKey {
     pub token0: ContractAddress,
     pub token1: ContractAddress,
@@ -25,7 +25,7 @@ pub struct PoolKey {
 }
 
 /// Tick range of a position.
-#[derive(Copy, Drop, Serde, PartialEq, Debug)]
+#[derive(Copy, Drop, Serde, PartialEq, Debug, starknet::Store)]
 pub struct Bounds {
     pub lower: i129,
     pub upper: i129,
