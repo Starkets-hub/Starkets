@@ -212,6 +212,7 @@ contract StockPathGateTest is StarkgateFork {
             );
         }
         uint256 enrolled = vm.snapshotState();
+        uint8 statusBefore = IStarknetTokenBridge(bridge).getStatus(t.l1);
         Step memory h = _deposit(t, _holder(t.symbol));
         vm.revertToState(enrolled);
         Step memory f = _deposit(t, _freshFunded(t));
@@ -222,7 +223,10 @@ contract StockPathGateTest is StarkgateFork {
         notes = _join(notes, h.note);
         notes = _join(notes, f.note);
         notes = _join(notes, r.note);
-        if (!_contains(notes, "STATUS_FORCED")) notes = _join(notes, "Pending status accepted deposits, no STATUS_FORCED");
+        if ((h.ok || f.ok) && !_contains(notes, "STATUS_FORCED")) {
+            string memory which = h.ok && f.ok ? "holder+fresh deposits" : h.ok ? "holder deposit" : "fresh deposit";
+            notes = _join(notes, string.concat(_statusName(statusBefore), " status accepted ", which, ", no STATUS_FORCED"));
+        }
         return string.concat(
             line,
             " | DEPOSIT_HOLDER ", h.text,
@@ -342,6 +346,13 @@ contract StockPathGateTest is StarkgateFork {
         else if (k == keccak256("AAPLon")) h = HOLDER_AAPLon;
         else if (k == keccak256("COINon")) h = HOLDER_COINon;
         else revert(string.concat("no holder for ", symbol));
+    }
+
+    function _statusName(uint8 status) internal pure returns (string memory) {
+        if (status == 0) return "Unknown";
+        if (status == STATUS_PENDING) return "Pending";
+        if (status == STATUS_ACTIVE) return "Active";
+        return "Deactivated";
     }
 
     function _statusSlot(address token) internal pure returns (bytes32) {
