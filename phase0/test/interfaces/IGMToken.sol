@@ -9,6 +9,8 @@ interface IGMToken {
     function symbol() external view returns (string memory);
     function decimals() external view returns (uint8);
     function tokenPauseManager() external view returns (address);
+    // OndoComplianceGMView (0x54a8757c2FEF8649830b158a8C19D3a670e80318 for all five tickers).
+    function compliance() external view returns (address);
 }
 
 interface ITokenPauseManager {

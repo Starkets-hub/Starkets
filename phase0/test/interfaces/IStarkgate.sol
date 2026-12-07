@@ -16,6 +16,10 @@ interface IStarkgateRegistry {
     function getBridge(address token) external view returns (address);
 }
 
+// Verified against StarknetTokenBridge.sol (starknet-io/starkgate-contracts, identify()
+// "StarkWare_StarknetTokenBridge_2.0_6") and the selectors in the bytecode of the implementation
+// 0xf39d314C5aD7DC88958116dfA7d5ac095d563Aff behind 0xF5b6Ee2CAEb6769659f6C091D209DfDCAF3F69Eb.
+// getStatus returns the TokenStatus enum: 0 Unknown, 1 Pending, 2 Active, 3 Deactivated.
 interface IStarknetTokenBridge {
     function deposit(address token, uint256 amount, uint256 l2Recipient) external payable;
     function estimateDepositFeeWei() external pure returns (uint256);
