@@ -21,12 +21,13 @@ pub mod Launcher {
         get_contract_address,
     };
     use crate::constants::{
-        BPS_DENOMINATOR, LAUNCH_MAX_RETURNED, NAME_MAX_BYTES, SYMBOL_MAX_BYTES, TICK_SPACING,
-        TOTAL_SUPPLY, is_guard_option,
+        BPS_DENOMINATOR, DEV_BUY_MAX_OUT, LAUNCH_MAX_RETURNED, MAX_SQRT_RATIO, MIN_SQRT_RATIO,
+        NAME_MAX_BYTES, SYMBOL_MAX_BYTES, TICK_SPACING, TOTAL_SUPPLY, is_guard_option,
     };
     use crate::ekubo::{
-        ICoreDispatcher, ICoreDispatcherTrait, IPositionsDispatcher, IPositionsDispatcherTrait,
-        PoolKey, i129,
+        IClearDispatcher, IClearDispatcherTrait, ICoreDispatcher, ICoreDispatcherTrait,
+        IPositionsDispatcher, IPositionsDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait,
+        PoolKey, RouteNode, TokenAmount, i129,
     };
     use crate::interfaces::{
         ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncher, IQuoteRegistryDispatcher,
@@ -43,6 +44,7 @@ pub mod Launcher {
         pub const ZERO_PAYOUT: felt252 = 'ZERO_PAYOUT';
         pub const QUOTE_DISABLED: felt252 = 'QUOTE_DISABLED';
         pub const POOL_PRICE_MISMATCH: felt252 = 'POOL_PRICE_MISMATCH';
+        pub const DEV_BUY_CAP: felt252 = 'DEV_BUY_CAP';
         pub const UNKNOWN_TOKEN: felt252 = 'UNKNOWN_TOKEN';
     }
 
@@ -195,8 +197,35 @@ pub mod Launcher {
                 ILaunchTokenDispatcher { contract_address: token }.burn(meme_returned);
             }
 
-            // 5. Dev buy.
-            let dev_buy_out = 0;
+            // 5. Dev buy: the caller's quote goes to the Ekubo Router, which swaps it in the
+            // new pool. The meme is cleared to this contract first, so the transfer to the
+            // caller comes from the launcher and the launch guard does not cap it.
+            let mut dev_buy_out = 0;
+            if params.dev_buy_quote_amount > 0 {
+                let amount = params.dev_buy_quote_amount;
+                IERC20Dispatcher { contract_address: quote }
+                    .transfer_from(creator, router, amount.into());
+                // Ekubo prices token1 in token0. Buying token0 raises the price, buying
+                // token1 lowers it; the limit is the extreme in that direction.
+                let sqrt_ratio_limit = if meme_is_token0 {
+                    MAX_SQRT_RATIO
+                } else {
+                    MIN_SQRT_RATIO
+                };
+                IRouterDispatcher { contract_address: router }
+                    .multihop_swap(
+                        array![RouteNode { pool_key, sqrt_ratio_limit, skip_ahead: 0 }],
+                        TokenAmount { token: quote, amount: i129 { mag: amount, sign: false } },
+                    );
+                let clear = IClearDispatcher { contract_address: router };
+                // Panics 'CLEAR_AT_LEAST_MINIMUM' below the caller's minimum.
+                dev_buy_out = clear
+                    .clear_minimum_to_recipient(token, params.dev_buy_min_out.into(), launcher);
+                // Unspent quote goes back to the caller.
+                clear.clear_minimum_to_recipient(quote, 0, creator);
+                assert(dev_buy_out <= DEV_BUY_MAX_OUT, Errors::DEV_BUY_CAP);
+                meme.transfer(creator, dev_buy_out);
+            }
 
             // 6. Record.
             self
