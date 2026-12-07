@@ -99,7 +99,7 @@ On Starknet the category does not exist. Our teardown of all six Starknet launch
 ### 4.1 Where stock tokens come from
 | Option | Trade-off | Decision |
 |---|---|---|
-| **A. Ondo Global Markets tokens via StarkGate.** Anyone can call `enrollTokenBridge(token)` on Ethereum (verified in contract source). StarkGate then deploys and controls the Starknet token | Real issuer tokens. Plain non-rebasing ERC-20s: dividends and splits are handled by a separate Ondo price multiplier, so a 1:1 copy keeps its value. Hours of work, ~$20 per ticker, and the team holds no keys. **Open blocker:** Ondo's transfer compliance check might reject the bridge as caller or recipient | **Primary.** Phase 0 verdict GO on a mainnet fork, Ethereum side ([phase0-result.md](../phase0-result.md)) |
+| **A. Ondo Global Markets tokens via StarkGate.** Anyone can call `enrollTokenBridge(token)` on Ethereum (verified in contract source). StarkGate then deploys and controls the Starknet token | Real issuer tokens. Plain non-rebasing ERC-20s: dividends and splits are handled by a separate Ondo price multiplier, so a 1:1 copy keeps its value. Hours of work, ~$20 per ticker, and the team holds no keys. **Resolved on a fork (Phase 0):** Ondo's compliance is a deny list; the bridge passes as caller, sender and recipient at block 26580128 | **Primary.** Phase 0 verdict GO on a mainnet fork, Ethereum side ([phase0-result.md](../phase0-result.md)) |
 | B. xStocks from Solana via a Hyperlane warp route | Solana balances never rebase, so value is preserved. The Bonk and TRUMP routes from Solana to Starknet already exist. But the route deployer owns its security settings, so ownership must be renounced or timelocked | **Fallback** if A fails |
 | C. xStocks from Ethereum via StarkGate | The token rebases (balance = shares × multiplier). Bridged copies would lose dividends and splits, and a reverse split would leave the escrow unable to cover withdrawals | Rejected |
 | D. Synthetic stocks | Legal and solvency risk, and the very model we position against | Rejected |
@@ -533,7 +533,7 @@ Guiding rules:
 
 ## 10. Open questions for the owner
 1. ~~Brand name~~ **Starkets** (locked). Still open: register `starkets.fun` (plus `.xyz`/`.app` as defensive buys) and X `@starketsfun`; a brand email for git identity.
-2. Day-one tickers: SPY, NVDA, TSLA, AAPL, COIN (confirmed by Phase 0, [phase0-result.md](../phase0-result.md)).
+2. Day-one tickers: SPY, NVDA, TSLA, AAPL, COIN (confirmed bridgeable by Phase 0; the §6.4 item 3 selection criteria are not yet checked; see [phase0-result.md](../phase0-result.md)).
 3. Final country lists for both geoblocking tiers, after legal input.
 4. Confirm the fee model in §5.3.
 5. Confirm the ~$100 of gas for ticker enrollment and deployment as an acceptable exception to "zero capital".
