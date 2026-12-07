@@ -2,6 +2,7 @@
 
 use starknet::ContractAddress;
 use crate::ekubo::{Bounds, PoolKey, RouteNode, i129};
+use crate::math::fees::FeeSplit;
 
 /// Launch token surface beyond standard ERC20 and ERC20 metadata.
 #[starknet::interface]
@@ -101,6 +102,12 @@ pub trait ILauncher<TContractState> {
     /// Launch record of `token`. Panics with `'UNKNOWN_TOKEN'` for a token this launcher did
     /// not deploy.
     fn info(self: @TContractState, token: ContractAddress) -> LaunchInfo;
+    /// Callable by anyone. Collects the trading fees of `token`'s position and splits them
+    /// by the creator wallet share frozen at launch: the creator parts go to the payout
+    /// wallet, the rest of the meme burns, and the buyback and protocol quote go to the
+    /// FeeRouter. Returns the split; all zero when no fees have accrued. Panics with
+    /// `'UNKNOWN_TOKEN'` for a token this launcher did not deploy.
+    fn collect(ref self: TContractState, token: ContractAddress) -> FeeSplit;
 }
 
 /// Receives the protocol and creator-buyback shares of trading fees and turns them into

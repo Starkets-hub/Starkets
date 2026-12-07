@@ -4,7 +4,8 @@
 //! registry's opening price, and deposits the whole supply single-sided into one position.
 //! The Launcher keeps the position NFT for good: it has no owner, no setter, no upgrade
 //! path, and never calls an Ekubo withdraw or moves or approves a position NFT, so launch
-//! liquidity can never be removed.
+//! liquidity can never be removed. The only Ekubo call on a live position is `collect_fees`,
+//! which pays out trading fees and leaves the principal in place.
 
 #[starknet::contract]
 pub mod Launcher {
@@ -30,10 +31,11 @@ pub mod Launcher {
         PoolKey, RouteNode, TokenAmount, i129,
     };
     use crate::interfaces::{
-        ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncher, IQuoteRegistryDispatcher,
+        IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILaunchTokenDispatcher,
+        ILaunchTokenDispatcherTrait, ILauncher, IQuoteRegistryDispatcher,
         IQuoteRegistryDispatcherTrait, LaunchInfo, LaunchParams,
     };
-    use crate::math::fees::tax_bps_to_pool_fee;
+    use crate::math::fees::{FeeSplit, split_collected, tax_bps_to_pool_fee};
     use crate::math::ticks;
 
     pub mod Errors {
@@ -46,6 +48,7 @@ pub mod Launcher {
         pub const POOL_PRICE_MISMATCH: felt252 = 'POOL_PRICE_MISMATCH';
         pub const DEV_BUY_CAP: felt252 = 'DEV_BUY_CAP';
         pub const UNKNOWN_TOKEN: felt252 = 'UNKNOWN_TOKEN';
+        pub const TRANSFER_FAILED: felt252 = 'TRANSFER_FAILED';
     }
 
     #[storage]
@@ -65,6 +68,7 @@ pub mod Launcher {
     #[derive(Drop, starknet::Event)]
     pub enum Event {
         TokenLaunched: TokenLaunched,
+        FeesCollected: FeesCollected,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -82,6 +86,13 @@ pub mod Launcher {
         pub meme_is_token0: bool,
         pub dev_buy_out: u256,
         pub via_agent: bool,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct FeesCollected {
+        #[key]
+        pub token: ContractAddress,
+        pub split: FeeSplit,
     }
 
     /// Every address is fixed for the life of the contract.
@@ -274,6 +285,55 @@ pub mod Launcher {
         fn info(self: @ContractState, token: ContractAddress) -> LaunchInfo {
             assert(self.launched.read(token), Errors::UNKNOWN_TOKEN);
             self.infos.read(token)
+        }
+
+        fn collect(ref self: ContractState, token: ContractAddress) -> FeeSplit {
+            let info = self.info(token);
+
+            // Ekubo pays the fees to the caller, this contract. Only the amounts it reports
+            // are paid on: quote cleared back at launch also sits here and is never spent.
+            let (amount0, amount1) = IPositionsDispatcher {
+                contract_address: self.ekubo_positions.read(),
+            }
+                .collect_fees(info.position_id, info.pool_key, info.bounds);
+            let (meme_amount, quote_amount) = if info.meme_is_token0 {
+                (amount0, amount1)
+            } else {
+                (amount1, amount0)
+            };
+            let split = split_collected(
+                meme_amount.into(), quote_amount.into(), info.creator_wallet_bps,
+            );
+
+            let meme = IERC20Dispatcher { contract_address: token };
+            let quote = IERC20Dispatcher { contract_address: info.quote_token };
+            if split.creator_meme > 0 {
+                assert(
+                    meme.transfer(info.payout_wallet, split.creator_meme), Errors::TRANSFER_FAILED,
+                );
+            }
+            if split.creator_quote > 0 {
+                assert(
+                    quote.transfer(info.payout_wallet, split.creator_quote),
+                    Errors::TRANSFER_FAILED,
+                );
+            }
+            if split.burn_meme > 0 {
+                ILaunchTokenDispatcher { contract_address: token }.burn(split.burn_meme);
+            }
+            // The FeeRouter credits only what `notify` reports, so the transfer comes first.
+            let to_router = split.creator_buyback_quote + split.protocol_quote;
+            if to_router > 0 {
+                let fee_router = self.fee_router.read();
+                assert(quote.transfer(fee_router, to_router), Errors::TRANSFER_FAILED);
+                IFeeRouterDispatcher { contract_address: fee_router }
+                    .notify(
+                        token, info.quote_token, split.creator_buyback_quote, split.protocol_quote,
+                    );
+            }
+
+            self.emit(FeesCollected { token, split });
+            split
         }
     }
 
