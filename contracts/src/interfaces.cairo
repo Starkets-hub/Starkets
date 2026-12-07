@@ -187,3 +187,28 @@ pub trait IFeeRouter<TContractState> {
     fn platform_token(self: @TContractState) -> ContractAddress;
     fn keeper(self: @TContractState) -> ContractAddress;
 }
+
+/// Instant-trading entry point, and the only contract a trading session key may call. Swaps
+/// through the Ekubo Router for a flat `INSTANT_FEE_BPS` fee taken in the input token and
+/// split between the treasury and growth addresses fixed at deployment. Tokens are pulled
+/// only from the caller, and the output and any unspent input go only to the caller.
+#[starknet::interface]
+pub trait ITradeRouter<TContractState> {
+    /// Pulls `amount_in` of `token_in` from the caller, pays the fee, swaps the rest along
+    /// `route` and sends the `token_out` it receives, at least `min_out`, to the caller
+    /// (Ekubo panics `'CLEAR_AT_LEAST_MINIMUM'` otherwise). Input the route leaves unspent
+    /// goes back to the caller; the fee is charged on the full `amount_in`. Returns the
+    /// amount of `token_out` sent.
+    ///
+    /// Needs an allowance on `token_in`, except for Starkets launch tokens, which grant this
+    /// contract a built-in one. `route` must chain `token_in` to `token_out` hop by hop
+    /// (`'BAD_ROUTE'`), and `amount_in` must be non-zero (`'ZERO_AMOUNT'`).
+    fn swap(
+        ref self: TContractState,
+        route: Array<RouteNode>,
+        token_in: ContractAddress,
+        amount_in: u128,
+        token_out: ContractAddress,
+        min_out: u128,
+    ) -> u256;
+}
