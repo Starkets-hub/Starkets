@@ -99,7 +99,7 @@ On Starknet the category does not exist. Our teardown of all six Starknet launch
 ### 4.1 Where stock tokens come from
 | Option | Trade-off | Decision |
 |---|---|---|
-| **A. Ondo Global Markets tokens via StarkGate.** Anyone can call `enrollTokenBridge(token)` on Ethereum (verified in contract source). StarkGate then deploys and controls the Starknet token | Real issuer tokens. Plain non-rebasing ERC-20s: dividends and splits are handled by a separate Ondo price multiplier, so a 1:1 copy keeps its value. Hours of work, ~$20 per ticker, and the team holds no keys. **Open blocker:** Ondo's transfer compliance check might reject the bridge as caller or recipient | **Primary**, gated by a fork test |
+| **A. Ondo Global Markets tokens via StarkGate.** Anyone can call `enrollTokenBridge(token)` on Ethereum (verified in contract source). StarkGate then deploys and controls the Starknet token | Real issuer tokens. Plain non-rebasing ERC-20s: dividends and splits are handled by a separate Ondo price multiplier, so a 1:1 copy keeps its value. Hours of work, ~$20 per ticker, and the team holds no keys. **Open blocker:** Ondo's transfer compliance check might reject the bridge as caller or recipient | **Primary.** Phase 0 verdict GO on a mainnet fork, Ethereum side ([phase0-result.md](../phase0-result.md)) |
 | B. xStocks from Solana via a Hyperlane warp route | Solana balances never rebase, so value is preserved. The Bonk and TRUMP routes from Solana to Starknet already exist. But the route deployer owns its security settings, so ownership must be renounced or timelocked | **Fallback** if A fails |
 | C. xStocks from Ethereum via StarkGate | The token rebases (balance = shares × multiplier). Bridged copies would lose dividends and splits, and a reverse split would leave the escrow unable to cover withdrawals | Rejected |
 | D. Synthetic stocks | Legal and solvency risk, and the very model we position against | Rejected |
@@ -444,7 +444,7 @@ Guiding rules:
 5. **The first treasury spend is a professional audit**, then a bug bounty.
 
 ### 6.4 Stock token sourcing and risk containment
-**Phase 0 gate (must pass before build):**
+**Phase 0 gate (must pass before build).** Verdict: GO on a pinned mainnet fork for SPY, NVDA, TSLA, AAPL and COIN; the L2 side and live enrollment are still unproven. Details in [phase0-result.md](../phase0-result.md).
 1. **Ondo compliance fork test.** On an Ethereum mainnet fork, deposit an Ondo GM token (e.g. NVDAon `0x2d1f…bdee`) into StarkGate. If the compliance check rejects the bridge as caller or recipient, switch to path B (Hyperlane + Solana xStocks).
 2. **Enrollment status.** Query StarkGate `getBridge(token)` for each candidate ticker to confirm it is not already enrolled or blocked.
 3. **Ticker selection.** Collect Ondo addresses per ticker. Prefer tickers with 24/7 mint and redeem and the deepest origin-chain liquidity.
@@ -533,7 +533,7 @@ Guiding rules:
 
 ## 10. Open questions for the owner
 1. ~~Brand name~~ **Starkets** (locked). Still open: register `starkets.fun` (plus `.xyz`/`.app` as defensive buys) and X `@starketsfun`; a brand email for git identity.
-2. Day-one tickers (proposed: SPY, NVDA, TSLA, AAPL, COIN, subject to Phase 0).
+2. Day-one tickers: SPY, NVDA, TSLA, AAPL, COIN (confirmed by Phase 0, [phase0-result.md](../phase0-result.md)).
 3. Final country lists for both geoblocking tiers, after legal input.
 4. Confirm the fee model in §5.3.
 5. Confirm the ~$100 of gas for ticker enrollment and deployment as an acceptable exception to "zero capital".
