@@ -1,4 +1,5 @@
 mod fork_utils;
+mod test_collect_fork;
 mod test_ekubo_abi;
 mod test_fee_router_fork;
 mod test_fork_harness;
