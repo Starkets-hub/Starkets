@@ -24,7 +24,8 @@ contract TickerStatusTest is StarkgateFork {
             IGMToken t = IGMToken(tickers[i].l1);
             assertGt(address(t).code.length, 0, "no code");
             assertEq(address(uint160(uint256(vm.load(address(t), BEACON_SLOT)))), refBeacon, "beacon mismatch");
-            // Gate finding, not an assertion: a name over 31 bytes cannot be enrolled on StarkGate as-is.
+            // Gate finding, not an assertion: StarkGate's safeToFelt truncates a name over 31 bytes
+            // rather than reverting (proved in StockPathGate), so a long name only shortens the L2 name.
             uint256 nameLen = bytes(t.name()).length;
             assertLe(bytes(t.symbol()).length, 31, "symbol > 31");
             assertEq(t.symbol(), tickers[i].symbol, "symbol mismatch");
@@ -41,7 +42,7 @@ contract TickerStatusTest is StarkgateFork {
                     tickers[i].symbol,
                     nameLen <= 31
                         ? " | name<=31 ok"
-                        : string.concat(" | name<=31 FAIL (", vm.toString(nameLen), " bytes)"),
+                        : string.concat(" | name>31 L2 truncated (", vm.toString(nameLen), " bytes)"),
                     " | dec 18 | bridge ", status, " | paused ",
                     paused ? "true" : "false"
                 )
