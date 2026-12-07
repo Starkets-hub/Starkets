@@ -20,8 +20,13 @@ Starknet Foundry has no Windows build, so on Windows run the Cairo toolchain ins
 ```
 cd phase0
 cp .env.example .env
-forge install foundry-rs/forge-std --no-git
+forge install foundry-rs/forge-std@v1.17.0 --no-git
 forge build
+forge test -vv
 ```
+
+Tested with forge 1.10.1 and solc 0.8.30 (pinned in `phase0/foundry.toml`). Expected result: `25 tests passed, 0 failed, 0 skipped`.
+
+`ETH_RPC_URL` in `phase0/.env` must serve archive state, because the tests pin a fork block. A `SKIPPED (PAUSED ...)` step in the output is not a GO.
 
 `phase0/lib/` is git-ignored and restored with `forge install`.
