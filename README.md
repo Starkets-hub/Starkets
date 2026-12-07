@@ -1,0 +1,25 @@
+# Starkets
+
+Starkets: memecoins priced in real stocks, on Starknet.
+
+## Repository layout
+
+- `contracts/` - Cairo contracts (Scarb + Starknet Foundry).
+- `phase0/` - Foundry project that fork-tests Ethereum mainnet to validate the stock-price path before any Cairo code is written.
+- `docs/` - design spec, competitor teardown and build plans.
+
+## Toolchain
+
+- Scarb 2.22.0 and Starknet Foundry 0.65.0 (`snforge`, `sncast`) for Cairo.
+- Foundry (`forge`) for the Phase 0 fork tests.
+
+## Phase 0 setup
+
+```
+cd phase0
+cp .env.example .env
+forge install foundry-rs/forge-std --no-git
+forge build
+```
+
+`phase0/lib/` is git-ignored and restored with `forge install`.
