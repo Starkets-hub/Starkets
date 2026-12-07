@@ -162,9 +162,6 @@ contract StockPathGateTest is StarkgateFork {
         assertEq(s.text, "REVERT Ondo compliance: UserBlocked()");
     }
 
-    // Per-ticker tests are the gate: every step they depend on must be OK, and a failure carries
-    // the step's attributed result (REVERT <origin>: <reason>) as its message.
-
     /// Controls: the registry branches of _enroll are reachable and print the right summary line.
     function test_control_registryStates() public {
         Ticker memory t = _ticker("NVDAon");
@@ -210,6 +207,9 @@ contract StockPathGateTest is StarkgateFork {
         console2.log(string.concat("control all tokens paused -> ", line));
         assertEq(line, expected);
     }
+
+    // Per-ticker tests are the gate: every step they depend on must be OK, and a failure carries
+    // the step's attributed result (REVERT <origin>: <reason>) as its message.
 
     function _testEnroll(string memory symbol) internal {
         _logAndRequire(_stepPrefix(symbol, "ENROLL"), _enroll(_ticker(symbol)));
