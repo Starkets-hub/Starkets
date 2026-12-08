@@ -116,6 +116,11 @@ export interface PollerOptions {
 export interface RunPollerOptions extends PollerOptions {
   /** Pause after an idle or lagging poll. Default 1000 ms. */
   pollMs?: number;
+  /**
+   * Stops the loop. Pass the same signal to `createRpc`, so an abort also cuts short an
+   * in-flight request or retry backoff inside a step; the step then rejects with the abort
+   * reason, its transaction never opens or rolls back, and `runPoller` resolves.
+   */
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
@@ -443,6 +448,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
 
 /**
  * Polls until `signal` aborts, pausing `pollMs` whenever it has caught up or the node lags.
+ * An abort resolves the returned promise, also when it interrupts a step (see `signal`).
  * Any other failure (a JSON-RPC error, a decode error, a reorg deeper than the window) is
  * thrown: the process should exit and restart from the committed cursor.
  */
@@ -452,7 +458,13 @@ export async function runPoller(opts: RunPollerOptions): Promise<void> {
   // A function, so each check reads the signal afresh after an await.
   const aborted = () => signal?.aborted === true;
   while (!aborted()) {
-    const r = await poller.step();
+    let r: StepResult;
+    try {
+      r = await poller.step();
+    } catch (e) {
+      if (aborted()) return;
+      throw e;
+    }
     if (r.kind !== 'idle' && r.kind !== 'behind') continue;
     try {
       await sleep(pollMs, signal);

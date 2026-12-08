@@ -317,6 +317,27 @@ describe('poller', () => {
     expect(handler.log).toEqual(expectedEvents(chain, network, [SMOKE_TOKEN]));
   });
 
+  it('stops promptly when aborted during a retry backoff inside a step', async () => {
+    const chain = smokeChain();
+    chain.fail({ status: 503 }, 1_000);
+    const controller = new AbortController();
+    const rpc = createRpc(RPC_URL, {
+      fetch: chain.fetch,
+      signal: controller.signal,
+      maxBackoffMs: 60_000,
+    });
+    const db = await freshDb();
+    const handler = new RecordingHandler(network);
+    setTimeout(() => controller.abort(), 50);
+    const started = Date.now();
+
+    await runPoller({ rpc, db, network, handlers: [handler], signal: controller.signal });
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(handler.log).toEqual([]);
+    expect((await snapshot(db)).state).toEqual([]);
+  });
+
   it('records head and update time on idle polls, before and after the first range', async () => {
     const chain = new FakeChain(D - 1);
     const db = await freshDb();
