@@ -56,6 +56,8 @@ export const network: Network = resolveNetwork(
 );
 
 export const CREATOR = felt(0xc0c0);
+/** The token's payout wallet: the creator's other known address. */
+export const PAYOUT = felt(0xfee0);
 export const TOKEN = felt(0x7070);
 export const LAUNCH_POOL = felt(0x9090);
 export const REFERENCE_POOL = felt(0x9191);
@@ -78,7 +80,7 @@ export async function seededDb(): Promise<ClosableDb> {
     metadataUri: '',
     taxBps: 100,
     creatorWalletBps: 5000,
-    payoutWallet: CREATOR,
+    payoutWallet: PAYOUT,
     guardSeconds: 600,
     launchedAt: T0 - DAY,
     launchBlock: 1,

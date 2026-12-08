@@ -19,6 +19,7 @@ import {
   indexedTo,
   ledger,
   network,
+  PAYOUT,
   REFERENCE_POOL,
   STOCK,
   seededDb,
@@ -126,6 +127,22 @@ describe('creator Points', () => {
         // The creator trading its own token is a trader like any other, but not a creator.
         `${CREATOR} trader 0 volume 5000000000`,
         `${CREATOR} creator 0 ${TOKEN} 200000000`,
+      ].sort(),
+    );
+  });
+
+  it('leaves out swaps by the token payout wallet as self-trades too', async () => {
+    const db = await seededDb();
+    await addSwap(db, { ts: T0 + 10, trader: ALICE, volumeUsdRay: usd('100') });
+    await addSwap(db, { ts: T0 + 20, trader: PAYOUT, volumeUsdRay: usd('9000') });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    expect(await ledger(db)).toEqual(
+      [
+        `${ALICE} trader 0 volume 100000000`,
+        `${PAYOUT} trader 0 volume 9000000000`,
+        `${CREATOR} creator 0 ${TOKEN} 20000000`,
       ].sort(),
     );
   });

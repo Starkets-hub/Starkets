@@ -82,8 +82,9 @@ export async function traderEntries(tx: DbTx, h: number): Promise<PointsEntry[]>
 
 /**
  * Creator Points of the epoch at `h`: 0.2 points per dollar of volume on each token the account
- * created, per token. A swap by the creator itself is left out; a swap by an unknown sender (the
- * zero address) is not, since it is nobody's self-trade.
+ * created, per token. A swap by the creator or by the token's payout wallet (the creator's
+ * other known address) is left out; a swap by an unknown sender (the zero address) is not,
+ * since it is nobody's self-trade.
  */
 export async function creatorEntries(tx: DbTx, h: number): Promise<PointsEntry[]> {
   const rows = await tx
@@ -96,7 +97,11 @@ export async function creatorEntries(tx: DbTx, h: number): Promise<PointsEntry[]
     .innerJoin(pools, eq(pools.poolId, swaps.poolId))
     .innerJoin(tokens, eq(tokens.address, swaps.token))
     .where(
-      and(inLaunchPoolsDuring(h, h + POINTS_RULES.epochSeconds), ne(swaps.trader, tokens.creator)),
+      and(
+        inLaunchPoolsDuring(h, h + POINTS_RULES.epochSeconds),
+        ne(swaps.trader, tokens.creator),
+        ne(swaps.trader, tokens.payoutWallet),
+      ),
     )
     .groupBy(tokens.creator, swaps.token);
   const out: PointsEntry[] = [];
