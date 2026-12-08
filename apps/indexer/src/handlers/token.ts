@@ -4,7 +4,7 @@
  */
 import { transfers } from '@starkets/db';
 import type { Handler } from '../poller.ts';
-import { applyTransfer } from './balances.ts';
+import { applyTransfer, rebuildBalances } from './balances.ts';
 import { rawColumns } from './raw.ts';
 
 export function createTokenHandler(): Handler {
@@ -28,6 +28,8 @@ export function createTokenHandler(): Handler {
       if (inserted.length > 0) await applyTransfer(tx, ev.emitter, ev.from, ev.to, ev.value);
     },
 
-    async rebuild() {},
+    async rebuild(tx) {
+      await rebuildBalances(tx);
+    },
   };
 }

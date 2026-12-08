@@ -5,7 +5,7 @@
  */
 import type { DecodedEvent } from '@starkets/chain';
 import { type DbTx, graduationEvents, tokens } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import { desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import type { EventMeta } from '../poller.ts';
 import { rawColumns } from './raw.ts';
 
@@ -27,4 +27,24 @@ export async function recordGraduationEvent(
   if (inserted.length === 0) return;
   const fields = kind === 'graduated' ? { graduatedAt: at } : { gradArmedAt: at };
   await tx.update(tokens).set(fields).where(eq(tokens.address, ev.token));
+}
+
+/** The `at` of the token's latest graduation event of `kinds`, in chain order; NULL if none. */
+function latestAt(kinds: SQL): SQL {
+  return sql`(select ${graduationEvents.at} from ${graduationEvents}
+    where ${graduationEvents.token} = ${tokens.address} and ${kinds}
+    order by ${desc(graduationEvents.blockNumber)}, ${desc(graduationEvents.txIndex)},
+      ${desc(graduationEvents.eventIndex)}
+    limit 1)`;
+}
+
+/**
+ * Recomputes every token's milestones from the stored events: an armed or reset event sets
+ * `grad_armed_at` (a reset to NULL), a graduation sets `graduated_at`.
+ */
+export async function rebuildGraduation(tx: DbTx): Promise<void> {
+  await tx.update(tokens).set({
+    gradArmedAt: latestAt(inArray(graduationEvents.kind, ['armed', 'reset'])),
+    graduatedAt: latestAt(eq(graduationEvents.kind, 'graduated')),
+  });
 }

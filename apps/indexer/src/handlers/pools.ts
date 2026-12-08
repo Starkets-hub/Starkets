@@ -9,8 +9,16 @@
  * `pools`; Ekubo's own pool id is never used.
  */
 import { type DecodedEvent, type Network, type PoolKey, poolId } from '@starkets/chain';
-import { type DbTx, type PoolKind, pools, tokens, ZERO_FELT } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import {
+  type DbTx,
+  type PoolKind,
+  pools,
+  positionUpdates,
+  swaps,
+  tokens,
+  ZERO_FELT,
+} from '@starkets/db';
+import { type AnyColumn, and, desc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { RangeEvent } from '../poller.ts';
 import { LAUNCH_TOKEN_DECIMALS, quoteDecimals } from './valuation.ts';
 
@@ -215,4 +223,50 @@ export async function applySwapState(
       updatedBlock: state.blockNumber,
     })
     .where(eq(pools.poolId, id));
+}
+
+/** `column` of the pool's latest stored swap, in chain order; NULL if it has none. */
+function latestSwap(column: AnyColumn): SQL {
+  return sql`(select ${column} from ${swaps} where ${swaps.poolId} = ${pools.poolId}
+    order by ${desc(swaps.blockNumber)}, ${desc(swaps.txIndex)}, ${desc(swaps.eventIndex)}
+    limit 1)`;
+}
+
+/**
+ * Rolls `pools` back to the stored events at or below `fork`. A PoolInitialized above the fork
+ * is forgotten; a row nothing stored refers to any more (no launch, swap, position or
+ * initialisation) is deleted; and a pool whose state an orphaned event set takes it from its
+ * latest stored swap, else its initial state. Pools left untouched since the fork keep theirs.
+ */
+export async function rebuildPools(tx: DbTx, fork: number): Promise<void> {
+  await tx
+    .update(pools)
+    .set({ initialSqrtRatio: null, initialTick: null, createdBlock: null })
+    .where(gt(pools.createdBlock, fork));
+  await tx.delete(pools).where(
+    and(
+      isNull(pools.createdBlock),
+      sql`not exists (select 1 from ${tokens} where ${tokens.poolId} = ${pools.poolId})`,
+      sql`not exists (select 1 from ${swaps} where ${swaps.poolId} = ${pools.poolId})`,
+      sql`not exists (select 1 from ${positionUpdates}
+        where ${positionUpdates.poolId} = ${pools.poolId})`,
+    ),
+  );
+  await tx
+    .update(pools)
+    .set({
+      sqrtRatio: latestSwap(swaps.sqrtRatioAfter),
+      tick: latestSwap(swaps.tickAfter),
+      liquidity: latestSwap(swaps.liquidityAfter),
+      updatedBlock: latestSwap(swaps.blockNumber),
+    })
+    .where(or(isNull(pools.updatedBlock), gt(pools.updatedBlock, fork)));
+  await tx
+    .update(pools)
+    .set({
+      sqrtRatio: sql`${pools.initialSqrtRatio}`,
+      tick: sql`${pools.initialTick}`,
+      updatedBlock: sql`${pools.createdBlock}`,
+    })
+    .where(isNull(pools.updatedBlock));
 }

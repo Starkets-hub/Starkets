@@ -90,3 +90,25 @@ async function latestOwner(tx: DbTx, positionId: bigint): Promise<string> {
     .limit(1);
   return row?.to ?? ZERO_FELT;
 }
+
+/**
+ * Recomputes every position from the stored updates and transfers, as indexing builds it: the
+ * pool and bounds of its first update, the sum of all its deltas, and the recipient of its
+ * latest transfer (the zero address if none).
+ */
+export async function rebuildPositions(tx: DbTx): Promise<void> {
+  await tx.delete(positions);
+  const u = positionUpdates;
+  const t = positionTransfers;
+  await tx.execute(sql`
+    insert into ${positions} (position_id, pool_id, owner, lower_tick, upper_tick, liquidity)
+    select distinct on (${u.positionId})
+      ${u.positionId}, ${u.poolId},
+      coalesce((select ${t.to} from ${t} where ${t.positionId} = ${u.positionId}
+        order by ${desc(t.blockNumber)}, ${desc(t.txIndex)}, ${desc(t.eventIndex)} limit 1),
+        ${ZERO_FELT}),
+      ${u.lowerTick}, ${u.upperTick},
+      sum(${u.liquidityDelta}) over (partition by ${u.positionId})
+    from ${u}
+    order by ${u.positionId}, ${u.blockNumber}, ${u.txIndex}, ${u.eventIndex}`);
+}

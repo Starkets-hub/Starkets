@@ -3,7 +3,7 @@
  * zero address never gets a row: a mint only credits the recipient, and a burn only debits the
  * sender and adds to `tokens.burned`.
  */
-import { balances, type DbTx, tokens, ZERO_FELT } from '@starkets/db';
+import { balances, type DbTx, tokens, transfers, ZERO_FELT } from '@starkets/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { numeric } from './sql.ts';
 
@@ -48,4 +48,28 @@ async function debit(tx: DbTx, token: string, account: string, value: bigint): P
     .update(balances)
     .set({ amount: sql`${balances.amount} - ${numeric(value)}` })
     .where(and(eq(balances.token, token), eq(balances.account, account)));
+}
+
+/**
+ * Recomputes every balance and burned total from the stored transfers. A rollback has already
+ * deleted the orphaned transfers, so the accounts they touched are no longer known: the whole
+ * table is rebuilt. An account whose transfers net to zero keeps its row at 0, as indexing
+ * leaves it.
+ */
+export async function rebuildBalances(tx: DbTx): Promise<void> {
+  await tx.delete(balances);
+  await tx.execute(sql`
+    insert into ${balances} (token, account, amount)
+    select token, account, sum(amount) from (
+      select ${transfers.token} as token, ${transfers.to} as account, ${transfers.amount} as amount
+        from ${transfers} where ${transfers.to} <> ${ZERO_FELT}
+      union all
+      select ${transfers.token}, ${transfers.from}, -${transfers.amount}
+        from ${transfers} where ${transfers.from} <> ${ZERO_FELT}
+    ) as deltas
+    group by token, account`);
+  await tx.update(tokens).set({
+    burned: sql`coalesce((select sum(${transfers.amount}) from ${transfers}
+      where ${transfers.token} = ${tokens.address} and ${transfers.to} = ${ZERO_FELT}), 0)`,
+  });
 }

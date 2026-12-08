@@ -5,9 +5,15 @@
 import type { PoolKey } from '@starkets/chain';
 import type { DbTx } from '@starkets/db';
 import type { Handler, RangeEvent } from '../poller.ts';
+import { rebuildCandles } from './candles-rebuild.ts';
 import type { HandlerDeps } from './deps.ts';
-import { ensurePool, initializePool, PoolDirectory } from './pools.ts';
-import { isKnownPosition, recordPositionTransfer, recordPositionUpdate } from './positions.ts';
+import { ensurePool, initializePool, PoolDirectory, rebuildPools } from './pools.ts';
+import {
+  isKnownPosition,
+  rebuildPositions,
+  recordPositionTransfer,
+  recordPositionUpdate,
+} from './positions.ts';
 import { recordSwap } from './swaps.ts';
 
 export function createEkuboHandler(deps: HandlerDeps): Handler {
@@ -80,9 +86,12 @@ export function createEkuboHandler(deps: HandlerDeps): Handler {
       }
     },
 
-    async rebuild() {
+    async rebuild(tx, fromBlock) {
       directory.reset();
       rangePositions = new Map();
+      await rebuildPools(tx, fromBlock);
+      await rebuildPositions(tx);
+      await rebuildCandles(tx, network);
     },
   };
 }

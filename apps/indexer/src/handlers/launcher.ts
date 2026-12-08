@@ -9,7 +9,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { EventMeta, Handler, RangeEvent } from '../poller.ts';
 import type { Rpc } from '../rpc.ts';
 import type { HandlerDeps } from './deps.ts';
-import { recordGraduationEvent } from './graduation.ts';
+import { rebuildGraduation, recordGraduationEvent } from './graduation.ts';
 import { type LaunchViews, readLaunchViews } from './launch-views.ts';
 import { ensurePool, launchPoolKey } from './pools.ts';
 import { rawColumns } from './raw.ts';
@@ -118,8 +118,9 @@ export function createLauncherHandler(deps: HandlerDeps): Handler {
       }
     },
 
-    async rebuild() {
+    async rebuild(tx) {
       views = new Map();
+      await rebuildGraduation(tx);
     },
   };
 }

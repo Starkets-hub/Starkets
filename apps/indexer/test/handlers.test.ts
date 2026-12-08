@@ -26,9 +26,17 @@ import { createHandlers } from '../src/handlers/index.ts';
 import { createPoller, type Handler, type PollerOptions } from '../src/poller.ts';
 import { staticQuoteUsd } from '../src/prices.ts';
 import { createRpc } from '../src/rpc.ts';
-import { type FakeChain, SMOKE_TOKEN } from './fake-rpc.ts';
+import { ekuboSwapped, gradArmed, graduated } from './events.ts';
+import { type FakeChain, felt, SMOKE_TOKEN, transferEvent } from './fake-rpc.ts';
 import { InjectedFailure, indexToHead } from './harness.ts';
-import { DEPLOYER, SMOKE_BLOCKS, SMOKE_POOL_ID, STRK, smokeChain } from './smoke.ts';
+import {
+  DEPLOYER,
+  SMOKE_BLOCKS,
+  SMOKE_POOL_ID,
+  SMOKE_POOL_KEY,
+  STRK,
+  smokeChain,
+} from './smoke.ts';
 import { dumpTables } from './tables.ts';
 
 const network = loadNetwork('sepolia', {});
@@ -355,5 +363,97 @@ describe('smoke launch replay', () => {
 
     const { db: clean } = await indexChain(chain);
     expect(await dumpTables(db)).toEqual(await dumpTables(clean));
+  });
+});
+
+describe('rebuild', () => {
+  /** Clears every derived table and column, keeping the raw rows. */
+  async function deleteDerived(db: ClosableDb): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.delete(balances);
+      await tx.delete(candles);
+      await tx.delete(positions);
+      await tx
+        .update(pools)
+        .set({ sqrtRatio: null, tick: null, liquidity: null, updatedBlock: null });
+      await tx.update(tokens).set({ burned: 0n, gradArmedAt: null, graduatedAt: null });
+    });
+  }
+
+  async function rebuild(db: ClosableDb, handlers: Handler[], fromBlock: number): Promise<void> {
+    await db.transaction(async (tx) => {
+      for (const h of handlers) await h.rebuild(tx, fromBlock);
+    });
+  }
+
+  it('reproduces the derived tables byte for byte from the raw rows, and again', async () => {
+    const { chain } = smokeChain(network);
+    chain.addBlock({
+      events: [
+        gradArmed(network, SMOKE_TOKEN, 1_765_100_000n),
+        graduated(network, SMOKE_TOKEN, 1_765_100_600n),
+      ],
+    });
+    const { db, handlers } = await indexChain(chain);
+    const indexed = await dumpTables(db);
+    expect(indexed.candles.length).toBeGreaterThan(0);
+    expect(indexed.tokens[0]).toMatchObject({ graduatedAt: 1_765_100_600 });
+
+    await deleteDerived(db);
+    await rebuild(db, handlers, SMOKE_BLOCKS.launch);
+    expect(await dumpTables(db)).toEqual(indexed);
+
+    await rebuild(db, handlers, SMOKE_BLOCKS.launch);
+    expect(await dumpTables(db)).toEqual(indexed);
+  });
+
+  it('after a reorg that orphans the sell, equals a fresh index of the new chain', async () => {
+    const { chain } = smokeChain(network, 'sell');
+    const db = await createTestDb();
+    dbs.push(db);
+    const handlers = createHandlers({ network, quoteUsdRay: staticQuoteUsd(network) });
+    const poller = createPoller({ rpc: rpcFor(chain), db, network, handlers });
+    await indexToHead(poller);
+    expect(await smokeSwaps(db)).toHaveLength(3);
+
+    const fork = SMOKE_BLOCKS.sell - 1;
+    chain.fork(fork);
+    chain.addBlock({
+      events: [
+        transferEvent(SMOKE_TOKEN, DEPLOYER, felt(0xa1), 10n ** 18n),
+        ekuboSwapped(network, SMOKE_POOL_KEY, {
+          delta0: 2n * 10n ** 17n,
+          delta1: -2600n * 10n ** 18n,
+          sqrtRatioAfter: 39134000000000000000000000000000000000000n,
+          tickAfter: 9489950n,
+          liquidityAfter: 8695082634840783725258078n,
+        }),
+      ],
+    });
+    chain.addEmptyBlocks(2);
+    expect(await poller.step()).toEqual({ kind: 'reorg', fork });
+    await indexToHead(poller);
+
+    const { db: fresh } = await indexChain(chain);
+    expect(await dumpTables(db)).toEqual(await dumpTables(fresh));
+    expect((await smokeSwaps(db)).map((r) => r.side)).toEqual(['buy', 'buy', 'buy']);
+  });
+
+  it('after a reorg that orphans the launch, leaves nothing of the token', async () => {
+    const { chain } = smokeChain(network, 'buy');
+    const db = await createTestDb();
+    dbs.push(db);
+    const handlers = createHandlers({ network, quoteUsdRay: staticQuoteUsd(network) });
+    const poller = createPoller({ rpc: rpcFor(chain), db, network, handlers, maxRange: 10 });
+    await indexToHead(poller);
+
+    const fork = SMOKE_BLOCKS.launch - 1;
+    chain.fork(fork);
+    chain.addEmptyBlocks(SMOKE_BLOCKS.buy - fork + 1);
+    expect(await poller.step()).toEqual({ kind: 'reorg', fork });
+    await indexToHead(poller);
+
+    const after = await dumpTables(db);
+    expect(Object.entries(after).filter(([, rows]) => rows.length > 0)).toEqual([]);
   });
 });
