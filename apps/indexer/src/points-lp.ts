@@ -2,13 +2,19 @@
  * LP Points of one epoch: the mean USD value of in-range liquidity in the official entry pools,
  * sampled 12 times an hour.
  *
- * A sample at mark `m` sees the chain as of the instant `m`: every event with `ts < m`, and none
- * stamped `m` or later. The one rule applies to all three inputs of a sample, so they always
- * describe the same moment:
- * - the liquidity of each range: the sum of its `position_updates` deltas;
- * - the owner: the recipient of the latest `position_transfers` row in chain order;
- * - the pool state: the last swap in chain order, else the pool's initial or seeded state (a
- *   stored position implies the pool was initialised before it).
+ * Sample boundaries, defined here once. The marks of the epoch at `h` are `m = h + 300k`,
+ * k = 0..11. Every input is read strictly before a time: an event stamped `t` belongs to the
+ * chain state of every instant after `t`, never to the instant `t` itself.
+ * - Owner: the recipient of the latest `position_transfers` row with `ts < m`, in chain order.
+ * - Pool state: the last swap with `ts < m` in chain order, else the pool's initial or seeded
+ *   state (a stored position implies the pool was initialised before it).
+ * - Liquidity of each range: its least liquidity over the sample window, so liquidity parked
+ *   just around a mark earns nothing. The window of mark `m` is the events with `ts` in
+ *   `[m - 300, m)`. The sample counts every delta with `ts < m - 300` (the state at the
+ *   previous mark) plus only the withdrawals inside the window; a deposit inside the window
+ *   waits for the next sample, whose base includes it. This is the window minimum whenever no
+ *   deposit precedes a withdrawal inside one window, and below it otherwise: a deposit never
+ *   offsets a withdrawal made in the same window. A result of 0 or less contributes nothing.
  *
  * Liquidity is summed per (position id, pool, bounds) from the raw updates, never read from
  * `positions`, because one Positions NFT can hold several ranges. Only NFTs whose mint is stored
@@ -103,6 +109,10 @@ const minted = (db: Db) =>
       ),
   );
 
+/** A delta's part in the sample at `m.mark`: all of it before the window, else withdrawals. */
+const windowDelta = sql`case when u.ts < m.mark - ${spacing}::int8 or u.liquidity_delta < 0
+  then u.liquidity_delta else 0 end`;
+
 interface RangeAtMark {
   positionId: bigint;
   poolId: string;
@@ -112,7 +122,7 @@ interface RangeAtMark {
   liquidity: bigint;
 }
 
-/** Every eligible range with positive liquidity at each mark of the epoch at `h`. */
+/** Every eligible range with positive sample liquidity (see the header) at each mark of `h`. */
 async function rangesAtMarks(tx: DbTx, h: number, poolIds: readonly string[]) {
   const rows = await queryRows<{
     position_id: string;
@@ -125,14 +135,14 @@ async function rangesAtMarks(tx: DbTx, h: number, poolIds: readonly string[]) {
     tx,
     sql`select u.position_id::text as position_id, u.pool_id, u.lower_tick::text as lower_tick,
         u.upper_tick::text as upper_tick, m.mark::text as mark,
-        sum(u.liquidity_delta)::text as liquidity
+        sum(${windowDelta})::text as liquidity
       from ${marksSeries(h)} as m(mark)
       join ${positionUpdates} u on u.ts < m.mark
       where u.pool_id in (${idList(poolIds)})
         and exists (select 1 from ${positionTransfers} t
           where t.position_id = u.position_id and t."from" = ${ZERO_FELT})
       group by u.position_id, u.pool_id, u.lower_tick, u.upper_tick, m.mark
-      having sum(u.liquidity_delta) > 0`,
+      having sum(${windowDelta}) > 0`,
   );
   return rows.map(
     (r): RangeAtMark => ({
@@ -269,8 +279,10 @@ export async function lpEntries(
 }
 
 /**
- * Epoch starts in `[from, to)` where some eligible range holds liquidity at one of the marks:
- * the only hours that can hold LP Points. Read once per run, from the raw updates.
+ * Epoch starts in `[from, to)` that can hold LP Points, read once per run from the raw updates.
+ * A sample at `m` never counts more liquidity than the chain held at the instant `m - 300`, so
+ * an hour is a candidate when some eligible range is live at the instant one spacing before
+ * one of its marks: a superset of the hours with Points.
  */
 export async function lpHours(
   db: Db,
@@ -318,9 +330,10 @@ export async function lpHours(
       if (before > 0n !== after > 0n) live += after > 0n ? 1 : -1;
     }
     if (live === 0) return;
-    // This state holds for the marks in (g.ts, next update time]: every multiple of the spacing.
-    const until = Math.min(groups[i + 1]?.ts ?? to, to - 1);
-    const firstMark = g.ts - (g.ts % spacing) + spacing;
+    // This state holds at the instants (g.ts, next update time], so it bounds the samples one
+    // spacing later: the multiples of the spacing in (g.ts + spacing, next + spacing].
+    const until = Math.min((groups[i + 1]?.ts ?? to) + spacing, to - 1);
+    const firstMark = g.ts - (g.ts % spacing) + 2 * spacing;
     const lastMark = until - (until % spacing);
     for (let h = hourStart(firstMark); h <= lastMark; h += POINTS_RULES.epochSeconds) {
       if (h >= from) hours.add(h);

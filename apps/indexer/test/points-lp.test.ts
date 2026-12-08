@@ -76,13 +76,16 @@ async function entryDb() {
   return db;
 }
 
-/** Mints NFT `id` to `owner` and deposits `liquidity` over `range`, both at `ts`. */
+/**
+ * Mints NFT `id` to `owner` and deposits `liquidity` over `range`, both at `ts`. The default is
+ * before the window of the first mark `T0`, so the position counts from that mark on.
+ */
 async function openPosition(
   db: Awaited<ReturnType<typeof seededDb>>,
   id: bigint,
   owner: string,
   range: { lower: bigint; upper: bigint },
-  ts = T0 - 100,
+  ts = T0 - 400,
   liquidity = L,
 ) {
   await addPositionTransfer(db, { ts, positionId: id, from: ZERO_FELT, to: owner });
@@ -199,7 +202,7 @@ describe('LP Points', () => {
   it('sums the ranges of one NFT under its position id', async () => {
     const db = await entryDb();
     await openPosition(db, 7n, ALICE, NARROW);
-    await addPositionUpdate(db, { ts: T0 - 50, positionId: 7n, ...WIDE, delta: L });
+    await addPositionUpdate(db, { ts: T0 - 350, positionId: 7n, ...WIDE, delta: L });
     await indexedTo(db, T0 + HOUR);
 
     await runPointsEpochs(db, network, T0 + HOUR);
@@ -207,14 +210,47 @@ describe('LP Points', () => {
     expect(await ledger(db)).toEqual([`${ALICE} lp 0 7 ${lpMicro(12n, both)}`]);
   });
 
-  it('counts liquidity from the first mark after it was added, never at its own second', async () => {
+  it('counts a deposit only from the sample after the window it falls in', async () => {
     const db = await entryDb();
-    // Added exactly at the mark +1800: it counts from +2100, five samples.
+    // Stamped +1800: in the window [1800, 2100) of the mark +2100, so it counts from +2400 on.
     await openPosition(db, 1n, ALICE, NARROW, T0 + 1800);
     await indexedTo(db, T0 + HOUR);
 
     await runPointsEpochs(db, network, T0 + HOUR);
-    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(5n, valueAtZero(NARROW))}`]);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(4n, valueAtZero(NARROW))}`]);
+  });
+
+  it('gives nothing for liquidity deposited at m - 1 and withdrawn at m + 1', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW, T0 + 1799);
+    await addPositionUpdate(db, { ts: T0 + 1801, positionId: 1n, ...NARROW, delta: -L });
+    await indexedTo(db, T0 + HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + HOUR)).toBe(0);
+    expect(await ledger(db)).toEqual([]);
+  });
+
+  it('gives a steady position every sample', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(12n, valueAtZero(NARROW))}`]);
+  });
+
+  it('counts a withdrawal inside a window against that sample, even if redeposited', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    // Half out and back in within [1500, 1800): the mark +1800 sees half, every other mark all.
+    await addPositionUpdate(db, { ts: T0 + 1650, positionId: 1n, ...NARROW, delta: -L / 2n });
+    await addPositionUpdate(db, { ts: T0 + 1700, positionId: 1n, ...NARROW, delta: L / 2n });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    const half = rangeValueUsdRay(pq, L / 2n, NARROW.lower, NARROW.upper, AT_ZERO, stockUsd);
+    const micro = lpMicro(1n, 11n * valueAtZero(NARROW) + half);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${micro}`]);
   });
 
   it('values a whole sample at 0 when its quote has no USD price, USDC half included', async () => {
