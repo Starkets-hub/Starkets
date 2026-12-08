@@ -8,7 +8,7 @@ describe('deviationPct', () => {
   it('gives 5 for a pool at 105 against a reference of 100, which warns', () => {
     const pct = deviationPct(usd('105'), usd('100'));
     expect(pct).toBe(5);
-    expect(deviationWarns(pct)).toBe(true);
+    expect(pct !== null && deviationWarns(pct)).toBe(true);
   });
 
   it('is negative below the reference, and warns from 5 points either way', () => {
@@ -33,8 +33,8 @@ describe('deviationPct', () => {
     expect(deviationPct(0n, usd('100'))).toBe(-100);
   });
 
-  it('refuses a reference that is not positive', () => {
-    expect(() => deviationPct(usd('1'), 0n)).toThrow(RangeError);
-    expect(() => deviationPct(usd('1'), -1n)).toThrow(RangeError);
+  it('has no deviation, rather than an error, against a reference that is not positive', () => {
+    expect(deviationPct(usd('1'), 0n)).toBeNull();
+    expect(deviationPct(usd('1'), -1n)).toBeNull();
   });
 });
