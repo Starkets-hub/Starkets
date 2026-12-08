@@ -12,6 +12,31 @@ importers:
         specifier: 2.6.10
         version: 2.6.10
 
+  apps/indexer:
+    dependencies:
+      '@starkets/chain':
+        specifier: workspace:*
+        version: link:../../packages/chain
+      '@starkets/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.2)(postgres@4.2.0)
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.2
+        version: 0.6.2
+      '@types/node':
+        specifier: 22.20.7
+        version: 22.20.7
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(tsx@4.23.15))
+
   packages/chain:
     dependencies:
       starknet:
