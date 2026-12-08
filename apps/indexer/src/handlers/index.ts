@@ -1,7 +1,11 @@
 /**
  * The indexer's handlers, built from one set of dependencies. They share nothing at runtime:
  * each owns its tables and keeps only range-local state, which `prepare` and `rebuild` reset.
+ * The Points rollback is among them, so no poller built from this list can roll the chain back
+ * without rolling the Points ledger back with it.
  */
+
+import { createPointsRollbackHandler } from '../points.ts';
 import type { Handler } from '../poller.ts';
 import type { HandlerDeps } from './deps.ts';
 import { createEkuboHandler } from './ekubo.ts';
@@ -21,5 +25,6 @@ export function createHandlers(deps: HandlerDeps): Handler[] {
     createTradeRouterHandler(deps),
     createFeeRouterHandler(deps),
     createQuoteRegistryHandler(deps),
+    createPointsRollbackHandler(),
   ];
 }

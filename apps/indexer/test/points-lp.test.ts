@@ -1,0 +1,218 @@
+/**
+ * LP Points: twelve samples an hour of in-range liquidity value in the official entry pool, paid
+ * to the NFT's owner at each sample.
+ */
+import { RAY, tickToSqrtRatio } from '@starkets/chain';
+import { ZERO_FELT } from '@starkets/db';
+import { describe, expect, it } from 'vitest';
+import { createPointsRollbackHandler, runPointsEpochs } from '../src/points.ts';
+import { entryPools, type PoolState, rangeValueUsdRay } from '../src/points-lp.ts';
+import { poolQuoteUsdRay } from '../src/pool-quote.ts';
+import { deleteAbove } from '../src/reorg.ts';
+import { felt } from './fake-rpc.ts';
+import {
+  addPool,
+  addPositionTransfer,
+  addPositionUpdate,
+  addSwap,
+  blockAt,
+  DAY,
+  ENTRY_POOL,
+  HOUR,
+  indexedTo,
+  LAUNCH_POOL,
+  ledger,
+  network,
+  STOCK,
+  seededDb,
+  storeBlock,
+  T0,
+} from './points-seed.ts';
+
+const ALICE = felt(0xa11ce);
+const BOB = felt(0xb0b);
+const Q128 = 2n ** 128n;
+/** About $1,000 over ticks -1000..1000 at tick 0, where one raw stock unit is worth $10^-6. */
+const L = 10n ** 12n;
+const NARROW = { lower: -1000n, upper: 1000n };
+const WIDE = { lower: -2000n, upper: 2000n };
+
+const pq = entryPools(network).get(ENTRY_POOL);
+if (pq === undefined) throw new Error('no entry pool');
+const AT_ZERO: PoolState = { sqrtRatio: Q128, tick: 0n, block: blockAt(T0 - DAY) };
+const stockUsd = poolQuoteUsdRay(pq, Q128);
+const valueAtZero = (range: { lower: bigint; upper: bigint }) =>
+  rangeValueUsdRay(pq, L, range.lower, range.upper, AT_ZERO, stockUsd);
+/** Micro-points for `samples` samples worth `valueRay` each: the hourly mean, floored once. */
+const lpMicro = (samples: bigint, valueRay: bigint) =>
+  (samples * valueRay * 1_000_000n) / (12n * RAY);
+
+/** A database whose entry pool was initialised at tick 0 a day before `T0`. */
+async function entryDb() {
+  const db = await seededDb();
+  await addPool(db, ENTRY_POOL, 'entry', {
+    initialSqrtRatio: Q128,
+    initialTick: 0n,
+    createdBlock: AT_ZERO.block,
+    sqrtRatio: Q128,
+    tick: 0n,
+    liquidity: 0n,
+    updatedBlock: AT_ZERO.block,
+  });
+  return db;
+}
+
+/** Mints NFT `id` to `owner` and deposits `liquidity` over `range`, both at `ts`. */
+async function openPosition(
+  db: Awaited<ReturnType<typeof seededDb>>,
+  id: bigint,
+  owner: string,
+  range: { lower: bigint; upper: bigint },
+  ts = T0 - 100,
+  liquidity = L,
+) {
+  await addPositionTransfer(db, { ts, positionId: id, from: ZERO_FELT, to: owner });
+  await addPositionUpdate(db, { ts, positionId: id, ...range, delta: liquidity });
+}
+
+describe('rangeValueUsdRay', () => {
+  it('values both tokens in USD: about $999.75 for this position at tick 0', () => {
+    const v = valueAtZero(NARROW);
+    expect(v > 999_740n * (RAY / 1000n) && v < 999_760n * (RAY / 1000n)).toBe(true);
+  });
+
+  it('is in range from the lower tick up to, not including, the upper tick', () => {
+    const at = (tick: bigint): PoolState => ({
+      ...AT_ZERO,
+      tick,
+      sqrtRatio: tickToSqrtRatio(tick),
+    });
+    const value = (tick: bigint) => rangeValueUsdRay(pq, L, -1000n, 1000n, at(tick), stockUsd);
+    expect(value(-1000n) > 0n).toBe(true);
+    expect(value(999n) > 0n).toBe(true);
+    expect(value(1000n)).toBe(0n);
+    expect(value(-1001n)).toBe(0n);
+  });
+});
+
+describe('LP Points', () => {
+  it('gives half the points to a position in range for half the samples', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    // Out of range from the mark at +1800 on: six samples in, six out.
+    await addSwap(db, {
+      ts: T0 + 1750,
+      trader: BOB,
+      volumeUsdRay: RAY,
+      pool: ENTRY_POOL,
+      token: STOCK,
+      sqrtRatio: tickToSqrtRatio(5000n),
+      tick: 5000n,
+    });
+    await indexedTo(db, T0 + HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + HOUR)).toBe(1);
+    // Stock trading in the entry pool earns no trader Points.
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(6n, valueAtZero(NARROW))}`]);
+  });
+
+  it('splits an owner change mid-hour by the samples each owner held', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    await addPositionTransfer(db, { ts: T0 + 1700, positionId: 1n, from: ALICE, to: BOB });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    const half = lpMicro(6n, valueAtZero(NARROW));
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${half}`, `${BOB} lp 0 1 ${half}`].sort());
+  });
+
+  it('sums the ranges of one NFT under its position id', async () => {
+    const db = await entryDb();
+    await openPosition(db, 7n, ALICE, NARROW);
+    await addPositionUpdate(db, { ts: T0 - 50, positionId: 7n, ...WIDE, delta: L });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    const both = valueAtZero(NARROW) + valueAtZero(WIDE);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 7 ${lpMicro(12n, both)}`]);
+  });
+
+  it('counts liquidity from the first mark after it was added, never at its own second', async () => {
+    const db = await entryDb();
+    // Added exactly at the mark +1800: it counts from +2100, five samples.
+    await openPosition(db, 1n, ALICE, NARROW, T0 + 1800);
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(5n, valueAtZero(NARROW))}`]);
+  });
+
+  it('gives nothing to a position whose mint is not stored', async () => {
+    const db = await entryDb();
+    // Minted before indexing began: only a later transfer and deposit are stored.
+    await addPositionTransfer(db, { ts: T0 - 100, positionId: 1n, from: BOB, to: ALICE });
+    await addPositionUpdate(db, { ts: T0 - 100, positionId: 1n, ...NARROW, delta: L });
+    await indexedTo(db, T0 + HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + HOUR)).toBe(0);
+    expect(await ledger(db)).toEqual([]);
+  });
+
+  it('gives nothing outside the official entry pools', async () => {
+    const db = await entryDb();
+    await addPositionTransfer(db, { ts: T0 - 100, positionId: 1n, from: ZERO_FELT, to: ALICE });
+    await addPositionUpdate(db, {
+      ts: T0 - 100,
+      positionId: 1n,
+      ...NARROW,
+      delta: L,
+      pool: LAUNCH_POOL,
+    });
+    await indexedTo(db, T0 + HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + HOUR)).toBe(0);
+  });
+
+  it('values a sample at 0 while the pool state is unknown', async () => {
+    const db = await seededDb();
+    // An entry pool row without an initial state, and no swap.
+    await addPool(db, ENTRY_POOL, 'entry');
+    await openPosition(db, 1n, ALICE, NARROW);
+    await indexedTo(db, T0 + HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + HOUR)).toBe(0);
+  });
+
+  it('computes every hour the liquidity is live, and recomputes the same after a rollback', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    // Withdrawn 10 s into hour 2: hour 2 keeps its first sample only.
+    const withdrawal = { ts: T0 + 2 * HOUR + 10, positionId: 1n, ...NARROW, delta: -L };
+    await addPositionUpdate(db, withdrawal);
+    await indexedTo(db, T0 + 5 * HOUR);
+
+    expect(await runPointsEpochs(db, network, T0 + 5 * HOUR)).toBe(3);
+    const before = await ledger(db);
+    const v = valueAtZero(NARROW);
+    expect(before).toEqual([
+      `${ALICE} lp 0 1 ${lpMicro(12n, v)}`,
+      `${ALICE} lp 3600 1 ${lpMicro(12n, v)}`,
+      `${ALICE} lp 7200 1 ${lpMicro(1n, v)}`,
+    ]);
+
+    const forkTs = T0 + HOUR + 500;
+    const fork = await storeBlock(db, forkTs);
+    await db.transaction(async (tx) => {
+      await deleteAbove(tx, fork.number);
+      await createPointsRollbackHandler().rebuild(tx, fork.number);
+    });
+    await indexedTo(db, forkTs);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(12n, v)}`]);
+
+    await addPositionUpdate(db, withdrawal);
+    await indexedTo(db, T0 + 5 * HOUR);
+    expect(await runPointsEpochs(db, network, T0 + 5 * HOUR)).toBe(2);
+    expect(await ledger(db)).toEqual(before);
+  });
+});
