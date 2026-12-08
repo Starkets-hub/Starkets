@@ -33,8 +33,14 @@ export interface TxInput {
   hash?: string;
 }
 
-/** A transport failure served instead of the next request. */
-export type HttpFailure = { status: number } | { network: true };
+/**
+ * A failure served instead of the next request: an HTTP status (optionally with a
+ * `Retry-After` header value), a network error, or a JSON-RPC error answered with HTTP 200.
+ */
+export type HttpFailure =
+  | { status: number; retryAfter?: string }
+  | { network: true }
+  | { rpcError: { code: number; message: string } };
 
 /** Largest `chunk_size` the fake accepts, like a provider's page limit. */
 export const FAKE_MAX_CHUNK = 1024;
@@ -67,6 +73,7 @@ export class FakeChain {
   readonly #blocks: FakeBlock[] = [];
   readonly #first: number;
   readonly #failures: HttpFailure[] = [];
+  readonly #hooks = new Map<string, () => void>();
   #generation = 0;
   #headLead = 0;
   /** JSON-RPC requests served, by method. */
@@ -112,6 +119,14 @@ export class FakeChain {
     for (let i = 0; i < times; i++) this.#failures.push(failure);
   }
 
+  /**
+   * Runs `hook` once, right after the next `method` request is answered, to change the chain
+   * between two requests of the same poll.
+   */
+  afterNext(method: string, hook: () => void): void {
+    this.#hooks.set(method, hook);
+  }
+
   /** Makes `starknet_blockNumber` report `lead` blocks this node does not have yet. */
   reportHeadAhead(lead: number): void {
     this.#headLead = lead;
@@ -130,21 +145,35 @@ export class FakeChain {
     const failure = this.#failures.shift();
     if (failure !== undefined) {
       if ('network' in failure) throw new TypeError('fetch failed');
-      return new Response('unavailable', { status: failure.status });
+      if ('status' in failure) {
+        const headers: Record<string, string> =
+          failure.retryAfter === undefined ? {} : { 'retry-after': failure.retryAfter };
+        return new Response('unavailable', { status: failure.status, headers });
+      }
     }
     const req = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown };
     this.calls.set(req.method, (this.calls.get(req.method) ?? 0) + 1);
+    if (failure !== undefined && 'rpcError' in failure) {
+      return Response.json({ jsonrpc: '2.0', id: req.id, error: failure.rpcError });
+    }
+    let response: Response;
     try {
       const result = this.#dispatch(req.method, req.params);
-      return Response.json({ jsonrpc: '2.0', id: req.id, result });
+      response = Response.json({ jsonrpc: '2.0', id: req.id, result });
     } catch (e) {
       if (!(e instanceof JsonRpcFailure)) throw e;
-      return Response.json({
+      response = Response.json({
         jsonrpc: '2.0',
         id: req.id,
         error: { code: e.code, message: e.message },
       });
     }
+    const hook = this.#hooks.get(req.method);
+    if (hook !== undefined) {
+      this.#hooks.delete(req.method);
+      hook();
+    }
+    return response;
   };
 
   #push(inputs: TxInput[]): FakeBlock {
