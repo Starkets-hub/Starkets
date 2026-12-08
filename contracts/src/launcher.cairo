@@ -34,7 +34,8 @@ pub mod Launcher {
     use crate::interfaces::{
         IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILaunchTokenDispatcher,
         ILaunchTokenDispatcherTrait, ILauncher, IQuoteRegistryDispatcher,
-        IQuoteRegistryDispatcherTrait, LaunchInfo, LaunchParams,
+        IQuoteRegistryDispatcherTrait, ITradeRouterDispatcher, ITradeRouterDispatcherTrait,
+        LaunchInfo, LaunchParams,
     };
     use crate::math::fees::{FeeSplit, split_collected, tax_bps_to_pool_fee};
     use crate::math::ticks;
@@ -58,6 +59,9 @@ pub mod Launcher {
         quote_registry: ContractAddress,
         fee_router: ContractAddress,
         trade_router: ContractAddress,
+        // The TradeRouter's fee wallets, read from it once at deployment.
+        fee_treasury: ContractAddress,
+        fee_growth: ContractAddress,
         ekubo_core: ContractAddress,
         ekubo_positions: ContractAddress,
         ekubo_router: ContractAddress,
@@ -122,7 +126,8 @@ pub mod Launcher {
         pub at: u64,
     }
 
-    /// Every address is fixed for the life of the contract.
+    /// Every address is fixed for the life of the contract. The TradeRouter's treasury and
+    /// growth wallets are read from it here, once.
     #[constructor]
     fn constructor(
         ref self: ContractState,
@@ -138,6 +143,9 @@ pub mod Launcher {
         self.quote_registry.write(quote_registry);
         self.fee_router.write(fee_router);
         self.trade_router.write(trade_router);
+        let trade = ITradeRouterDispatcher { contract_address: trade_router };
+        self.fee_treasury.write(trade.treasury());
+        self.fee_growth.write(trade.growth());
         self.ekubo_core.write(ekubo_core);
         self.ekubo_positions.write(ekubo_positions);
         self.ekubo_router.write(ekubo_router);
@@ -177,9 +185,12 @@ pub mod Launcher {
                 now + params.guard_seconds
             };
             // Every address that holds meme in transit: Ekubo Core, Positions and Router,
-            // this contract, and the two Starkets routers.
+            // this contract, and the two Starkets routers. Also the TradeRouter's fee wallets,
+            // which receive meme on every TradeRouter sell: capped, a donation filling either
+            // one to the wallet cap would block those sells until the window closed.
             let exempt = array![
                 core, positions, router, launcher, self.trade_router.read(), self.fee_router.read(),
+                self.fee_treasury.read(), self.fee_growth.read(),
             ];
             let mut calldata = array![];
             params.name.serialize(ref calldata);

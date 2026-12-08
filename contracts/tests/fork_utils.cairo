@@ -14,7 +14,7 @@ use starkets::ekubo::{
 };
 use starkets::interfaces::{
     IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait,
-    LaunchParams, QuoteConfig,
+    ITradeRouterDispatcher, ITradeRouterDispatcherTrait, LaunchParams, QuoteConfig,
 };
 use starknet::{ClassHash, ContractAddress};
 
@@ -206,9 +206,13 @@ pub fn deploy_stack() -> Stack {
 // predictable.
 pub const NOW: u64 = 1_800_000_000;
 
-/// Addresses the Launcher passes to every token as guard-exempt.
+/// Addresses the Launcher passes to every token as guard-exempt, in its order.
 pub fn exempt(stack: Stack) -> Array<ContractAddress> {
-    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, stack.trade_router, stack.fee_router]
+    let trade = ITradeRouterDispatcher { contract_address: stack.trade_router };
+    array![
+        CORE(), POSITIONS(), ROUTER(), stack.launcher, stack.trade_router, stack.fee_router,
+        trade.treasury(), trade.growth(),
+    ]
 }
 
 /// Address the Launcher's `deploy_syscall` gives the token for `creator` and `p`, at `NOW`.

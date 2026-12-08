@@ -98,10 +98,10 @@ pub mod TradeRouter {
                 Errors::TRANSFER_FAILED,
             );
 
-            // On a launch-token sell inside the guard window this contract is an exempt
-            // recipient, but the treasury and growth wallets are not. Each takes 0.15% of the
-            // meme sold through here, so either would reach the wallet cap only after sales of
-            // 20 times the total supply within the window.
+            // On a launch-token sell inside the guard window, this contract and both fee
+            // wallets are guard-exempt recipients: the Launcher adds the wallets to every
+            // token's exempt list. Were a wallet capped, anyone could fill it to the cap with a
+            // donation and make the meme fee of every later sell revert until the window closed.
             let (treasury_fee, growth_fee, net_in) = instant_fee(amount);
             if treasury_fee > 0 {
                 assert(token.transfer(self.treasury.read(), treasury_fee), Errors::TRANSFER_FAILED);
