@@ -28,7 +28,10 @@ pub mod FeeRouter {
         IClearDispatcher, IClearDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait,
         RouteNode, TokenAmount, i129,
     };
-    use crate::interfaces::{IFeeRouter, ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait};
+    use crate::interfaces::{
+        IFeeRouter, ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncherDispatcher,
+        ILauncherDispatcherTrait,
+    };
     use crate::math::fees::split_protocol_usdc;
     use crate::route::assert_route;
 
@@ -42,6 +45,7 @@ pub mod FeeRouter {
     pub mod Errors {
         pub const ZERO_ADDRESS: felt252 = 'ZERO_ADDRESS';
         pub const ALREADY_SET: felt252 = 'ALREADY_SET';
+        pub const NO_LAUNCHER: felt252 = 'NO_LAUNCHER';
         pub const PLATFORM_IS_USDC: felt252 = 'PLATFORM_IS_USDC';
         pub const ONLY_LAUNCHER: felt252 = 'ONLY_LAUNCHER';
         pub const ONLY_KEEPER: felt252 = 'ONLY_KEEPER';
@@ -198,6 +202,11 @@ pub mod FeeRouter {
             // USDC is the buyback input; it cannot also be the burned output.
             assert(token != self.usdc.read(), Errors::PLATFORM_IS_USDC);
             assert(self.platform_token.read().is_zero(), Errors::ALREADY_SET);
+            // The platform token is burned through `ILaunchToken::burn`, so it must be a Starkets
+            // launch. `info` panics `'UNKNOWN_TOKEN'` for any other token.
+            let launcher = self.launcher.read();
+            assert(launcher.is_non_zero(), Errors::NO_LAUNCHER);
+            let _ = ILauncherDispatcher { contract_address: launcher }.info(token);
             self.platform_token.write(token);
             self.emit(PlatformTokenSet { token });
         }

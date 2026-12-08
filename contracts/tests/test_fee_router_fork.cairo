@@ -2,17 +2,18 @@ use openzeppelin::interfaces::token::erc20::{IERC20Dispatcher, IERC20DispatcherT
 use snforge_std::{
     ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, EventSpyTrait,
     EventsFilterTrait, declare, spy_events, start_cheat_block_timestamp_global,
-    start_cheat_caller_address, stop_cheat_caller_address,
+    start_cheat_caller_address, start_mock_call, stop_cheat_caller_address,
 };
 use starkets::constants::{MAX_SQRT_RATIO, MIN_SQRT_RATIO, TOTAL_SUPPLY, WAD};
 use starkets::ekubo::{
-    ICoreDispatcher, ICoreDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait, PoolKey,
-    RouteNode, TokenAmount, i129,
+    Bounds, ICoreDispatcher, ICoreDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait,
+    PoolKey, RouteNode, TokenAmount, i129,
 };
 use starkets::fee_router::FeeRouter;
 use starkets::interfaces::{
     IFeeRouterDispatcher, IFeeRouterDispatcherTrait, IFeeRouterSafeDispatcher,
-    IFeeRouterSafeDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait, LaunchParams,
+    IFeeRouterSafeDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait, LaunchInfo,
+    LaunchParams,
 };
 use starknet::ContractAddress;
 use super::fork_utils::{
@@ -92,7 +93,33 @@ fn as_owner(fr: ContractAddress) {
     start_cheat_caller_address(fr, FEE_OWNER());
 }
 
+/// Makes the stand-in `LAUNCHER()` answer `info` for any token, as if it had launched it, so
+/// `set_platform_token` accepts the stand-in tokens of the unit tests.
+fn mock_launcher_info() {
+    let zero_tick = i129 { mag: 0, sign: false };
+    let info = LaunchInfo {
+        creator: CREATOR(),
+        payout_wallet: CREATOR(),
+        quote_token: USDC(),
+        pool_key: PoolKey {
+            token0: PLATFORM(), token1: USDC(), fee: 0, tick_spacing: 1000, extension: zero(),
+        },
+        bounds: Bounds { lower: zero_tick, upper: zero_tick },
+        position_id: 1,
+        meme_is_token0: true,
+        initial_tick: zero_tick,
+        tax_bps: 100,
+        creator_wallet_bps: 5000,
+        launched_at: NOW,
+        graduated: false,
+        grad_first_seen: 0,
+        via_agent: false,
+    };
+    start_mock_call(LAUNCHER(), selector!("info"), info);
+}
+
 fn set_platform(fr: ContractAddress, token: ContractAddress) {
+    mock_launcher_info();
     as_owner(fr);
     fee_router(fr).set_platform_token(token);
     stop_cheat_caller_address(fr);
@@ -324,6 +351,7 @@ fn test_set_once_guards() {
 
     r.set_launcher(LAUNCHER());
     expect_err(s.set_launcher(OTHER()), 'ALREADY_SET');
+    mock_launcher_info();
     r.set_platform_token(PLATFORM());
     expect_err(s.set_platform_token(OTHER()), 'ALREADY_SET');
     // The keeper can be replaced any number of times.
@@ -808,4 +836,25 @@ fn test_split_usdc_pays_rotated_wallets() {
     assert(balance(USDC(), NEW_GROWTH()) == 2_500 * USD, 'new growth');
     assert(balance(USDC(), TREASURY()) == treasury_before, 'old treasury');
     assert(balance(USDC(), GROWTH()) == growth_before, 'old growth');
+}
+
+// ---------------------------------------------------------------------------------------
+// Platform token validation.
+
+#[test]
+#[feature("safe_dispatcher")]
+fn test_platform_token_must_be_a_launch() {
+    // Without a launcher there is nothing to check the token against.
+    let fr = deploy_fee_router();
+    as_owner(fr);
+    expect_err(safe(fr).set_platform_token(PLATFORM()), 'NO_LAUNCHER');
+    stop_cheat_caller_address(fr);
+    assert(fee_router(fr).platform_token() == zero(), 'set without launcher');
+
+    // The real Launcher refuses a token it did not deploy.
+    let stack = deploy_stack();
+    as_owner(stack.fee_router);
+    expect_err(safe(stack.fee_router).set_platform_token(STRK()), 'UNKNOWN_TOKEN');
+    stop_cheat_caller_address(stack.fee_router);
+    assert(fee_router(stack.fee_router).platform_token() == zero(), 'set unknown token');
 }

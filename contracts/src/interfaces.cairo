@@ -138,7 +138,9 @@ pub trait IFeeRouter<TContractState> {
     /// Owner only, once (`'ALREADY_SET'`). The only address allowed to call `notify`.
     fn set_launcher(ref self: TContractState, launcher: ContractAddress);
     /// Owner only, once (`'ALREADY_SET'`). Protocol fees of this token's own pools buy it
-    /// back, and so does the buyback share of every USDC split.
+    /// back, and so does the buyback share of every USDC split. The token must be a launch
+    /// of the launcher, so the launcher must be set first (`'NO_LAUNCHER'`, then the
+    /// Launcher's `'UNKNOWN_TOKEN'`).
     fn set_platform_token(ref self: TContractState, token: ContractAddress);
     /// Owner only. Replaces the address allowed to run the swap functions.
     fn set_keeper(ref self: TContractState, keeper: ContractAddress);
