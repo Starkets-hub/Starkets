@@ -1,9 +1,13 @@
 /**
- * Ekubo Positions NFTs in followed pools: liquidity changes from `PositionUpdated` and owners
+ * Ekubo Positions NFTs: liquidity changes in followed pools from `PositionUpdated` and owners
  * from NFT transfers, as raw rows plus the current `positions` row.
+ *
+ * A `positions` row is derived only for an NFT whose mint (a transfer from 0x0) is stored.
+ * Liquidity deposited before indexing began is unknown, so a later withdrawal of it would
+ * drive a derived balance negative; such positions keep only their raw rows.
  */
 import { type DbTx, positions, positionTransfers, positionUpdates, ZERO_FELT } from '@starkets/db';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { EventMeta } from '../poller.ts';
 import { rawColumns } from './raw.ts';
 import { numeric } from './sql.ts';
@@ -38,10 +42,11 @@ export async function recordPositionUpdate(
     .where(eq(positions.positionId, change.positionId))
     .returning({ positionId: positions.positionId });
   if (updated.length > 0) return;
+  if (!(await isMinted(tx, change.positionId))) return;
   await tx.insert(positions).values({
     positionId: change.positionId,
     poolId: change.poolId,
-    // The NFT is minted just before the deposit, so its owner is usually already stored.
+    // The mint is stored, so the owner is too.
     owner: await latestOwner(tx, change.positionId),
     lowerTick: change.lowerTick,
     upperTick: change.upperTick,
@@ -67,12 +72,13 @@ export async function recordPositionTransfer(
     .where(eq(positions.positionId, transfer.positionId));
 }
 
-/** Whether the indexer already holds `positionId`. */
-export async function isKnownPosition(tx: DbTx, positionId: bigint): Promise<boolean> {
+/** Whether the mint of `positionId` is stored. */
+async function isMinted(tx: DbTx, positionId: bigint): Promise<boolean> {
   const rows = await tx
-    .select({ positionId: positions.positionId })
-    .from(positions)
-    .where(eq(positions.positionId, positionId));
+    .select({ positionId: positionTransfers.positionId })
+    .from(positionTransfers)
+    .where(and(eq(positionTransfers.positionId, positionId), eq(positionTransfers.from, ZERO_FELT)))
+    .limit(1);
   return rows.length > 0;
 }
 
@@ -92,9 +98,9 @@ async function latestOwner(tx: DbTx, positionId: bigint): Promise<string> {
 }
 
 /**
- * Recomputes every position from the stored updates and transfers, as indexing builds it: the
- * pool and bounds of its first update, the sum of all its deltas, and the recipient of its
- * latest transfer (the zero address if none).
+ * Recomputes every position from the stored updates and transfers, as indexing builds it: only
+ * NFTs whose mint is stored, each with the pool and bounds of its first update, the sum of all
+ * its deltas, and the recipient of its latest transfer.
  */
 export async function rebuildPositions(tx: DbTx): Promise<void> {
   await tx.delete(positions);
@@ -110,5 +116,7 @@ export async function rebuildPositions(tx: DbTx): Promise<void> {
       ${u.lowerTick}, ${u.upperTick},
       sum(${u.liquidityDelta}) over (partition by ${u.positionId})
     from ${u}
+    where exists (select 1 from ${t}
+      where ${t.positionId} = ${u.positionId} and ${t.from} = ${ZERO_FELT})
     order by ${u.positionId}, ${u.blockNumber}, ${u.txIndex}, ${u.eventIndex}`);
 }
