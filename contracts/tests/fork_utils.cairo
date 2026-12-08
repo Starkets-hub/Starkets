@@ -80,12 +80,6 @@ pub fn fund(token: ContractAddress, to: ContractAddress, amount: u256) {
     store(token, slot, array![amount.low.into(), amount.high.into()].span());
 }
 
-// Placeholder until the TradeRouter exists. The Launcher only uses it as a guard-exempt
-// address and as the token's trade router.
-pub fn TRADE_ROUTER() -> ContractAddress {
-    addr('TRADE_ROUTER')
-}
-
 pub fn REGISTRY_OWNER() -> ContractAddress {
     addr('REGISTRY_OWNER')
 }
@@ -130,6 +124,7 @@ pub const USDC_START_TICK: i129 = i129 { mag: 39942474, sign: true };
 pub struct Stack {
     pub launcher: ContractAddress,
     pub fee_router: ContractAddress,
+    pub trade_router: ContractAddress,
     pub registry: ContractAddress,
     pub token_class: ClassHash,
 }
@@ -153,9 +148,24 @@ pub fn deploy_fee_router() -> ContractAddress {
     fee_router
 }
 
+/// Deploys a TradeRouter paying its fee to `TREASURY` and `GROWTH`, swapping through the
+/// mainnet Ekubo Router.
+pub fn deploy_trade_router() -> ContractAddress {
+    let mut calldata = array![];
+    TREASURY().serialize(ref calldata);
+    GROWTH().serialize(ref calldata);
+    ROUTER().serialize(ref calldata);
+    let (trade_router, _) = declare("TradeRouter")
+        .unwrap()
+        .contract_class()
+        .deploy(@calldata)
+        .unwrap();
+    trade_router
+}
+
 /// Declares the LaunchToken class, deploys the QuoteRegistry with STRK, USDC and ETH
-/// enabled, deploys the FeeRouter, deploys the Launcher against the mainnet Ekubo
-/// contracts and registers it with the FeeRouter.
+/// enabled, deploys the FeeRouter and the TradeRouter, deploys the Launcher against the
+/// mainnet Ekubo contracts and registers it with the FeeRouter.
 pub fn deploy_stack() -> Stack {
     let token_class = *declare("LaunchToken").unwrap().contract_class().class_hash;
 
@@ -173,12 +183,13 @@ pub fn deploy_stack() -> Stack {
         .unwrap();
 
     let fee_router = deploy_fee_router();
+    let trade_router = deploy_trade_router();
 
     let mut calldata = array![];
     token_class.serialize(ref calldata);
     registry.serialize(ref calldata);
     fee_router.serialize(ref calldata);
-    TRADE_ROUTER().serialize(ref calldata);
+    trade_router.serialize(ref calldata);
     CORE().serialize(ref calldata);
     POSITIONS().serialize(ref calldata);
     ROUTER().serialize(ref calldata);
@@ -188,7 +199,7 @@ pub fn deploy_stack() -> Stack {
     IFeeRouterDispatcher { contract_address: fee_router }.set_launcher(launcher);
     stop_cheat_caller_address(fee_router);
 
-    Stack { launcher, fee_router, registry, token_class }
+    Stack { launcher, fee_router, trade_router, registry, token_class }
 }
 
 // Fixed clock for launch tests, so a token's constructor calldata (and so its address) is
@@ -197,7 +208,7 @@ pub const NOW: u64 = 1_800_000_000;
 
 /// Addresses the Launcher passes to every token as guard-exempt.
 pub fn exempt(stack: Stack) -> Array<ContractAddress> {
-    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, TRADE_ROUTER(), stack.fee_router]
+    array![CORE(), POSITIONS(), ROUTER(), stack.launcher, stack.trade_router, stack.fee_router]
 }
 
 /// Address the Launcher's `deploy_syscall` gives the token for `creator` and `p`, at `NOW`.
@@ -212,7 +223,7 @@ pub fn predict(stack: Stack, creator: ContractAddress, p: @LaunchParams) -> Cont
     p.symbol.serialize(ref calldata);
     p.metadata_uri.serialize(ref calldata);
     stack.launcher.serialize(ref calldata);
-    TRADE_ROUTER().serialize(ref calldata);
+    stack.trade_router.serialize(ref calldata);
     guard_end.serialize(ref calldata);
     exempt(stack).span().serialize(ref calldata);
     calculate_contract_address_from_deploy_syscall(
