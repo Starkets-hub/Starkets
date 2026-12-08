@@ -1,6 +1,6 @@
 /**
- * The production network adapters for `safe-fetch.ts`: the system resolver, and an HTTPS
- * transport that connects only to the address the guard validated.
+ * The production transport for `safe-fetch.ts`: HTTPS that connects only to the address the
+ * guard validated.
  *
  * `node:https` takes a `lookup` function, which this transport answers with the validated
  * address whatever name it is asked about. The socket therefore connects to exactly the address
@@ -9,18 +9,11 @@
  * offers no such hook in Node without an extra dependency, which is why this is not built on it.
  */
 
-import { lookup } from 'node:dns/promises';
 import type { IncomingMessage } from 'node:http';
 import { request } from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
-import type { PinnedFetch, ResolvedAddress, ResolveHost } from './safe-fetch.ts';
-
-/** Every address of `hostname`, from the operating system's resolver. */
-export const systemResolveHost: ResolveHost = async (hostname) => {
-  const answers = await lookup(hostname, { all: true, order: 'verbatim' });
-  return answers.map((a) => ({ address: a.address, family: a.family === 6 ? 6 : 4 }));
-};
+import type { PinnedFetch, ResolvedAddress } from './safe-fetch.ts';
 
 /** A `lookup` for `net.connect` that always answers `address`. */
 export function pinnedLookup(address: ResolvedAddress): LookupFunction {

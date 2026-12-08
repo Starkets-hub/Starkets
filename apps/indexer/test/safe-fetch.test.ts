@@ -138,11 +138,14 @@ describe('refused before any connection', () => {
     ['https://2130706433/token.json', 'decimal-obfuscated loopback'],
     ['https://0177.0.0.1/token.json', 'octal-obfuscated loopback'],
     ['https://0xa9.0xfe.0xa9.0xfe/token.json', 'hex-obfuscated metadata address'],
-  ])('%s (%s)', async (uri) => {
+    ['https://8.8.8.8/token.json', 'a public IPv4 address'],
+    ['https://0x5db8d70e/token.json', 'a hex-obfuscated public address'],
+    ['https://[2001:4860:4860::8888]/token.json', 'a public IPv6 address'],
+  ])('%s (%s): IP address hosts are never fetched', async (uri) => {
     const dns = publicDns();
     const t = transport(() => json({}));
     const reason = await failure(fetchMetadataJson(uri, { ...dns, ...t, gateway: GATEWAY }));
-    expect(reason).toBe('blocked_address');
+    expect(reason).toBe('unsupported_uri');
     expect(dns.queries).toEqual([]);
     expect(t.hops).toEqual([]);
   });
@@ -267,8 +270,8 @@ describe('redirects', () => {
   });
 
   it.each([
-    ['https://169.254.169.254/latest/meta-data/', 'blocked_address'],
-    ['https://[::1]/', 'blocked_address'],
+    ['https://169.254.169.254/latest/meta-data/', 'unsupported_uri'],
+    ['https://[::1]/', 'unsupported_uri'],
     ['http://meta.example.com/plain', 'unsupported_uri'],
     ['file:///etc/passwd', 'unsupported_uri'],
     [`ipfs://${CID}`, 'unsupported_uri'],

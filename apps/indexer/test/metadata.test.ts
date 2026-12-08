@@ -193,11 +193,12 @@ describe('metadata worker', () => {
 
     expect(await w.runOnce()).toEqual({
       stored: [],
-      retrying: [metadataService],
-      unavailable: [http],
+      retrying: [],
+      unavailable: [http, metadataService],
     });
     expect(hops).toEqual([]);
     expect((await tokenRow(db, http))?.flags).toEqual(['metadata_unavailable']);
+    expect((await tokenRow(db, metadataService))?.flags).toEqual(['metadata_unavailable']);
   });
 
   it('stores {} for an empty URI without fetching', async () => {
@@ -252,6 +253,37 @@ describe('metadata worker', () => {
     });
     expect(await w.runOnce()).toEqual({ stored: [], retrying: [failing], unavailable: [] });
     expect(await w.runOnce()).toEqual({ stored: [fresh], retrying: [], unavailable: [] });
+  });
+
+  it('does not let a lookup that hangs delay the next token past its own deadline', async () => {
+    const db = await testDb();
+    const stuck = await addToken(db, 'https://dead.example.com/a.json', 1);
+    const fine = await addToken(db, 'https://meta.example.com/b.json', 2);
+    const cancelled: string[] = [];
+    const resolveHost: ResolveHost = (hostname, signal) =>
+      hostname === 'dead.example.com'
+        ? new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              cancelled.push(hostname);
+              reject(signal.reason);
+            });
+          })
+        : publicDns(hostname, signal);
+    const w = createMetadataWorker({
+      db,
+      fetchPinned: async () => new Response('{"description":"ok"}', { status: 200 }),
+      resolveHost,
+      gateway: GATEWAY,
+      clock: () => T0,
+      timeoutMs: 100,
+      concurrency: 1,
+    });
+    const started = performance.now();
+    expect(await w.runOnce()).toEqual({ stored: [fine], retrying: [stuck], unavailable: [] });
+    // One deadline for the stuck lookup, then the next token at full speed.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(cancelled).toEqual(['dead.example.com']);
+    expect((await tokenRow(db, fine))?.metadata).toEqual({ description: 'ok' });
   });
 
   it('runs passes until stopped, sleeping between them and reporting failed passes', async () => {

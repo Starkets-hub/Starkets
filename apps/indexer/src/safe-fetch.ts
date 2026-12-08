@@ -3,10 +3,11 @@
  * so every hop is checked before anything connects:
  *
  * - Only `https:` on the default port, or `ipfs://` rewritten onto the configured gateway.
- * - The host is resolved here, and every address it resolves to must be public unicast (see
- *   `ip-policy.ts`). IP literals are checked as such; the WHATWG parser has already turned
- *   decimal, octal and hex spellings into dotted quads. Single-label names are refused, so a
- *   resolver's search domains never come into play.
+ * - The host must be a name with at least one dot. IP literals are refused outright, public or
+ *   not, in any spelling (the WHATWG parser has already turned decimal, octal and hex hosts into
+ *   dotted quads, so they are recognised too): metadata has no reason to live on a bare address.
+ * - The name is resolved here, with a signal that cancels the query, and every address it
+ *   resolves to must be public unicast (see `ip-policy.ts`).
  * - The transport (`PinnedFetch`) is handed the validated address and must connect to it, not
  *   resolve the name again: there is no second lookup for DNS rebinding to race.
  * - Redirects are followed by hand, at most two, each hop checked like the first.
@@ -62,8 +63,14 @@ export interface ResolvedAddress {
   family: 4 | 6;
 }
 
-/** Resolves a host name to every address it has. */
-export type ResolveHost = (hostname: string) => Promise<readonly ResolvedAddress[]>;
+/**
+ * Resolves a host name to its addresses. Must stop, and release whatever it holds, when
+ * `signal` aborts: the fetch's deadline is passed in so an abandoned query costs nothing.
+ */
+export type ResolveHost = (
+  hostname: string,
+  signal: AbortSignal,
+) => Promise<readonly ResolvedAddress[]>;
 
 export interface PinnedRequest {
   /** The validated address the connection must go to. */
@@ -119,7 +126,7 @@ export async function fetchMetadataJson(
   try {
     let url = metadataUrl(uri, options.gateway);
     for (let redirects = 0; ; redirects += 1) {
-      const address = await untilAborted(publicAddress(url, options.resolveHost), timeout);
+      const address = await untilAborted(publicAddress(url, options.resolveHost, timeout), timeout);
       const response = await untilAborted(
         options.fetchPinned(url, { address, headers: REQUEST_HEADERS, signal: timeout }),
         timeout,
@@ -173,30 +180,30 @@ function checkedHttpsUrl(value: string): URL {
   if (url.port !== '') {
     throw new MetadataFetchError('unsupported_uri', 'only the default https port is fetched');
   }
-  if (ipLiteralHost(url) === undefined && !url.hostname.includes('.')) {
+  if (ipLiteralHost(url) !== undefined) {
+    throw new MetadataFetchError('unsupported_uri', 'IP address hosts are not fetched');
+  }
+  if (!url.hostname.includes('.')) {
     throw new MetadataFetchError('unsupported_uri', 'single-label host names are not fetched');
   }
   return url;
 }
 
 /** The address to connect to for `url`; every address the host has must be public. */
-async function publicAddress(url: URL, resolveHost: ResolveHost): Promise<ResolvedAddress> {
-  const literal = ipLiteralHost(url);
-  if (literal !== undefined) {
-    if (!isPublicAddress(literal)) {
-      throw new MetadataFetchError('blocked_address', `refused address ${literal}`);
-    }
-    return { address: literal, family: literal.includes(':') ? 6 : 4 };
-  }
+async function publicAddress(
+  url: URL,
+  resolveHost: ResolveHost,
+  signal: AbortSignal,
+): Promise<ResolvedAddress> {
   let answers: readonly ResolvedAddress[];
   try {
-    answers = await resolveHost(url.hostname);
+    answers = await resolveHost(url.hostname, signal);
   } catch (err) {
     throw new MetadataFetchError('dns', err instanceof Error ? err.message : String(err));
   }
   const [first] = answers;
   if (first === undefined) throw new MetadataFetchError('dns', `${url.hostname} has no address`);
-  // One private answer refuses the host: which answer a client picks is not ours to predict.
+  // Only the first answer is connected to, but a name that also points inward is hostile.
   const blocked = answers.find((a) => !isPublicAddress(a.address));
   if (blocked !== undefined) {
     throw new MetadataFetchError(

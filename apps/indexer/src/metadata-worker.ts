@@ -32,7 +32,7 @@ export interface MetadataWorkerOptions {
   db: Db;
   /** Production: `pinnedHttpsFetch`. */
   fetchPinned: PinnedFetch;
-  /** Production: `systemResolveHost`. */
+  /** Production: `dnsResolveHost`. */
   resolveHost: ResolveHost;
   /** From `parseIpfsGateway(process.env.IPFS_GATEWAY)`. */
   gateway: URL;
