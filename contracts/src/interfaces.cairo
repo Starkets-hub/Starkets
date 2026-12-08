@@ -14,6 +14,12 @@ pub trait ILaunchToken<TContractState> {
     fn guard_end(self: @TContractState) -> u64;
     /// Address that received the full supply at deployment.
     fn launcher(self: @TContractState) -> ContractAddress;
+    /// Address granted the built-in unlimited allowance over every holder's balance.
+    fn trade_router(self: @TContractState) -> ContractAddress;
+    /// Whether `account` is on the exempt list fixed at deployment, so the launch guard never
+    /// caps it as a recipient. Transfers sent by the launcher are uncapped as well, whatever
+    /// this returns.
+    fn is_exempt(self: @TContractState, account: ContractAddress) -> bool;
 }
 
 /// Launch parameters of one quote token.

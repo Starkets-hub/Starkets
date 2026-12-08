@@ -326,3 +326,14 @@ fn test_constructor_rejects_zero_launcher() {
 fn test_constructor_rejects_zero_trade_router() {
     assert(deploy_err(LAUNCHER(), 0.try_into().unwrap()) == 'ZERO_TRADE_ROUTER', 'error');
 }
+
+#[test]
+fn test_trade_router_and_exempt_getters() {
+    let token = deploy(GUARD_END);
+    let launch = ILaunchTokenDispatcher { contract_address: token };
+    assert(launch.trade_router() == ROUTER(), 'trade router');
+    assert(launch.is_exempt(EXEMPT()), 'exempt');
+    for account in array![HOLDER(), BUYER(), CREATOR(), ROUTER(), LAUNCHER()] {
+        assert(!launch.is_exempt(account), 'not exempt');
+    }
+}

@@ -596,6 +596,12 @@ fn test_launch_after_fee_wallet_rotation_exempts_new_wallets() {
     let token = launch_as(launcher, CREATOR(), p);
     // The address commits to the constructor calldata, exempt list included.
     assert(token == predicted, 'address');
+    let launch_token = ILaunchTokenDispatcher { contract_address: token };
+    for account in expected.span() {
+        assert(launch_token.is_exempt(*account), 'not exempt');
+    }
+    assert(!launch_token.is_exempt(TREASURY()), 'old treasury exempt');
+    assert(launch_token.trade_router() == stack.trade_router, 'trade router');
 
     // Inside the window, the new wallets take more than the cap; the old treasury does not.
     let info = launcher.info(token);

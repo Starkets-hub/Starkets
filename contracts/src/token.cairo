@@ -208,6 +208,14 @@ pub mod LaunchToken {
         fn launcher(self: @ContractState) -> ContractAddress {
             self.launcher.read()
         }
+
+        fn trade_router(self: @ContractState) -> ContractAddress {
+            self.trade_router.read()
+        }
+
+        fn is_exempt(self: @ContractState, account: ContractAddress) -> bool {
+            self.exempt.read(account)
+        }
     }
 
     #[generate_trait]
