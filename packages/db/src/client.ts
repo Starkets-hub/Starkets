@@ -1,0 +1,68 @@
+/**
+ * Database handles. `createDb` is the production path (postgres.js); `createTestDb` runs PGlite
+ * in memory with the committed migrations applied. Both return the same `Db` type, so indexer
+ * and API code never depends on the driver.
+ */
+import { fileURLToPath } from 'node:url';
+import type { SQL } from 'drizzle-orm';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import * as schema from './schema.ts';
+
+export type Schema = typeof schema;
+
+/** A Drizzle database over either driver. */
+export type Db = PgDatabase<PgQueryResultHKT, Schema>;
+
+/** The transaction handle `db.transaction` passes to its callback. Handlers receive it. */
+export type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** A `Db` that owns its connection; `close` releases it. */
+export type ClosableDb = Db & { close(): Promise<void> };
+
+/**
+ * Runs raw SQL and returns its rows on either driver (postgres.js returns an array, PGlite an
+ * object with `rows`). Raw rows skip the column mappers: values arrive as the driver parses them,
+ * so cast numerics and int8 to `text` in SQL and convert explicitly.
+ */
+export async function queryRows<T extends Record<string, unknown>>(
+  db: Db | DbTx,
+  query: SQL,
+): Promise<T[]> {
+  const res: unknown = await db.execute(query);
+  if (Array.isArray(res)) return res as T[];
+  if (typeof res === 'object' && res !== null && Array.isArray((res as { rows?: unknown }).rows)) {
+    return (res as { rows: T[] }).rows;
+  }
+  throw new TypeError('unexpected raw query result shape from the database driver');
+}
+
+/** The committed drizzle-kit migrations. */
+export const MIGRATIONS_DIR = fileURLToPath(new URL('../drizzle', import.meta.url));
+
+export interface CreateDbOptions {
+  /** Maximum pool connections. Default 10. */
+  max?: number;
+}
+
+/** Connects to PostgreSQL at `url` with postgres.js. Does not run migrations. */
+export function createDb(url: string, options: CreateDbOptions = {}): ClosableDb {
+  const client = postgres(url, { max: options.max ?? 10, onnotice: () => {} });
+  const db = drizzle(client, { schema });
+  return Object.assign(db, { close: () => client.end() });
+}
+
+/**
+ * An in-memory PGlite database with every migration applied, for tests. PGlite is loaded on
+ * demand, so production installs never need it.
+ */
+export async function createTestDb(): Promise<ClosableDb> {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { drizzle: drizzlePglite } = await import('drizzle-orm/pglite');
+  const { migrate } = await import('drizzle-orm/pglite/migrator');
+  const client = new PGlite();
+  const db = drizzlePglite(client, { schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  return Object.assign(db, { close: () => client.close() });
+}
