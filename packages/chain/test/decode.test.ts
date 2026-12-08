@@ -8,8 +8,9 @@ import {
   FeltCursor,
   type RawEvent,
 } from '../src/decode.ts';
-import { loadNetwork, normalizeAddress } from '../src/networks.ts';
+import { loadNetwork, NETWORK_CONFIGS, normalizeAddress, resolveNetwork } from '../src/networks.ts';
 import { SELECTORS } from '../src/selectors.ts';
+import nftMainnetFx from './fixtures/mainnet/positions-nft-transfer.json' with { type: 'json' };
 import buyFx from './fixtures/sepolia/buy.json' with { type: 'json' };
 import claimFx from './fixtures/sepolia/claim.json' with { type: 'json' };
 import collectFx from './fixtures/sepolia/collect.json' with { type: 'json' };
@@ -369,6 +370,83 @@ describe('decodeEvent dispatch', () => {
   it('throws DecodeError on a Transfer of the wrong length from a launch token', () => {
     const t = launchFx.receipt.events[0] as RawEvent;
     expect(() => decodeEvent({ ...t, data: ['0x1'] }, ctx)).toThrow(DecodeError);
+  });
+});
+
+describe('Positions NFT Transfer layouts', () => {
+  const nft = launchFx.receipt.events[3] as RawEvent;
+  const OWNER = '0x0109f122762538d8f190337265d7598abf755a3547b4ffa805f862b30f1c0bf5';
+  const BIG_ID = 2n ** 130n + 11418n;
+
+  it('decodes the unkeyed shape captured on mainnet', () => {
+    // Mainnet has no Starkets deployment yet; the decoder only needs the Ekubo addresses.
+    const placeholder = '0x1';
+    const mainnet = resolveNetwork(
+      {
+        ...NETWORK_CONFIGS.mainnet,
+        deployment: {
+          launcher: placeholder,
+          quoteRegistry: placeholder,
+          feeRouter: placeholder,
+          tradeRouter: placeholder,
+          block: 0,
+        },
+      },
+      {},
+    );
+    const ev = nftMainnetFx.event as RawEvent;
+    expect(ev.keys).toHaveLength(1);
+    expect(ev.data).toHaveLength(4);
+    expect(decodeEvent(ev, { network: mainnet, isLaunchToken: () => false })).toEqual({
+      kind: 'NftTransfer',
+      emitter: mainnet.ekubo.positionsNft,
+      from: ZERO,
+      to: OWNER,
+      tokenId: 0x22f8den,
+    });
+  });
+
+  it('decodes the keyed OpenZeppelin ERC721 shape', () => {
+    const keyed = {
+      from_address: network.ekubo.positionsNft,
+      keys: [SELECTORS.Transfer, network.launcher, OWNER, ...u256(BIG_ID)],
+      data: [],
+    };
+    expect(decodeEvent(keyed, ctx)).toEqual({
+      kind: 'NftTransfer',
+      emitter: network.ekubo.positionsNft,
+      from: network.launcher,
+      to: OWNER,
+      tokenId: BIG_ID,
+    });
+  });
+
+  it('rejects every other shape', () => {
+    const felts = [network.launcher, OWNER, '0x2c9a', '0x0'];
+    const shapes: [string[], string[]][] = [
+      [felts.slice(0, 2), felts.slice(2)], // ERC20-like: 2 keys, 2 data
+      [[], felts.slice(0, 3)], // unkeyed, one data felt short
+      [[], [...felts, '0x0']], // unkeyed, one data felt extra
+      [felts.slice(0, 3), []], // keyed, one key short
+      [felts, ['0x0']], // keyed, with data
+      [felts, felts], // both
+    ];
+    for (const [keys, data] of shapes) {
+      const ev = { ...nft, keys: [SELECTORS.Transfer, ...keys], data };
+      expect(() => decodeEvent(ev, ctx)).toThrow(DecodeError);
+      expect(() => decodeEvent(ev, ctx)).toThrow(expect.objectContaining({ kind: 'NftTransfer' }));
+    }
+  });
+
+  it('range-checks the keyed shape', () => {
+    const keyed = {
+      from_address: network.ekubo.positionsNft,
+      keys: [SELECTORS.Transfer, network.launcher, OWNER, hex(U128), '0x0'],
+      data: [],
+    };
+    expect(() => decodeEvent(keyed, ctx)).toThrow(
+      expect.objectContaining({ kind: 'NftTransfer', section: 'keys' }),
+    );
   });
 });
 

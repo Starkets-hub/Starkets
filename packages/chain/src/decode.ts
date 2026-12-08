@@ -380,10 +380,14 @@ function readQuoteConfig(c: FeltCursor): RegistryQuoteConfig {
   return { startTick: c.readI129(), isStock: c.readBool(), enabled: c.readBool() };
 }
 
-type LayoutTable = ReadonlyMap<string, Layout>;
+/**
+ * Accepted layouts per selector. An event matches the layout with its exact key and data
+ * counts; more than one layout is listed only where real contracts emit more than one shape.
+ */
+type LayoutTable = ReadonlyMap<string, readonly Layout[]>;
 
-function table(entries: [string, Layout][]): LayoutTable {
-  return new Map(entries);
+function table(entries: [string, Layout | readonly Layout[]][]): LayoutTable {
+  return new Map(entries.map(([sel, l]) => [sel, Array.isArray(l) ? l : [l as Layout]]));
 }
 
 const S = SELECTORS;
@@ -535,17 +539,25 @@ const LAUNCH_TOKEN = table([
 ]);
 
 /**
- * Ekubo Positions NFT `Transfer`. Unlike the OpenZeppelin ERC721 event, it has no key
- * fields: data is `from`, `to`, `token_id` (u256). Verified on the Sepolia launch receipt.
+ * Ekubo Positions NFT `Transfer`, in either of two shapes:
+ * - unkeyed: keys are the selector only; data is `from`, `to`, `token_id` (u256). This is
+ *   what the Ekubo NFT emits on both Sepolia (launch receipt) and mainnet (captured event).
+ * - keyed, as OpenZeppelin ERC721 emits it: keys are `from`, `to`, `token_id`; data is empty.
+ * Any other shape is a `DecodeError`.
  */
+const readNftTransfer = (c: FeltCursor) => ({
+  from: c.readAddress(),
+  to: c.readAddress(),
+  tokenId: c.readU256(),
+});
+
 const POSITIONS_NFT = table([
   [
     S.Transfer,
-    layout('NftTransfer', 0, 4, (_, d) => ({
-      from: d.readAddress(),
-      to: d.readAddress(),
-      tokenId: d.readU256(),
-    })),
+    [
+      layout('NftTransfer', 0, 4, (_, d) => readNftTransfer(d)),
+      layout('NftTransfer', 4, 0, (k) => readNftTransfer(k)),
+    ],
   ],
 ]);
 
@@ -609,6 +621,29 @@ function canonicalFelt(felt: string): string | null {
   return v < FELT_PRIME ? `0x${v.toString(16).padStart(64, '0')}` : null;
 }
 
+/** The error for an event whose key and data counts match none of its accepted layouts. */
+function shapeError(variants: readonly Layout[], keys: number, data: number): DecodeError {
+  const first = variants[0] as Layout;
+  const sameKeys = variants.find((v) => v.keys === keys);
+  if (sameKeys !== undefined) {
+    return new DecodeError(
+      first.kind,
+      'data',
+      sameKeys.data,
+      data,
+      `${first.kind} data: expected ${sameKeys.data} felts with ${keys} keys, got ${data}`,
+    );
+  }
+  const accepted = variants.map((v) => v.keys).join(' or ');
+  return new DecodeError(
+    first.kind,
+    'keys',
+    first.keys,
+    keys,
+    `${first.kind} keys: expected ${accepted} felts after the selector, got ${keys}`,
+  );
+}
+
 /**
  * Decodes one event. Dispatch is on the emitter and the selector together, since `Swapped`
  * and `Transfer` are emitted by more than one contract. Returns null for an event this system
@@ -624,28 +659,12 @@ export function decodeEvent(ev: RawEvent, ctx: DecodeContext): EmittedEvent | nu
   const layouts = layoutsFor(emitter, ctx);
   if (layouts === null) return null;
   const sel = canonicalFelt(selector);
-  const spec = sel === null ? undefined : layouts.get(sel);
-  if (spec === undefined) return null;
+  const variants = sel === null ? undefined : layouts.get(sel);
+  if (variants === undefined) return null;
 
   const keys = ev.keys.length - 1;
-  if (keys !== spec.keys) {
-    throw new DecodeError(
-      spec.kind,
-      'keys',
-      spec.keys,
-      keys,
-      `${spec.kind} keys: expected ${spec.keys} felts after the selector, got ${keys}`,
-    );
-  }
-  if (ev.data.length !== spec.data) {
-    throw new DecodeError(
-      spec.kind,
-      'data',
-      spec.data,
-      ev.data.length,
-      `${spec.kind} data: expected ${spec.data} felts, got ${ev.data.length}`,
-    );
-  }
+  const spec = variants.find((v) => v.keys === keys && v.data === ev.data.length);
+  if (spec === undefined) throw shapeError(variants, keys, ev.data.length);
   const k = new FeltCursor(spec.kind, 'keys', ev.keys.slice(1));
   const d = new FeltCursor(spec.kind, 'data', ev.data);
   const decoded = spec.decode(k, d);
