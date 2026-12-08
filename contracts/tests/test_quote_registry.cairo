@@ -358,3 +358,31 @@ fn test_constructor_rejects_zero_owner() {
         Err(data) => assert(*data.at(0) == 'New owner is the zero address', 'wrong error'),
     }
 }
+
+// The emergency switch must stick: a pending proposal with `enabled: true` could otherwise
+// be executed to undo it.
+#[test]
+#[should_panic(expected: 'NO_PENDING')]
+fn test_set_enabled_clears_pending_proposal() {
+    let (registry, address) = deploy();
+    start_cheat_caller_address(address, OWNER());
+    start_cheat_block_timestamp(address, START);
+    registry.propose(USDC(), usdc_config());
+    let mut spy = spy_events();
+    registry.set_enabled(USDC(), false);
+
+    assert(registry.pending(USDC()) == (zero_config(), 0), 'pending kept');
+    spy
+        .assert_emitted(
+            @array![
+                (
+                    address,
+                    QuoteRegistry::Event::QuoteCancelled(
+                        QuoteRegistry::QuoteCancelled { token: USDC() },
+                    ),
+                ),
+            ],
+        );
+    start_cheat_block_timestamp(address, START + QUOTE_TIMELOCK_SECONDS);
+    registry.execute(USDC());
+}

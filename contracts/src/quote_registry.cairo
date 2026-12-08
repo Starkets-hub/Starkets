@@ -180,6 +180,12 @@ pub mod QuoteRegistry {
             let mut config = self.configs.read(token);
             config.enabled = enabled;
             self.configs.write(token, config);
+            // A pending proposal would otherwise undo the switch when executed.
+            if self.pending_eta.read(token) != 0 {
+                self.pending_configs.write(token, zero_config());
+                self.pending_eta.write(token, 0);
+                self.emit(QuoteCancelled { token });
+            }
             self.emit(QuoteEnabled { token, enabled });
         }
 

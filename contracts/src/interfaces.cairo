@@ -40,7 +40,8 @@ pub trait IQuoteRegistry<TContractState> {
     /// Owner only. Drops the pending config of `token`.
     fn cancel(ref self: TContractState, token: ContractAddress);
     /// Owner only. Emergency switch: flips `enabled` immediately, without the timelock.
-    /// Only valid for a token that already has a live config.
+    /// Only valid for a token that already has a live config. Drops any pending config of
+    /// the token, which could otherwise undo the switch.
     fn set_enabled(ref self: TContractState, token: ContractAddress, enabled: bool);
     /// Pending config and its eta. Nothing pending returns the zero config and eta 0.
     fn pending(self: @TContractState, token: ContractAddress) -> (QuoteConfig, u64);
