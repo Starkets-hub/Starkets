@@ -15,8 +15,9 @@ export interface HandlerDeps {
   poolPrices?: PoolPriceBook;
   /**
    * Called once per launch, inside the range's transaction, right after the token's row is
-   * added: the extension point for metadata fetching. It runs where no network I/O may happen,
-   * so it should record work to do, never do it.
+   * added. It runs where no network I/O may happen, so it does local work only: production
+   * passes `createImpersonationCheck`. Metadata is fetched later by the metadata worker, which
+   * picks up every row whose `metadata` is still NULL.
    */
   onTokenLaunched?: (tx: DbTx, token: string) => Promise<void>;
 }
