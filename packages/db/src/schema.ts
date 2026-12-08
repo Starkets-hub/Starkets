@@ -108,6 +108,13 @@ export const CANDLE_CURRENCIES = ['quote', 'usd'] as const;
 export const CANDLE_INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const;
 export const POINTS_KINDS = ['trader', 'creator', 'lp'] as const;
 export const MODERATION_STATUSES = ['hidden', 'flagged'] as const;
+/**
+ * Values of `tokens.flags`, set by the indexer and never cleared by it (a reorg that drops the
+ * launch drops the row and its flags):
+ * - `impersonation_risk`: the name or symbol matches a listed stock (set at launch).
+ * - `metadata_unavailable`: the metadata URI was refused, or failed every retry.
+ */
+export const TOKEN_FLAGS = ['impersonation_risk', 'metadata_unavailable'] as const;
 export const QUOTE_CONFIG_EVENTS = ['executed', 'enabled'] as const;
 export const GRADUATION_EVENTS = ['armed', 'reset', 'graduated'] as const;
 
@@ -116,6 +123,26 @@ export type SwapSide = (typeof SWAP_SIDES)[number];
 export type CandleCurrency = (typeof CANDLE_CURRENCIES)[number];
 export type CandleInterval = (typeof CANDLE_INTERVALS)[number];
 export type PointsKind = (typeof POINTS_KINDS)[number];
+export type ModerationStatus = (typeof MODERATION_STATUSES)[number];
+export type TokenFlag = (typeof TOKEN_FLAGS)[number];
+
+/**
+ * A token's sanitised off-chain metadata, as stored in `tokens.metadata`. Every field is
+ * optional: one that was missing or failed validation is absent. Text is plain text (any HTML in
+ * it was never interpreted); links are absolute URLs in WHATWG serialisation.
+ */
+export interface TokenMetadata {
+  /** At most 500 code points, without control characters other than `\n`. */
+  description?: string;
+  /** `https://` or `ipfs://`. */
+  image?: string;
+  /** `https://`. */
+  website?: string;
+  /** `https://` on x.com or twitter.com. */
+  x?: string;
+  /** `https://` on t.me or telegram.me. */
+  telegram?: string;
+}
 
 // ---------------------------------------------------------------------------------------
 // Constraint helpers
@@ -248,8 +275,11 @@ export const tokens = pgTable(
     symbol: text('symbol').notNull(),
     /** As stored on chain; may be empty. */
     metadataUri: text('metadata_uri').notNull(),
-    /** Sanitised metadata (Task 8); NULL until fetched. */
-    metadata: jsonb('metadata'),
+    /**
+     * Sanitised metadata; NULL until fetched, and for good once `metadata_unavailable` is in
+     * `flags`. `{}` when the URI is empty or no field passed validation.
+     */
+    metadata: jsonb('metadata').$type<TokenMetadata>(),
     taxBps: integer('tax_bps').notNull(),
     creatorWalletBps: integer('creator_wallet_bps').notNull(),
     payoutWallet: text('payout_wallet').notNull(),
@@ -266,7 +296,8 @@ export const tokens = pgTable(
     gradArmedAt: int8('grad_armed_at'),
     /** Sum of transfers to 0x0. */
     burned: numeric78('burned').notNull().default(sql`0`),
-    flags: text('flags').array().notNull().default(sql`'{}'::text[]`),
+    /** `TOKEN_FLAGS` values, each at most once. */
+    flags: text('flags').array().$type<TokenFlag[]>().notNull().default(sql`'{}'::text[]`),
   },
   (t) => [
     // Swap handlers map an Ekubo pool to its token; one launch pool per token.
