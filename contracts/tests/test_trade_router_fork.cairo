@@ -631,3 +631,48 @@ fn test_router_stray_meme_cannot_block_sells_in_guard_window() {
     assert(balance(meme, GROWTH()) == growth_fee, 'growth');
     assert(balance(meme, ROUTER()) == 0 && balance(meme, tr) == 0, 'meme left');
 }
+
+// A two-hop exact-input route: the meme sells into its STRK pool, and the STRK into the
+// live STRK/USDC pool. Only USDC reaches the trader; nothing is left in between.
+#[test]
+#[fork("MAINNET")]
+fn test_multihop_sell_meme_to_usdc_via_strk() {
+    start_cheat_block_timestamp_global(NOW);
+    let stack = deploy_stack();
+    let launcher = ILauncherDispatcher { contract_address: stack.launcher };
+    let mut p = launch_params(GUARD_OPTION_NONE);
+    p.quote_token = STRK();
+    let meme = launch_as(launcher, CREATOR(), p);
+    let meme_strk = launcher.info(meme).pool_key;
+    let tr = stack.trade_router;
+
+    // Buy the meme with STRK first.
+    let spend = 1_000 * STRK_UNIT;
+    fund(STRK(), USER(), spend.into());
+    approve_as(STRK(), USER(), tr, spend.into());
+    let bought = swap_as(tr, USER(), route(meme_strk, STRK()), STRK(), spend, meme, 1);
+    assert(bought > 0, 'bought');
+
+    let hops = array![*route(meme_strk, meme).at(0), *route(strk_usdc_key(), STRK()).at(0)];
+    let (treasury_fee, growth_fee, net_in) = instant_fee(bought);
+    let quoted = quote_out(hops.clone(), meme, net_in);
+    assert(quoted > 0, 'quote');
+    let usdc_before = balance(USDC(), USER());
+    let strk_before = balance(STRK(), USER());
+    let router_strk = balance(STRK(), ROUTER());
+    let router_usdc = balance(USDC(), ROUTER());
+
+    let out = swap_as(tr, USER(), hops, meme, u128_of(bought), USDC(), u128_of(quoted));
+
+    assert(out == quoted, 'out');
+    assert(balance(USDC(), USER()) == usdc_before + out, 'caller usdc');
+    assert(balance(meme, USER()) == 0, 'caller meme');
+    // The intermediate STRK never reaches the trader or stays behind.
+    assert(balance(STRK(), USER()) == strk_before, 'caller strk');
+    assert(balance(STRK(), ROUTER()) == router_strk, 'router strk');
+    assert(balance(USDC(), ROUTER()) == router_usdc, 'router usdc');
+    assert(balance(meme, ROUTER()) == 0 && balance(meme, tr) == 0, 'meme left');
+    assert(balance(STRK(), tr) == 0 && balance(USDC(), tr) == 0, 'tr balance');
+    assert(balance(meme, TREASURY()) == treasury_fee, 'treasury');
+    assert(balance(meme, GROWTH()) == growth_fee, 'growth');
+}
