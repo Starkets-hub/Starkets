@@ -5,7 +5,8 @@ use openzeppelin::interfaces::token::erc20::{
 use openzeppelin::interfaces::token::erc721::{IERC721Dispatcher, IERC721DispatcherTrait};
 use snforge_std::{
     EventSpy, EventSpyAssertionsTrait, EventSpyTrait, EventsFilterTrait, spy_events,
-    start_cheat_block_timestamp_global, start_cheat_caller_address, stop_cheat_caller_address,
+    start_cheat_block_timestamp_global, start_cheat_caller_address, start_mock_call,
+    stop_cheat_caller_address,
 };
 use starkets::constants::{DEV_BUY_MAX_OUT, TICK_SPACING, TOTAL_SUPPLY, WAD, WALLET_CAP};
 use starkets::ekubo::{
@@ -624,4 +625,25 @@ fn transfer_as(token: ContractAddress, from: ContractAddress, to: ContractAddres
     start_cheat_caller_address(token, from);
     IERC20Dispatcher { contract_address: token }.transfer(to, amount);
     stop_cheat_caller_address(token);
+}
+
+// `launch` checks every ERC20 return value, as `collect` does. A quote token whose
+// `transfer_from` reports failure without reverting must not let the dev buy go on.
+#[test]
+#[fork("MAINNET")]
+#[should_panic(expected: 'TRANSFER_FAILED')]
+fn test_launch_dev_buy_rejects_failed_quote_pull() {
+    start_mock_call(USDC(), selector!("transfer_from"), false);
+    launch_with_dev_buy(100 * USD, false);
+}
+
+// The same for the supply deposit: a `false` from the token stops the launch.
+#[test]
+#[fork("MAINNET")]
+#[should_panic(expected: 'TRANSFER_FAILED')]
+fn test_launch_rejects_failed_supply_transfer() {
+    let (stack, launcher) = setup();
+    let p = params(USDC(), 1);
+    start_mock_call(predict(stack, CREATOR(), @p), selector!("transfer"), false);
+    launch_as(launcher, CREATOR(), p);
 }

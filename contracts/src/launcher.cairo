@@ -242,7 +242,7 @@ pub mod Launcher {
             // 4. Deposit the whole supply single-sided. Positions mints the NFT to this
             // contract and clears unused tokens back to it.
             let meme = IERC20Dispatcher { contract_address: token };
-            meme.transfer(positions, TOTAL_SUPPLY);
+            assert(meme.transfer(positions, TOTAL_SUPPLY), Errors::TRANSFER_FAILED);
             // The quote cleared back is only what Positions held before this call (the
             // position takes none); it stays in this contract.
             let (position_id, _, cleared0, cleared1) = IPositionsDispatcher {
@@ -267,8 +267,11 @@ pub mod Launcher {
             let mut dev_buy_out = 0;
             if params.dev_buy_quote_amount > 0 {
                 let amount = params.dev_buy_quote_amount;
-                IERC20Dispatcher { contract_address: quote }
-                    .transfer_from(creator, router, amount.into());
+                assert(
+                    IERC20Dispatcher { contract_address: quote }
+                        .transfer_from(creator, router, amount.into()),
+                    Errors::TRANSFER_FAILED,
+                );
                 // Ekubo prices token1 in token0. Buying token0 raises the price, buying
                 // token1 lowers it; the limit is the extreme in that direction.
                 let sqrt_ratio_limit = if meme_is_token0 {
@@ -288,7 +291,7 @@ pub mod Launcher {
                 // Unspent quote goes back to the caller.
                 clear.clear_minimum_to_recipient(quote, 0, creator);
                 assert(dev_buy_out <= DEV_BUY_MAX_OUT, Errors::DEV_BUY_CAP);
-                meme.transfer(creator, dev_buy_out);
+                assert(meme.transfer(creator, dev_buy_out), Errors::TRANSFER_FAILED);
             }
 
             // 6. Record.
