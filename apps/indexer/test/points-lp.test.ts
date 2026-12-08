@@ -10,10 +10,10 @@ import {
   tickToSqrtRatio,
 } from '@starkets/chain';
 import { ZERO_FELT } from '@starkets/db';
+import { poolQuoteUsdRay } from '@starkets/market';
 import { describe, expect, it } from 'vitest';
 import { createPointsRollbackHandler, runPointsEpochs } from '../src/points.ts';
 import { entryPools, lpEntries, type PoolState, rangeValueUsdRay } from '../src/points-lp.ts';
-import { poolQuoteUsdRay } from '../src/pool-quote.ts';
 import { deleteAbove } from '../src/reorg.ts';
 import { felt } from './fake-rpc.ts';
 import {

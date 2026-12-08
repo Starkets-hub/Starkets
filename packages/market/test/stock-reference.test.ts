@@ -4,8 +4,7 @@
  */
 import { fromDecimalString, RAY, type StockAsset } from '@starkets/chain';
 import { describe, expect, it } from 'vitest';
-import type { FetchFn } from '../src/rpc.ts';
-import { StockReferenceCache, stockReference } from '../src/stock-reference.ts';
+import { type FetchFn, StockReferenceCache, stockReference } from '../src/stock-reference.ts';
 
 const FEED = '49f6b65cb1de6b10eaf75e7c03ca029c306d0357e91b5311b175084a5ad55688';
 const URL = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${FEED}&parsed=true`;

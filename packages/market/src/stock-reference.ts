@@ -3,7 +3,9 @@
  * trades from the underlying share. Read-side only: it never feeds a stored value.
  */
 import { fromDecimalString, mulDiv, RAY, type StockAsset } from '@starkets/chain';
-import type { FetchFn } from './rpc.ts';
+
+/** The `fetch` signature this module calls, so tests can stub Hermes. */
+export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export const HERMES_LATEST_URL = 'https://hermes.pyth.network/v2/updates/price/latest';
 

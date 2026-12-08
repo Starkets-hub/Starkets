@@ -1,21 +1,20 @@
 /**
  * Quote asset USD prices for the handlers, which value swaps and fees through an injected
  * `QuoteUsdRay`. The rest of the market data lives beside it:
- * - `pool-quote.ts`: the one sqrt ratio to USD conversion of a pool-priced quote;
  * - `pool-price-book.ts`: the handlers' latest pool prices, and the definition of the price at
  *   an event;
- * - `quote-usd-at.ts`: the same price at a block, read from the database (API side);
  * - `reference-pools.ts`: startup seeding of pricing pools initialised before indexing;
- * - `stock-reference.ts`, `calendar.ts`, `deviation.ts`: Pyth reference, NYSE sessions and the
- *   pool-to-reference deviation.
+ * - `@starkets/market`: the one sqrt ratio to USD conversion of a pool-priced quote
+ *   (`pool-quote.ts`), the same price at a block read from the database for the API
+ *   (`quote-usd-at.ts`), and the Pyth reference, NYSE sessions and pool-to-reference deviation.
  *
  * Startup order for a network with pool-priced quotes: `seedPricingPools` at the indexed cursor,
  * then `PoolPriceBook.load`, then handlers built with `createQuoteUsd(network, book)` and
  * `poolPrices: book`.
  */
 import { type Network, RAY } from '@starkets/chain';
+import { poolQuoteUsdRay } from '@starkets/market';
 import type { PoolPriceBook } from './pool-price-book.ts';
-import { poolQuoteUsdRay } from './pool-quote.ts';
 
 /**
  * USD per whole `quote` token at the end of `blockNumber`, RAY-scaled. Synchronous: it is

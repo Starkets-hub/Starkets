@@ -7,13 +7,14 @@
  * it exactly as a PoolInitialized at that block would be recorded: as the pool's initial and
  * current state. A rollback then treats it like any other initialisation, keeping it for every
  * fork at or above the seed block and falling back to it when the swaps after it are dropped.
- * The API flags the price stale until a swap is stored (see `quote-usd-at.ts`).
+ * The API flags the price stale until a swap is stored (see `quote-usd-at.ts` in
+ * `@starkets/market`).
  */
 import { FeltCursor, type Network, type PoolKey } from '@starkets/chain';
 import { type Db, pools } from '@starkets/db';
+import { poolQuotes } from '@starkets/market';
 import { inArray } from 'drizzle-orm';
 import { ensurePool, initializePool } from './handlers/pools.ts';
-import { poolQuotes } from './pool-quote.ts';
 import type { Rpc } from './rpc.ts';
 
 /** An Ekubo pool's price as Core's `get_pool_price` reports it. */

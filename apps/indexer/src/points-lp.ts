@@ -32,11 +32,11 @@ import {
   swaps,
   ZERO_FELT,
 } from '@starkets/db';
+import type { QuoteUsdAt } from '@starkets/market';
+import { type PoolQuote, poolQuotes } from '@starkets/market';
 import { and, asc, eq, exists, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import { hourStart, POINTS_RULES, usdToMicro } from './points-rules.ts';
 import type { PointsEntry } from './points-trader.ts';
-import { type PoolQuote, poolQuotes } from './pool-quote.ts';
-import type { QuoteUsdAt } from './quote-usd-at.ts';
 
 const { samples, sampleSpacingSeconds: spacing } = POINTS_RULES.lp;
 

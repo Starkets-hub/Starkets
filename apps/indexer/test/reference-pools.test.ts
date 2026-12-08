@@ -10,12 +10,11 @@ import {
   resolveNetwork,
 } from '@starkets/chain';
 import { type ClosableDb, createTestDb, pools, ZERO_FELT } from '@starkets/db';
+import { createQuoteUsdAt, poolQuotes, poolQuoteUsdRay } from '@starkets/market';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rebuildPools } from '../src/handlers/pools.ts';
 import { PoolPriceBook } from '../src/pool-price-book.ts';
-import { poolQuotes, poolQuoteUsdRay } from '../src/pool-quote.ts';
-import { createQuoteUsdAt } from '../src/quote-usd-at.ts';
 import { seedPricingPools } from '../src/reference-pools.ts';
 import { createRpc } from '../src/rpc.ts';
 import { i129, u256 } from './events.ts';

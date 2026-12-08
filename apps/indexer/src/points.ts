@@ -23,12 +23,12 @@
  */
 import type { Network } from '@starkets/chain';
 import { blocks, type Db, type DbTx, indexerState, pointsLedger } from '@starkets/db';
+import { createQuoteUsdAt } from '@starkets/market';
 import { eq, gte, max, sql } from 'drizzle-orm';
 import { entryPools, lpEntries, lpHours } from './points-lp.ts';
 import { hourStart, POINTS_RULES } from './points-rules.ts';
 import { creatorEntries, swapHours, traderEntries } from './points-trader.ts';
 import type { Handler } from './poller.ts';
-import { createQuoteUsdAt } from './quote-usd-at.ts';
 
 export { POINTS_RULES } from './points-rules.ts';
 

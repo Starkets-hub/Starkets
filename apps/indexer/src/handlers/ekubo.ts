@@ -2,8 +2,9 @@
  * Ekubo Core and Positions NFT events: pool initialisation, swaps and liquidity changes in
  * followed pools (events of every other pool are ignored), and every Positions NFT transfer.
  */
+
+import { poolQuotes } from '@starkets/market';
 import type { BlockRange, Handler, RangeEvent } from '../poller.ts';
-import { poolQuotes } from '../pool-quote.ts';
 import { rebuildCandles } from './candles-rebuild.ts';
 import type { HandlerDeps } from './deps.ts';
 import { ensurePool, initializePool, PoolDirectory, rebuildPools } from './pools.ts';

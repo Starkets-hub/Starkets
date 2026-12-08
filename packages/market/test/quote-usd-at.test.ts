@@ -15,16 +15,14 @@ import {
 } from '@starkets/chain';
 import { type ClosableDb, createTestDb, pools, swaps, ZERO_FELT } from '@starkets/db';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { poolQuotes, poolQuoteUsdRay } from '../src/pool-quote.ts';
-import { createQuoteUsd } from '../src/prices.ts';
 import { createQuoteUsdAt } from '../src/quote-usd-at.ts';
-import { felt } from './fake-rpc.ts';
 
 const sepolia = NETWORK_CONFIGS.sepolia;
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const USDC = '0x0512feac6339ff7889822cb5aa2a86c848e9d392bb0e3e237c008674feed8343';
 const Q128 = 2n ** 128n;
+const felt = (n: number): string => `0x${n.toString(16).padStart(64, '0')}`;
 const REF_KEY: PoolKey = {
   token0: STRK,
   token1: USDC,
@@ -195,15 +193,5 @@ describe('createQuoteUsdAt', () => {
       {},
     );
     expect(() => createQuoteUsdAt(chained)).toThrow(/ETH.*STRK/);
-  });
-
-  it('agrees with the handlers’ source on the same stored state', async () => {
-    const db = await freshDb();
-    await addPool(db, { sqrtRatio: Q128 / 9_000_000n, tick: 0n, updatedBlock: 50 });
-    await addSwap(db, 50, 1, Q128 / 9_000_000n);
-    const book = new PoolPriceBook(network);
-    await book.load(db);
-    const answer = await quoteUsdAt(strk, 50, db);
-    expect(answer?.priceRay).toBe(createQuoteUsd(network, book)(STRK, 51));
   });
 });

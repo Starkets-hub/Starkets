@@ -19,8 +19,8 @@
 
 import type { Network } from '@starkets/chain';
 import { type Db, type DbTx, pools, swaps } from '@starkets/db';
+import { type PoolQuote, poolQuotes } from '@starkets/market';
 import { desc, eq, inArray } from 'drizzle-orm';
-import { type PoolQuote, poolQuotes } from './pool-quote.ts';
 
 interface Observation {
   blockNumber: number;
