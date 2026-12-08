@@ -2,7 +2,8 @@
  * Ekubo Core and Positions NFT events: pool initialisation, swaps and liquidity changes in
  * followed pools (events of every other pool are ignored), and every Positions NFT transfer.
  */
-import type { Handler, RangeEvent } from '../poller.ts';
+import type { BlockRange, Handler, RangeEvent } from '../poller.ts';
+import { poolQuotes } from '../pool-quote.ts';
 import { rebuildCandles } from './candles-rebuild.ts';
 import type { HandlerDeps } from './deps.ts';
 import { ensurePool, initializePool, PoolDirectory, rebuildPools } from './pools.ts';
@@ -10,14 +11,20 @@ import { rebuildPositions, recordPositionTransfer, recordPositionUpdate } from '
 import { recordSwap } from './swaps.ts';
 
 export function createEkuboHandler(deps: HandlerDeps): Handler {
-  const { network, quoteUsdRay } = deps;
+  const { network, quoteUsdRay, poolPrices } = deps;
+  if (poolPrices === undefined && poolQuotes(network).length > 0) {
+    throw new Error(
+      `${network.name} prices quotes from pools: the Ekubo handler needs the pool price book`,
+    );
+  }
   const directory = new PoolDirectory(network);
 
   return {
     addresses: () => [network.ekubo.core, network.ekubo.positionsNft],
 
-    async prepare(events: readonly RangeEvent[]) {
+    async prepare(events: readonly RangeEvent[], _rpc, range: BlockRange) {
       directory.beginRange(events);
+      poolPrices?.beginRange(range.from);
     },
 
     async handle(tx, ev, meta) {
@@ -31,7 +38,9 @@ export function createEkuboHandler(deps: HandlerDeps): Handler {
         }
         case 'EkuboSwapped': {
           const pool = await directory.lookup(tx, ev.poolKey);
-          if (pool !== null) await recordSwap(tx, pool, ev, meta, quoteUsdRay);
+          if (pool === null) return;
+          await recordSwap(tx, pool, ev, meta, quoteUsdRay);
+          poolPrices?.observe(pool.poolId, meta.blockNumber, ev.sqrtRatioAfter);
           return;
         }
         case 'PositionUpdated': {
@@ -66,6 +75,7 @@ export function createEkuboHandler(deps: HandlerDeps): Handler {
     async rebuild(tx, fromBlock) {
       directory.reset();
       await rebuildPools(tx, fromBlock);
+      await poolPrices?.load(tx);
       await rebuildPositions(tx);
       await rebuildCandles(tx, network);
     },

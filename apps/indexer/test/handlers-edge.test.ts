@@ -29,6 +29,7 @@ import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers, type HandlerDeps } from '../src/handlers/index.ts';
 import { createPoller } from '../src/poller.ts';
+import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { staticQuoteUsd } from '../src/prices.ts';
 import { createRpc } from '../src/rpc.ts';
 import { ekuboSwapped, poolInitialized, positionUpdated, tokenLaunched } from './events.ts';
@@ -54,7 +55,14 @@ async function indexChain(
 ): Promise<ClosableDb> {
   const db = await createTestDb();
   dbs.push(db);
-  const handlers = createHandlers({ network, quoteUsdRay: staticQuoteUsd(network), ...deps });
+  // The static source prices nothing from pools; the book only satisfies the Ekubo handler.
+  const poolPrices = new PoolPriceBook(network);
+  const handlers = createHandlers({
+    network,
+    quoteUsdRay: staticQuoteUsd(network),
+    poolPrices,
+    ...deps,
+  });
   const rpc = createRpc('http://rpc.test', { fetch: chain.fetch, sleep: async () => {} });
   await indexToHead(createPoller({ rpc, db, network, handlers }));
   return db;

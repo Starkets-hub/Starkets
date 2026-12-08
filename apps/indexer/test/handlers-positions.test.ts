@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers } from '../src/handlers/index.ts';
 import { rebuildPositions } from '../src/handlers/positions.ts';
 import { createPoller } from '../src/poller.ts';
+import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { staticQuoteUsd } from '../src/prices.ts';
 import { createRpc } from '../src/rpc.ts';
 import { nftTransfer, positionUpdated } from './events.ts';
@@ -52,7 +53,9 @@ afterEach(async () => {
 async function indexChain(chain: FakeChain, maxRange = 2000): Promise<ClosableDb> {
   const db = await createTestDb();
   dbs.push(db);
-  const handlers = createHandlers({ network, quoteUsdRay: staticQuoteUsd(network) });
+  // The static source prices nothing from pools; the book only satisfies the Ekubo handler.
+  const poolPrices = new PoolPriceBook(network);
+  const handlers = createHandlers({ network, quoteUsdRay: staticQuoteUsd(network), poolPrices });
   const rpc = createRpc('http://rpc.test', { fetch: chain.fetch, sleep: async () => {} });
   await indexToHead(createPoller({ rpc, db, network, handlers, maxRange }));
   return db;
