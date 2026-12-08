@@ -135,7 +135,10 @@ export class FakeChain {
     this.#hooks.set(method, hook);
   }
 
-  /** Serves `starknet_call` of `entrypoint` on `contract`; any other call is a contract error. */
+  /**
+   * Serves `starknet_call` of `entrypoint` on `contract`. Any other call, and an answer that
+   * throws, is a contract error.
+   */
   onCall(contract: string, entrypoint: string, answer: CallAnswer): void {
     this.#views.set(`${normalizeAddress(contract)}:${selectorOf(entrypoint)}`, answer);
   }
@@ -265,7 +268,12 @@ export class FakeChain {
     )}`;
     const answer = this.#views.get(key);
     if (answer === undefined) throw new JsonRpcFailure(CONTRACT_ERROR, 'Contract error');
-    return answer(req.calldata.map(String), blockNumber);
+    try {
+      return answer(req.calldata.map(String), blockNumber);
+    } catch {
+      // A view that panics on chain answers a contract error too.
+      throw new JsonRpcFailure(CONTRACT_ERROR, 'Contract error');
+    }
   }
 
   #getEvents(filter: Params | undefined): unknown {
