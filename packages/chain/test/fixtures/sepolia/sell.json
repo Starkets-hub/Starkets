@@ -1,0 +1,252 @@
+{
+  "name": "sell",
+  "network": "sepolia",
+  "receipt": {
+    "actual_fee": {
+      "amount": "0x286b79244c74280",
+      "unit": "FRI"
+    },
+    "block_hash": "0x16525c63bb578d195ba32a0016392c677f99b7089ff5f4d4f42d0a8683bced8",
+    "block_number": 19316016,
+    "events": [
+      {
+        "data": [
+          "0x3635c9adc5dea00000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e"
+        ]
+      },
+      {
+        "data": [
+          "0x14d1120d7b160000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981"
+        ]
+      },
+      {
+        "data": [
+          "0x14d1120d7b160000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981"
+        ]
+      },
+      {
+        "data": [
+          "0x360c2789aae8740000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763"
+        ]
+      },
+      {
+        "data": [
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+          "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+          "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+          "0x28f5c28f5c28f5c28f5c28f5c28f5c2",
+          "0x3e8",
+          "0x0",
+          "0x360c2789aae8740000",
+          "0x0",
+          "0x1",
+          "0x6f3528fe26840249f4b191ef6dff7928",
+          "0xfffffc080ed7b455",
+          "0x0",
+          "0x109209ce5c6a84d",
+          "0x1",
+          "0x360c2789aae8740000",
+          "0x0",
+          "0x161353328aaa777472dc5d43676452f",
+          "0x73",
+          "0x90ce2a",
+          "0x0",
+          "0x731415fc7197c5547e55e"
+        ],
+        "from_address": "0x444a09d96389aa7148f1aada508e30b71299ffe650d9c97fdaae38cb9a23384",
+        "keys": [
+          "0x157717768aca88da4ac4279765f09f4d0151823d573537fbbeb950cdbd9a870"
+        ]
+      },
+      {
+        "data": [
+          "0x109209ce5c6a84d",
+          "0x0"
+        ],
+        "from_address": "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x444a09d96389aa7148f1aada508e30b71299ffe650d9c97fdaae38cb9a23384",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763"
+        ]
+      },
+      {
+        "data": [
+          "0x360c2789aae8740000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x134692b230b9e1ffa39098904722134159652b09c5bc41d88d6698779d228ff",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+          "0x444a09d96389aa7148f1aada508e30b71299ffe650d9c97fdaae38cb9a23384"
+        ]
+      },
+      {
+        "data": [
+          "0x0",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x134692b230b9e1ffa39098904722134159652b09c5bc41d88d6698779d228ff",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+          "0x444a09d96389aa7148f1aada508e30b71299ffe650d9c97fdaae38cb9a23384"
+        ]
+      },
+      {
+        "data": [
+          "0x360c2789aae8740000",
+          "0x0"
+        ],
+        "from_address": "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+          "0x444a09d96389aa7148f1aada508e30b71299ffe650d9c97fdaae38cb9a23384"
+        ]
+      },
+      {
+        "data": [
+          "0x109209ce5c6a84d",
+          "0x0"
+        ],
+        "from_address": "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e"
+        ]
+      },
+      {
+        "data": [
+          "0x109209ce5c6a84d",
+          "0x0"
+        ],
+        "from_address": "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981"
+        ]
+      },
+      {
+        "data": [
+          "0x3635c9adc5dea00000",
+          "0x0",
+          "0x109209ce5c6a84d",
+          "0x0",
+          "0x29a2241af62c0000",
+          "0x0"
+        ],
+        "from_address": "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+        "keys": [
+          "0x157717768aca88da4ac4279765f09f4d0151823d573537fbbeb950cdbd9a870",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981",
+          "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+          "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d"
+        ]
+      },
+      {
+        "data": [
+          "0x286b79244c74280",
+          "0x0"
+        ],
+        "from_address": "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+        "keys": [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9",
+          "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981",
+          "0x1176a1bd84444c89232ec27754698e5d2e7e1a7f1539f12027f28b23ec9f3d8"
+        ]
+      }
+    ],
+    "execution_resources": {
+      "l1_data_gas": 608,
+      "l1_gas": 0,
+      "l2_gas": 12538320
+    },
+    "execution_status": "SUCCEEDED",
+    "finality_status": "ACCEPTED_ON_L2",
+    "messages_sent": [],
+    "transaction_hash": "0x1ffb129caa0950eee71642d6becb8301237c8f8360369b6d3f002d49d80052c",
+    "type": "INVOKE"
+  },
+  "transaction": {
+    "account_deployment_data": [],
+    "calldata": [
+      "0x1",
+      "0x50a988e91482929bbbdfcc0c3137ec3731714c638941739066141e65e34af1e",
+      "0x15543c3708653cda9d418b4ccd3be11368e40636c10c44b18cfe756b6d88b29",
+      "0xd",
+      "0x1",
+      "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+      "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+      "0x28f5c28f5c28f5c28f5c28f5c28f5c2",
+      "0x3e8",
+      "0x0",
+      "0x6f3528fe26840249f4b191ef6dff7928",
+      "0xfffffc080ed7b455",
+      "0x0",
+      "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+      "0x3635c9adc5dea00000",
+      "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+      "0x1"
+    ],
+    "fee_data_availability_mode": "L1",
+    "nonce": "0xf",
+    "nonce_data_availability_mode": "L1",
+    "paymaster_data": [],
+    "resource_bounds": {
+      "l1_data_gas": {
+        "max_amount": "0x390",
+        "max_price_per_unit": "0x1087e2d3"
+      },
+      "l1_gas": {
+        "max_amount": "0x0",
+        "max_price_per_unit": "0x206e7e0efd20"
+      },
+      "l2_gas": {
+        "max_amount": "0x11efab8",
+        "max_price_per_unit": "0x512088c72"
+      }
+    },
+    "sender_address": "0x258407ea3ad71b20f4c0d41b187d405ad31ea66b68541e5b3960b7b85add981",
+    "signature": [
+      "0x4067ec4e1d031813e467a56b088eb69973f3b36a6c41783e554f9e09b45a752",
+      "0x1a4ed3cb37ce70866808f6156cfb6e4c0aab1a8b90d596d501a1c7d77ccf3e3"
+    ],
+    "tip": "0x0",
+    "transaction_hash": "0x1ffb129caa0950eee71642d6becb8301237c8f8360369b6d3f002d49d80052c",
+    "type": "INVOKE",
+    "version": "0x3"
+  },
+  "txHash": "0x01ffb129caa0950eee71642d6becb8301237c8f8360369b6d3f002d49d80052c"
+}
