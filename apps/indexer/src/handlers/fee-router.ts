@@ -11,8 +11,12 @@ import type { HandlerDeps } from './deps.ts';
 import { type ProtocolState, readProtocolState, writeProtocolConfig } from './protocol-config.ts';
 import { rawColumns } from './raw.ts';
 
-/** Events after which the FeeRouter's views must be read again. */
+/**
+ * Events after which the FeeRouter's views must be read again. A split adds to the treasury
+ * inflow on every fee, not only when the stage advances.
+ */
 const CONFIG_KINDS: ReadonlySet<DecodedKind> = new Set<DecodedKind>([
+  'Split',
   'FeeWalletsUpdated',
   'StageAdvanced',
   'PlatformTokenSet',

@@ -138,6 +138,8 @@ describe('quote registry', () => {
 describe('fee router', () => {
   it('stores splits and buyback burns', async () => {
     const { chain } = smokeChain(network, 'launch');
+    // A split refreshes `protocol_config`, so the FeeRouter views must answer.
+    serveFeeRouter(chain, chain.head + 1);
     chain.addBlock({
       events: [
         split(network, 1, 4n * 10n ** 6n, 35n * 10n ** 5n, 25n * 10n ** 5n),
@@ -219,6 +221,23 @@ describe('fee router', () => {
     await indexToHead(poller);
     expect(await db.select().from(protocolConfig)).toEqual([
       expect.objectContaining({ treasury: felt(0x72), updatedBlock: chain.head }),
+    ]);
+  });
+
+  it('reads the FeeRouter state again after a split, which moves the treasury inflow', async () => {
+    const { chain } = smokeChain(network, 'launch');
+    const { db, poller } = await pollerFor(chain);
+    await indexToHead(poller);
+
+    serveFeeRouter(chain, chain.head + 1);
+    chain.addBlock({
+      events: [split(network, 1, 4n * 10n ** 6n, 35n * 10n ** 5n, 25n * 10n ** 5n)],
+    });
+    chain.addEmptyBlocks(2);
+    await indexToHead(poller);
+
+    expect(await db.select().from(protocolConfig)).toEqual([
+      expect.objectContaining({ treasuryInflowUsdc: 2n ** 130n + 5n, updatedBlock: chain.head }),
     ]);
   });
 
