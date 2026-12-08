@@ -20,7 +20,7 @@ use starkets::math::fees::instant_fee;
 use starkets::trade_router::TradeRouter;
 use starknet::ContractAddress;
 use super::fork_utils::{
-    CORE, ETH, GROWTH, NOW, OTHER, ROUTER, STRK, TREASURY, USDC, USER, balance, deploy_stack,
+    CORE, ETH, GROWTH, NOW, OTHER, ROUTER, STRK, TREASURY, USDC, USER, balance, buy, deploy_stack,
     deploy_trade_router, fund, launch_as,
 };
 
@@ -207,6 +207,13 @@ fn test_constructor_rejects_zero_addresses() {
             Result::Err(data) => assert(*data.at(0) == 'ZERO_ADDRESS', 'wrong error'),
         }
     }
+}
+
+#[test]
+fn test_fee_recipients() {
+    let tr = trade_router(deploy_trade_router());
+    assert(tr.treasury() == TREASURY(), 'treasury');
+    assert(tr.growth() == GROWTH(), 'growth');
 }
 
 #[test]
@@ -415,6 +422,42 @@ fn test_cannot_pull_from_non_caller() {
     );
     assert(balance(meme, USER()) == held, 'A balance');
     assert(balance(USDC(), OTHER()) == 0, 'B got nothing');
+}
+
+fn transfer_as(token: ContractAddress, from: ContractAddress, to: ContractAddress, amount: u256) {
+    start_cheat_caller_address(token, from);
+    IERC20Dispatcher { contract_address: token }.transfer(to, amount);
+    stop_cheat_caller_address(token);
+}
+
+// The fee wallets are exempt from the launch guard. Otherwise anyone could fill the treasury
+// to the wallet cap with a donation inside the window, and the meme fee of every later
+// TradeRouter sell would trip the cap until the window closed.
+#[test]
+#[fork("MAINNET")]
+fn test_fee_wallet_donation_cannot_block_sells_in_guard_window() {
+    let (tr, meme, key) = launch(GUARD_OPTION_30_MIN);
+    assert(NOW < ILaunchTokenDispatcher { contract_address: meme }.guard_end(), 'guard open');
+
+    // The attacker buys from two wallets, each under the cap, and tops the treasury up to
+    // exactly the cap: the last transfer the guard would allow without the exemption.
+    let attacker2 = addr('attacker2');
+    for wallet in array![OTHER(), attacker2] {
+        fund(USDC(), wallet, (100 * USD).into());
+        buy(wallet, key, meme, USDC(), 100 * USD);
+    }
+    transfer_as(meme, OTHER(), TREASURY(), balance(meme, OTHER()));
+    transfer_as(meme, attacker2, TREASURY(), WALLET_CAP - balance(meme, TREASURY()));
+    assert(balance(meme, TREASURY()) == WALLET_CAP, 'treasury at cap');
+
+    // An unrelated session-key sell still goes through and pays its meme fee.
+    let bought = buy_meme(tr, USER(), meme, key, 10 * USD);
+    let (treasury_fee, _, _) = instant_fee(bought);
+    assert(treasury_fee > 0, 'fee');
+    let out = swap_as(tr, USER(), route(key, meme), meme, u128_of(bought), USDC(), 1);
+    assert(out > 0 && balance(meme, USER()) == 0, 'sold');
+    assert(balance(meme, TREASURY()) == WALLET_CAP + treasury_fee, 'treasury');
+    assert(balance(meme, TREASURY()) > WALLET_CAP, 'treasury above cap');
 }
 
 #[test]
