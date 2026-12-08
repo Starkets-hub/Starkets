@@ -360,3 +360,21 @@ contracts/
 
 - **Post-graduation deepening** (§5.3, "half of every bucket deepens the locked full-range liquidity"). It needs both assets paired into a second locked position. It can be added later as a separate immutable "Deepener" contract fed by `collect`, without touching the Launcher. This is proposed as a v1.1 item.
 - Session-key spend caps and the order key (Plan 4), Points (Plan 2), geoblocking (Plans 2–3).
+
+---
+
+## Post-review amendments
+
+ABI changes made after all ten tasks were complete. Plans 2–5 build on these signatures.
+
+- `ILauncher::claim(token)`: new, callable by anyone. It pays the full claimable quote and meme of `token` to that launch's `payout_wallet` only, zeroes both balances first and emits `Claimed { token, payout_wallet, quote, meme }`. With nothing to pay, it does nothing.
+- `ILauncher::claimable(token) -> (u256, u256)`: new view, as (quote, meme).
+- `ILauncher::collect`: now credits the creator parts to the claimable balance instead of transferring them. `FeesCollected` reports credited amounts, not paid ones.
+- `IFeeRouter::set_fee_wallets(treasury, growth)`: new, owner only. It rejects zero addresses with `'ZERO_ADDRESS'` and emits `FeeWalletsUpdated`. New views: `IFeeRouter::treasury()` and `IFeeRouter::growth()`.
+- `IFeeRouter::set_platform_token`: the token must now be a launch of the configured launcher. It panics `'NO_LAUNCHER'` before `set_launcher`, and `'UNKNOWN_TOKEN'` for any other token.
+- TradeRouter constructor: now `(fee_router, ekubo_router)`. It reads the fee wallets from the FeeRouter on every swap. `ITradeRouter::treasury()` and `growth()` delegate to it.
+- TradeRouter `swap`: it pays the caller only the change in the Ekubo Router's balance over the swap. Tokens already held by the Router go to the treasury.
+- Launcher: it reads the fee wallets from the FeeRouter at each `launch`, for the exempt list. The constructor is unchanged.
+- `ILaunchToken::trade_router()` and `ILaunchToken::is_exempt(account) -> bool`: new views.
+- QuoteRegistry ownership: now two-step (`transfer_ownership`, then `accept_ownership`, plus `pending_owner`), matching FeeRouter. In both contracts, `renounce_ownership` and `renounceOwnership` panic `'RENOUNCE_DISABLED'`.
+- `IQuoteRegistry::set_enabled`: now drops any pending proposal for the token, and emits `QuoteCancelled` when there was one.
