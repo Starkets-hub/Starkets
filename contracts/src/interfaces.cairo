@@ -200,6 +200,9 @@ pub trait ITradeRouter<TContractState> {
     /// goes back to the caller; the fee is charged on the full `amount_in`. Returns the
     /// amount of `token_out` sent.
     ///
+    /// Only the swap's own output and unspent input reach the caller. Tokens the Ekubo
+    /// Router held before the call are swept to the treasury.
+    ///
     /// Needs an allowance on `token_in`, except for Starkets launch tokens, which grant this
     /// contract a built-in one. `route` must chain `token_in` to `token_out` hop by hop
     /// (`'BAD_ROUTE'`), and `amount_in` must be non-zero (`'ZERO_AMOUNT'`).

@@ -4,12 +4,16 @@
 //! - Every launch token grants this contract an unlimited, irrevocable allowance over every
 //!   holder's balance. So `swap` pulls tokens only from its own caller: the one
 //!   `transfer_from` in this contract has `from == get_caller_address()`.
-//! - There is no recipient parameter. The output and any unspent input are cleared from the
-//!   Ekubo Router straight to the caller.
+//! - There is no recipient parameter. The output and any unspent input of the caller's own
+//!   swap go to the caller and nowhere else.
+//! - The Ekubo Router's clear sweeps its whole balance of a token, including tokens someone
+//!   else left there. So both tokens are cleared to this contract, the caller is paid only
+//!   the change in the Router's balance over the swap, and the stray part goes to the
+//!   treasury. This contract and the treasury are guard-exempt on every launch token.
 //! - The fee, `INSTANT_FEE_BPS` of the input, is paid in the input token to the treasury and
 //!   growth addresses fixed at deployment.
-//! - Tokens rest here only between the pull and the transfer to the Ekubo Router within one
-//!   call. There is no owner, setter, sweep or upgrade path, and no Ekubo lock callback.
+//! - Tokens rest here only within one call. There is no owner, setter, sweep or upgrade
+//!   path, and no Ekubo lock callback.
 
 #[starknet::contract]
 pub mod TradeRouter {
@@ -91,12 +95,11 @@ pub mod TradeRouter {
             assert_route(route.span(), token_in, token_out);
             let amount: u256 = amount_in.into();
             let router = self.ekubo_router.read();
+            let this = get_contract_address();
             let token = IERC20Dispatcher { contract_address: token_in };
+            let out_token = IERC20Dispatcher { contract_address: token_out };
 
-            assert(
-                token.transfer_from(caller, get_contract_address(), amount),
-                Errors::TRANSFER_FAILED,
-            );
+            assert(token.transfer_from(caller, this, amount), Errors::TRANSFER_FAILED);
 
             // On a launch-token sell inside the guard window, this contract and both fee
             // wallets are guard-exempt recipients: the Launcher adds the wallets to every
@@ -110,6 +113,11 @@ pub mod TradeRouter {
                 assert(token.transfer(self.growth.read(), growth_fee), Errors::TRANSFER_FAILED);
             }
 
+            // Whatever the Ekubo Router already holds is not the caller's. It is read before
+            // the input arrives, so only the change over this swap is paid out.
+            let stray_in = token.balance_of(router);
+            let stray_out = out_token.balance_of(router);
+
             // `net_in <= amount_in`, so it fits in a u128.
             assert(token.transfer(router, net_in), Errors::TRANSFER_FAILED);
             IRouterDispatcher { contract_address: router }
@@ -121,12 +129,35 @@ pub mod TradeRouter {
                     },
                 );
 
-            // Each clear sweeps the Router's whole balance of that token to the caller, so
-            // `amount_out` can include tokens someone else left in the Router. Ekubo panics
-            // `'CLEAR_AT_LEAST_MINIMUM'` below `min_out`.
+            // Each clear sweeps the Router's whole balance of that token, stray part
+            // included, to this contract. The minimum on the output is the stray part plus
+            // `min_out`, so Ekubo panics `'CLEAR_AT_LEAST_MINIMUM'` exactly when the caller's
+            // own output is below `min_out`.
+            //
+            // Swaps sent to the Ekubo Router directly stay exposed to stray balances: their
+            // clear to a capped wallet can trip the launch guard. Anyone can lift that by
+            // clearing the Router's meme to a guard-exempt address.
             let clear = IClearDispatcher { contract_address: router };
-            let amount_out = clear.clear_minimum_to_recipient(token_out, min_out.into(), caller);
-            clear.clear_minimum_to_recipient(token_in, 0, caller);
+            let cleared_out = clear
+                .clear_minimum_to_recipient(token_out, stray_out + min_out.into(), this);
+            let cleared_in = clear.clear_minimum_to_recipient(token_in, 0, this);
+            let amount_out = cleared_out - stray_out;
+            let refund = cleared_in - stray_in;
+
+            if amount_out > 0 {
+                assert(out_token.transfer(caller, amount_out), Errors::TRANSFER_FAILED);
+            }
+            if refund > 0 {
+                assert(token.transfer(caller, refund), Errors::TRANSFER_FAILED);
+            }
+            // The stray part goes to the guard-exempt treasury, never to the caller.
+            let treasury = self.treasury.read();
+            if stray_out > 0 {
+                assert(out_token.transfer(treasury, stray_out), Errors::TRANSFER_FAILED);
+            }
+            if stray_in > 0 {
+                assert(token.transfer(treasury, stray_in), Errors::TRANSFER_FAILED);
+            }
 
             self
                 .emit(

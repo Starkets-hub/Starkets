@@ -510,3 +510,78 @@ fn test_unspent_input_returns_to_caller() {
     assert(balance(STRK(), GROWTH()) == growth_before + growth_fee, 'growth');
     assert(balance(STRK(), tr) == 0 && balance(STRK(), ROUTER()) == 0, 'nothing left');
 }
+
+/// Buys meme from two attacker wallets, each under the wallet cap, and sends all of it to
+/// the exempt Ekubo Router. Returns the amount donated, which is above the cap.
+fn donate_to_ekubo_router(meme: ContractAddress, key: PoolKey) -> u256 {
+    let wallets = array![OTHER(), addr('attacker2')];
+    // Both buys first: a direct Ekubo buy clears the Router's whole meme balance.
+    for wallet in wallets.span() {
+        fund(USDC(), *wallet, (100 * USD).into());
+        buy(*wallet, key, meme, USDC(), 100 * USD);
+    }
+    for wallet in wallets.span() {
+        transfer_as(meme, *wallet, ROUTER(), balance(meme, *wallet));
+    }
+    let donated = balance(meme, ROUTER());
+    assert(donated > WALLET_CAP, 'donation under cap');
+    donated
+}
+
+// Meme left in the Ekubo Router is not the trader's. Were it cleared to the trader with
+// the output, a donation above the wallet cap would make every TradeRouter buy in the
+// guard window revert.
+#[test]
+#[fork("MAINNET")]
+fn test_router_stray_meme_cannot_block_buys_in_guard_window() {
+    let (tr, meme, key) = launch(GUARD_OPTION_30_MIN);
+    assert(NOW < ILaunchTokenDispatcher { contract_address: meme }.guard_end(), 'guard open');
+    let donated = donate_to_ekubo_router(meme, key);
+
+    let amount = 10 * USD;
+    fund(USDC(), USER(), amount.into());
+    approve_as(USDC(), USER(), tr, amount.into());
+    let (_, _, net_in) = instant_fee(amount.into());
+    let quoted = quote_out(route(key, USDC()), USDC(), net_in);
+    assert(quoted > 0, 'quote');
+
+    // `min_out` applies to the trader's own output: the stray meme cannot make up for it.
+    expect_err(
+        safe_swap_as(tr, USER(), route(key, USDC()), USDC(), amount, meme, u128_of(quoted + 1)),
+        'CLEAR_AT_LEAST_MINIMUM',
+    );
+    let out = swap_as(tr, USER(), route(key, USDC()), USDC(), amount, meme, u128_of(quoted));
+
+    // The trader gets only the output of their own swap.
+    assert(out == quoted, 'out');
+    assert(balance(meme, USER()) == out, 'caller meme');
+    // The stray meme went to the exempt treasury, and nothing is left behind.
+    assert(balance(meme, TREASURY()) == donated, 'treasury');
+    assert(balance(meme, ROUTER()) == 0 && balance(meme, tr) == 0, 'meme left');
+    assert(balance(USDC(), ROUTER()) == 0 && balance(USDC(), tr) == 0, 'usdc left');
+}
+
+// The same donation must not block sells either: the clear of the unspent input would
+// sweep the stray meme back to the trader.
+#[test]
+#[fork("MAINNET")]
+fn test_router_stray_meme_cannot_block_sells_in_guard_window() {
+    let (tr, meme, key) = launch(GUARD_OPTION_30_MIN);
+    assert(NOW < ILaunchTokenDispatcher { contract_address: meme }.guard_end(), 'guard open');
+    let bought = buy_meme(tr, USER(), meme, key, 10 * USD);
+    let donated = donate_to_ekubo_router(meme, key);
+
+    let (treasury_fee, growth_fee, net_in) = instant_fee(bought);
+    let quoted = quote_out(route(key, meme), meme, net_in);
+    assert(quoted > 0, 'quote');
+    let usdc_before = balance(USDC(), USER());
+
+    let out = swap_as(tr, USER(), route(key, meme), meme, u128_of(bought), USDC(), u128_of(quoted));
+
+    assert(out == quoted, 'out');
+    assert(balance(meme, USER()) == 0, 'caller meme');
+    assert(balance(USDC(), USER()) == usdc_before + out, 'caller usdc');
+    assert(balance(meme, TREASURY()) == donated + treasury_fee, 'treasury');
+    assert(balance(meme, GROWTH()) == growth_fee, 'growth');
+    assert(balance(meme, ROUTER()) == 0 && balance(meme, tr) == 0, 'meme left');
+}
