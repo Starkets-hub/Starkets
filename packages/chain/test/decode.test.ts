@@ -9,7 +9,7 @@ import {
   type RawEvent,
 } from '../src/decode.ts';
 import { loadNetwork, NETWORK_CONFIGS, normalizeAddress, resolveNetwork } from '../src/networks.ts';
-import { SELECTORS } from '../src/selectors.ts';
+import { SELECTORS, selectorOf } from '../src/selectors.ts';
 import nftMainnetFx from './fixtures/mainnet/positions-nft-transfer.json' with { type: 'json' };
 import buyFx from './fixtures/sepolia/buy.json' with { type: 'json' };
 import claimFx from './fixtures/sepolia/claim.json' with { type: 'json' };
@@ -88,6 +88,17 @@ describe('SELECTORS', () => {
     for (const [name, sel] of Object.entries(SELECTORS)) {
       expect(sel).toBe(normalizeAddress(hash.getSelectorFromName(name)));
     }
+  });
+});
+
+describe('selectorOf', () => {
+  it('gives the entry point selector a captured transaction calls', () => {
+    // The launch multicall is [call count, contract, selector, ...]: one call to `launch`.
+    expect(selectorOf('launch')).toBe(normalizeAddress(launchFx.transaction.calldata[2] ?? ''));
+  });
+
+  it('gives the same selector as SELECTORS for an event name', () => {
+    expect(selectorOf('Transfer')).toBe(SELECTORS.Transfer);
   });
 });
 
