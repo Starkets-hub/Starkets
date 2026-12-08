@@ -5,7 +5,11 @@
 import { pointsLedger, swaps, ZERO_FELT } from '@starkets/db';
 import { gt } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { createPointsRollbackHandler, runPointsEpochs } from '../src/points.ts';
+import {
+  createPointsRollbackHandler,
+  PointsForkUnknownError,
+  runPointsEpochs,
+} from '../src/points.ts';
 import { deleteAbove } from '../src/reorg.ts';
 import { felt } from './fake-rpc.ts';
 import {
@@ -278,14 +282,18 @@ describe('rollback', () => {
     expect(await ledger(db)).toEqual(before);
   });
 
-  it('deletes every epoch when the fork block is not stored', async () => {
+  it('aborts the rollback, keeping the ledger, when the fork block is not stored', async () => {
     const db = await seededDb();
     for (const s of day) await addSwap(db, s);
     await indexedTo(db, T0 + 4 * HOUR);
     await runPointsEpochs(db, network, T0 + 4 * HOUR);
+    const before = await ledger(db);
 
-    await db.transaction((tx) => createPointsRollbackHandler().rebuild(tx, blockAt(T0) - 500));
-    expect(await db.select().from(pointsLedger)).toEqual([]);
+    const missing = blockAt(T0) - 500;
+    await expect(
+      db.transaction((tx) => createPointsRollbackHandler().rebuild(tx, missing)),
+    ).rejects.toThrow(PointsForkUnknownError);
+    expect(await ledger(db)).toEqual(before);
   });
 
   it('follows no contract', async () => {

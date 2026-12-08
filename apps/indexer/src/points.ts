@@ -112,14 +112,26 @@ export async function runPointsEpochs(
   return written;
 }
 
+/** The fork block of a rollback has no stored row, so the Points cutoff hour is unknown. */
+export class PointsForkUnknownError extends Error {
+  override readonly name = 'PointsForkUnknownError';
+  readonly fork: number;
+
+  constructor(fork: number) {
+    super(`fork block ${fork} is not stored: its timestamp, the Points rollback cutoff, is unknown`);
+    this.fork = fork;
+  }
+}
+
 /**
  * The Points side of a reorg rollback, run by the poller after the raw rows above the fork are
  * gone. It deletes every epoch from the hour of the fork block on: every removed event is in a
  * block after the fork, stamped at or after the fork block's time, so no earlier epoch saw it,
  * while that hour itself and everything later may have (LP state and the daily cap carry
- * forward). The fork block's own row is stored, since the fork is found among stored blocks; if
- * it were missing, the whole ledger is deleted, as recomputing is idempotent. It follows no
- * contract and handles no event.
+ * forward). The fork block's own row is always stored, since the fork is found among stored
+ * blocks. If it is missing, the cutoff is unknown: the handler throws `PointsForkUnknownError`,
+ * which aborts the whole rollback transaction rather than guess. It follows no contract and
+ * handles no event.
  */
 export function createPointsRollbackHandler(): Handler {
   return {
@@ -131,10 +143,7 @@ export function createPointsRollbackHandler(): Handler {
         .select({ ts: blocks.timestamp })
         .from(blocks)
         .where(eq(blocks.number, fromBlock));
-      if (fork === undefined) {
-        await tx.delete(pointsLedger);
-        return;
-      }
+      if (fork === undefined) throw new PointsForkUnknownError(fromBlock);
       await tx.delete(pointsLedger).where(gte(pointsLedger.epochStart, hourStart(fork.ts)));
     },
   };
