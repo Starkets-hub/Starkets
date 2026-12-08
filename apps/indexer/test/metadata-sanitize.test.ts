@@ -45,6 +45,7 @@ describe('sanitizeMetadata', () => {
     'ipfs://',
     'ipfs://not a cid/x',
     `ipfs://${CID}/../x`,
+    `ipfs://${CID}/..%2F..%2Fipns%2Fevil.com`,
     '/relative/logo.png',
     'https://user:pass@example.com/logo.png',
     'https://127.0.0.1/logo.png',
@@ -104,11 +105,24 @@ describe('sanitizeDescription', () => {
   });
 
   it('strips bidirectional overrides', () => {
-    expect(sanitizeDescription('safe‮txt.exe⁦x⁩')).toBe('safetxt.exex');
+    expect(sanitizeDescription('safe\u202Etxt.exe\u2066x\u2069')).toBe('safetxt.exex');
+  });
+
+  it('strips format characters except the zero-width joiner, and keeps line separators', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const text = `\uFEFFsoft\u00ADhyphen zero\u200Bwidth non\u200Cjoiner word\u2060joiner ${family}`;
+    expect(sanitizeDescription(text)).toBe(`softhyphen zerowidth nonjoiner wordjoiner ${family}`);
+    expect(sanitizeDescription('line\u2028para\u2029end')).toBe('line\u2028para\u2029end');
+  });
+
+  it('collapses three or more line breaks, blank-looking lines included, into two', () => {
+    expect(sanitizeDescription('a\n\nb\n\n\nc\n \n  \n\nd\r\n\r\n\r\ne')).toBe(
+      'a\n\nb\n\nc\n\nd\n\ne',
+    );
   });
 
   it('replaces lone surrogates', () => {
-    expect(sanitizeDescription('a\uD800b\uDC00c')).toBe('a�b�c');
+    expect(sanitizeDescription('a\uD800b\uDC00c')).toBe('a\uFFFDb\uFFFDc');
   });
 
   it('trims surrounding whitespace and drops an empty result', () => {

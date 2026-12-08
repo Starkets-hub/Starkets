@@ -17,9 +17,14 @@ const SOCIAL_HOSTS = {
 
 // Unpaired UTF-16 halves, which JSON can carry as `\uD800` escapes but no text encoding can.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-// Every C0 and C1 control (Unicode Cc) once line breaks and tabs have been rewritten, plus the
-// bidirectional embeddings, overrides and isolates (Cf) that let text display reordered.
-const STRIPPED = /[\p{Cc}‪-‮⁦-⁩]/gu;
+// Controls (Unicode Cc) once line breaks and tabs have been rewritten, and format characters
+// (Cf): bidi overrides and isolates that let text display reordered, zero-width spaces and
+// joiners that hide inside look-alike text, soft hyphens, BOMs and tags. The zero-width joiner
+// survives because emoji sequences need it. U+2028 and U+2029 are separators (Zl, Zp), not Cf.
+const STRIPPED = /[\p{Cc}\p{Cf}]/gu;
+const KEPT = new Set(['\n', String.fromCodePoint(0x200d)]);
+// Three or more line breaks, counting lines of only spaces as empty.
+const BLANK_LINES = /\n(?: *\n){2,}/g;
 
 export function sanitizeMetadata(raw: Readonly<Record<string, unknown>>): TokenMetadata {
   const field = (key: string): string | undefined => {
@@ -43,16 +48,18 @@ export function sanitizeMetadata(raw: Readonly<Record<string, unknown>>): TokenM
 }
 
 /**
- * Plain text for display: line breaks become `\n` (descriptions are paragraphs), tabs become
- * spaces, other controls and bidi overrides are removed, the ends are trimmed and the result is
- * cut at 500 code points, never inside a surrogate pair. Undefined when nothing is left.
+ * Plain text for display: line breaks become `\n` (descriptions are paragraphs) and runs of
+ * empty lines shrink to one, tabs become spaces, other controls and format characters are
+ * removed, the ends are trimmed and the result is cut at 500 code points, never inside a
+ * surrogate pair. Undefined when nothing is left.
  */
 export function sanitizeDescription(value: string): string | undefined {
   const text = value
-    .replace(LONE_SURROGATE, '�')
+    .replace(LONE_SURROGATE, '\uFFFD')
     .replace(/\r\n?/g, '\n')
     .replace(/\t/g, ' ')
-    .replace(STRIPPED, (c) => (c === '\n' ? c : ''))
+    .replace(STRIPPED, (c) => (KEPT.has(c) ? c : ''))
+    .replace(BLANK_LINES, '\n\n')
     .trim();
   if (text === '') return undefined;
   const codePoints = Array.from(text);

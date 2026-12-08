@@ -30,7 +30,7 @@ describe('nameMatchesListedStock', () => {
     ['N.V.D.A', 'MOON', 'the ticker spelled with separators'],
     ['NvidiaMoon', 'MOON', 'the company name opening a word'],
     ['N V I D I A', 'MOON', 'the company name spelled out'],
-    ['ＮＶＩＤＩＡ Inu', 'INU', 'the company name in fullwidth letters'],
+    ['\uFF2E\uFF36\uFF29\uFF24\uFF29\uFF21 Inu', 'INU', 'the company name in fullwidth letters'],
     ['Apple Pie', 'PIE', 'another listing'],
     ['Pump', 'SPY', 'a three-letter ticker'],
     ['Pump', 'SPYon', 'a three-letter ticker + on'],

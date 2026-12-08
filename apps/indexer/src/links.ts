@@ -15,6 +15,9 @@ export const MAX_LINK_LENGTH = 2048;
 const IPFS_LINK = /^ipfs:\/\/([A-Za-z0-9]{1,128})((?:\/(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*)*)$/;
 // The URL parser treats `%2e` as a dot, so an escaped `..` would still climb out of the CID.
 const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
+// Escaped separators and NUL: a gateway or proxy that decodes them before routing would see
+// different segments (`..%2F..%2Fipns` becomes `../../ipns`) than were checked here.
+const ESCAPED_SEPARATOR = /%(?:2f|5c|00)/i;
 
 export interface IpfsLink {
   cid: string;
@@ -28,6 +31,7 @@ export function parseIpfsLink(value: string): IpfsLink | undefined {
   const m = IPFS_LINK.exec(value);
   if (m === null) return undefined;
   const [, cid = '', path = ''] = m;
+  if (ESCAPED_SEPARATOR.test(path)) return undefined;
   if (path.split('/').some((segment) => DOT_SEGMENT.test(segment))) return undefined;
   return { cid, path };
 }
