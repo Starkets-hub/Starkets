@@ -163,3 +163,35 @@ describe('createRpc', () => {
     expect(await rpc.getTransactionSender(block.txs[1]?.hash as string)).toBeNull();
   });
 });
+
+describe('createRpc call', () => {
+  it('calls the entry point by selector at the given block and returns the result felts', async () => {
+    const chain = new FakeChain(100);
+    const seen: { calldata: readonly string[]; blockNumber: number }[] = [];
+    chain.onCall(felt(0xc0), 'balance_of', (calldata, blockNumber) => {
+      seen.push({ calldata, blockNumber });
+      return ['0x5', '0x0'];
+    });
+    const { rpc } = recordingRpc(chain);
+
+    const result = await rpc.call({
+      contract: '0xc0',
+      entrypoint: 'balance_of',
+      calldata: [felt(7)],
+      blockNumber: 100,
+    });
+
+    expect(result).toEqual(['0x5', '0x0']);
+    expect(seen).toEqual([{ calldata: [felt(7)], blockNumber: 100 }]);
+  });
+
+  it('throws a contract error at once as RpcError, without retrying', async () => {
+    const chain = new FakeChain(100);
+    const { rpc, delays } = recordingRpc(chain);
+
+    const call = rpc.call({ contract: felt(0xc0), entrypoint: 'missing', blockNumber: 100 });
+
+    await expect(call).rejects.toMatchObject({ name: 'RpcError', code: 40 });
+    expect(delays).toEqual([]);
+  });
+});

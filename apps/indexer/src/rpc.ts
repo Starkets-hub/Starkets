@@ -1,5 +1,5 @@
 /**
- * Starknet JSON-RPC client for the methods the poller needs, with retries.
+ * Starknet JSON-RPC client for the methods the poller and its handlers need, with retries.
  *
  * Transport failures (HTTP 408, 425, 429 and 5xx, network errors, timeouts, unparsable
  * bodies) and the few JSON-RPC errors that report provider load are retried forever with
@@ -7,10 +7,10 @@
  * down delays indexing but never makes it skip a block. Any other JSON-RPC error is an answer,
  * not an outage (invalid params, block not found, page too big), so it is thrown at once as
  * `RpcError` for the caller to act on. Results are validated and normalised here, so the
- * poller never sees a malformed felt.
+ * poller never sees a malformed felt; view call results are left to the caller's decoder.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { normalizeAddress } from '@starkets/chain';
+import { normalizeAddress, selectorOf } from '@starkets/chain';
 
 /** JSON-RPC error code for a block the node does not have (yet). */
 export const BLOCK_NOT_FOUND = 24;
@@ -52,6 +52,16 @@ export interface EventsPage {
   continuationToken: string | null;
 }
 
+/** A read-only contract call. */
+export interface CallRequest {
+  contract: string;
+  /** Entry point name, such as `name`; sent as its selector. */
+  entrypoint: string;
+  calldata?: readonly string[];
+  /** The state the call reads: the end of this block. */
+  blockNumber: number;
+}
+
 export interface Rpc {
   blockNumber(): Promise<number>;
   /** Header of an accepted block, via `starknet_getBlockWithTxHashes`. */
@@ -59,6 +69,11 @@ export interface Rpc {
   getEvents(req: GetEventsRequest): Promise<EventsPage>;
   /** `sender_address` of the transaction, or null for kinds without one (L1 handlers). */
   getTransactionSender(txHash: string): Promise<string | null>;
+  /**
+   * The serialised result of a view call, via `starknet_call`. The felts are returned as served;
+   * callers decode them with `FeltCursor`, which validates every value it reads.
+   */
+  call(req: CallRequest): Promise<string[]>;
 }
 
 /** A JSON-RPC error answer. Never retried. */
@@ -274,6 +289,18 @@ export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
         'transaction',
       );
       return r.sender_address === undefined ? null : feltOf(r.sender_address, 'sender_address');
+    },
+
+    async call(req) {
+      const result = await call('starknet_call', {
+        request: {
+          contract_address: normalizeAddress(req.contract),
+          entry_point_selector: selectorOf(req.entrypoint),
+          calldata: req.calldata ?? [],
+        },
+        block_id: { block_number: req.blockNumber },
+      });
+      return feltList(result, `${req.entrypoint} result`);
     },
   };
 }

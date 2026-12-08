@@ -4,7 +4,7 @@
  * the real `createRpc` client against it, so no test touches the network.
  */
 import { readFileSync } from 'node:fs';
-import { type Network, normalizeAddress, SELECTORS } from '@starkets/chain';
+import { type Network, normalizeAddress, SELECTORS, selectorOf } from '@starkets/chain';
 
 export interface FakeEvent {
   from_address: string;
@@ -42,6 +42,12 @@ export type HttpFailure =
   | { network: true }
   | { rpcError: { code: number; message: string } };
 
+/** Answers a `starknet_call`: the result felts for `calldata` at `blockNumber`. */
+export type CallAnswer = (calldata: readonly string[], blockNumber: number) => string[];
+
+/** JSON-RPC error code of a failed or unknown contract call. */
+export const CONTRACT_ERROR = 40;
+
 /** Largest `chunk_size` the fake accepts, like a provider's page limit. */
 export const FAKE_MAX_CHUNK = 1024;
 
@@ -74,6 +80,8 @@ export class FakeChain {
   readonly #first: number;
   readonly #failures: HttpFailure[] = [];
   readonly #hooks = new Map<string, () => void>();
+  /** View answers by `contract:selector`. */
+  readonly #views = new Map<string, CallAnswer>();
   #generation = 0;
   #headLead = 0;
   /** JSON-RPC requests served, by method. */
@@ -125,6 +133,11 @@ export class FakeChain {
    */
   afterNext(method: string, hook: () => void): void {
     this.#hooks.set(method, hook);
+  }
+
+  /** Serves `starknet_call` of `entrypoint` on `contract`; any other call is a contract error. */
+  onCall(contract: string, entrypoint: string, answer: CallAnswer): void {
+    this.#views.set(`${normalizeAddress(contract)}:${selectorOf(entrypoint)}`, answer);
   }
 
   /** Makes `starknet_blockNumber` report `lead` blocks this node does not have yet. */
@@ -231,9 +244,28 @@ export class FakeChain {
       }
       case 'starknet_getEvents':
         return this.#getEvents(p.filter as Params | undefined);
+      case 'starknet_call':
+        return this.#call(p);
       default:
         throw new JsonRpcFailure(-32601, 'Method not found');
     }
+  }
+
+  #call(p: Params): unknown {
+    const req = p.request as
+      | { contract_address?: unknown; entry_point_selector?: unknown; calldata?: unknown }
+      | undefined;
+    const blockNumber = blockNumberParam(p.block_id);
+    if (req === undefined || !Array.isArray(req.calldata)) {
+      throw new JsonRpcFailure(-32602, 'Invalid params');
+    }
+    if (blockNumber > this.head) throw new JsonRpcFailure(24, 'Block not found');
+    const key = `${normalizeAddress(String(req.contract_address))}:${normalizeAddress(
+      String(req.entry_point_selector),
+    )}`;
+    const answer = this.#views.get(key);
+    if (answer === undefined) throw new JsonRpcFailure(CONTRACT_ERROR, 'Contract error');
+    return answer(req.calldata.map(String), blockNumber);
   }
 
   #getEvents(filter: Params | undefined): unknown {
