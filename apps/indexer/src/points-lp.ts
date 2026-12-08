@@ -162,7 +162,11 @@ async function ownersAt(tx: DbTx, positionIds: readonly bigint[]) {
       asc(positionTransfers.eventIndex),
     );
   const byPosition = new Map<bigint, typeof rows>();
-  for (const r of rows) byPosition.set(r.positionId, [...(byPosition.get(r.positionId) ?? []), r]);
+  for (const r of rows) {
+    const list = byPosition.get(r.positionId);
+    if (list === undefined) byPosition.set(r.positionId, [r]);
+    else list.push(r);
+  }
   return (positionId: bigint, mark: number): string | null => {
     let owner: string | null = null;
     // Chain order decides among the transfers before the mark, whatever their timestamps.
@@ -210,7 +214,8 @@ async function poolStatesAt(tx: DbTx, poolId: string, h: number) {
 /**
  * LP Points of the epoch at `h`, one entry per (owner, position id). A position id holding
  * several ranges sums them under one `ref`; a position that changes owner mid-hour gives each
- * owner the samples it held. A sample whose quote has no USD price is worth 0.
+ * owner the samples it held. A sample whose quote has no USD price is worth 0 as a whole: its
+ * counter-token half is not counted either.
  */
 export async function lpEntries(
   tx: DbTx,
@@ -227,12 +232,12 @@ export async function lpEntries(
   for (const poolId of new Set(ranges.map((r) => r.poolId))) {
     states.set(poolId, await poolStatesAt(tx, poolId, h));
   }
-  const prices = new Map<string, bigint>();
-  const priceAt = async (pq: PoolQuote, block: number): Promise<bigint> => {
+  const prices = new Map<string, bigint | null>();
+  const priceAt = async (pq: PoolQuote, block: number): Promise<bigint | null> => {
     const key = `${pq.poolId}:${block}`;
     let price = prices.get(key);
     if (price === undefined) {
-      price = (await quoteUsdAt(pq.quote, block, tx))?.priceRay ?? 0n;
+      price = (await quoteUsdAt(pq.quote, block, tx))?.priceRay ?? null;
       prices.set(key, price);
     }
     return price;
@@ -246,6 +251,7 @@ export async function lpEntries(
     const state = states.get(r.poolId)?.get(r.mark) ?? null;
     if (pq === undefined || owner === null || owner === ZERO_FELT || state === null) continue;
     const price = await priceAt(pq, state.block);
+    if (price === null) continue;
     const value = rangeValueUsdRay(pq, r.liquidity, r.lower, r.upper, state, price);
     const ref = r.positionId.toString();
     const key = `${owner}:${ref}`;

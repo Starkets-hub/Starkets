@@ -12,7 +12,7 @@ import {
 import { ZERO_FELT } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
 import { createPointsRollbackHandler, runPointsEpochs } from '../src/points.ts';
-import { entryPools, type PoolState, rangeValueUsdRay } from '../src/points-lp.ts';
+import { entryPools, lpEntries, type PoolState, rangeValueUsdRay } from '../src/points-lp.ts';
 import { poolQuoteUsdRay } from '../src/pool-quote.ts';
 import { deleteAbove } from '../src/reorg.ts';
 import { felt } from './fake-rpc.ts';
@@ -215,6 +215,18 @@ describe('LP Points', () => {
 
     await runPointsEpochs(db, network, T0 + HOUR);
     expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(5n, valueAtZero(NARROW))}`]);
+  });
+
+  it('values a whole sample at 0 when its quote has no USD price, USDC half included', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    const entry = entryPools(network);
+    const priced = await db.transaction((tx) =>
+      lpEntries(tx, T0, entry, async () => ({ priceRay: stockUsd, stale: false })),
+    );
+    expect(priced).toHaveLength(1);
+    const unpriced = await db.transaction((tx) => lpEntries(tx, T0, entry, async () => null));
+    expect(unpriced).toEqual([]);
   });
 
   it('gives nothing to a position whose mint is not stored', async () => {
