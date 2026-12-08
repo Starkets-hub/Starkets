@@ -10,11 +10,12 @@
  *   state (a stored position implies the pool was initialised before it).
  * - Liquidity of each range: its least liquidity over the sample window, so liquidity parked
  *   just around a mark earns nothing. The window of mark `m` is the events with `ts` in
- *   `[m - 300, m)`. The sample counts every delta with `ts < m - 300` (the state at the
- *   previous mark) plus only the withdrawals inside the window; a deposit inside the window
- *   waits for the next sample, whose base includes it. This is the window minimum whenever no
- *   deposit precedes a withdrawal inside one window, and below it otherwise: a deposit never
- *   offsets a withdrawal made in the same window. A result of 0 or less contributes nothing.
+ *   `[m - 300, m)`. The sample counts `L_before + min(0, P)`, where `L_before` is the sum of
+ *   the deltas with `ts < m - 300` (the state at the previous mark) and `P` ranges over the
+ *   running sums of the in-window deltas taken in chain order (block, tx index, event index):
+ *   the exact least liquidity the range held at any point of the window. A deposit then a
+ *   withdrawal of it inside one window leaves `L_before` counted; a withdrawal then a redeposit
+ *   counts the dip. A result of 0 or less contributes nothing.
  *
  * Liquidity is summed per (position id, pool, bounds) from the raw updates, never read from
  * `positions`, because one Positions NFT can hold several ranges. Only NFTs whose mint is stored
@@ -109,10 +110,6 @@ const minted = (db: Db) =>
       ),
   );
 
-/** A delta's part in the sample at `m.mark`: all of it before the window, else withdrawals. */
-const windowDelta = sql`case when u.ts < m.mark - ${spacing}::int8 or u.liquidity_delta < 0
-  then u.liquidity_delta else 0 end`;
-
 interface RangeAtMark {
   positionId: bigint;
   poolId: string;
@@ -133,16 +130,33 @@ async function rangesAtMarks(tx: DbTx, h: number, poolIds: readonly string[]) {
     liquidity: string;
   }>(
     tx,
-    sql`select u.position_id::text as position_id, u.pool_id, u.lower_tick::text as lower_tick,
-        u.upper_tick::text as upper_tick, m.mark::text as mark,
-        sum(${windowDelta})::text as liquidity
-      from ${marksSeries(h)} as m(mark)
-      join ${positionUpdates} u on u.ts < m.mark
-      where u.pool_id in (${idList(poolIds)})
-        and exists (select 1 from ${positionTransfers} t
-          where t.position_id = u.position_id and t."from" = ${ZERO_FELT})
-      group by u.position_id, u.pool_id, u.lower_tick, u.upper_tick, m.mark
-      having sum(${windowDelta}) > 0`,
+    sql`with w as (
+        select m.mark, u.position_id, u.pool_id, u.lower_tick, u.upper_tick,
+          case when u.ts < m.mark - ${spacing}::int8 then u.liquidity_delta else 0 end as prior,
+          -- Running sum of the in-window deltas, read on in-window rows only. Rows before the
+          -- window add 0, so they never shift it, whatever their place in chain order.
+          case when u.ts >= m.mark - ${spacing}::int8 then sum(
+            case when u.ts >= m.mark - ${spacing}::int8 then u.liquidity_delta else 0 end
+          ) over (
+            partition by m.mark, u.position_id, u.pool_id, u.lower_tick, u.upper_tick
+            order by u.block_number, u.tx_index, u.event_index
+            rows between unbounded preceding and current row
+          ) end as running
+        from ${marksSeries(h)} as m(mark)
+        join ${positionUpdates} u on u.ts < m.mark
+        where u.pool_id in (${idList(poolIds)})
+          and exists (select 1 from ${positionTransfers} t
+            where t.position_id = u.position_id and t."from" = ${ZERO_FELT})
+      ), sampled as (
+        select position_id, pool_id, lower_tick, upper_tick, mark,
+          sum(prior) + least(0, coalesce(min(running), 0)) as liquidity
+        from w
+        group by position_id, pool_id, lower_tick, upper_tick, mark
+      )
+      select position_id::text as position_id, pool_id, lower_tick::text as lower_tick,
+        upper_tick::text as upper_tick, mark::text as mark, liquidity::text as liquidity
+      from sampled
+      where liquidity > 0`,
   );
   return rows.map(
     (r): RangeAtMark => ({

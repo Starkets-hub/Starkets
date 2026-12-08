@@ -253,6 +253,29 @@ describe('LP Points', () => {
     expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${micro}`]);
   });
 
+  it('keeps the prior liquidity when a deposit is withdrawn again inside one window', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    // In and out within [1500, 1800): the least liquidity of that window is still L.
+    await addPositionUpdate(db, { ts: T0 + 1650, positionId: 1n, ...NARROW, delta: L / 2n });
+    await addPositionUpdate(db, { ts: T0 + 1700, positionId: 1n, ...NARROW, delta: -L / 2n });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(12n, valueAtZero(NARROW))}`]);
+  });
+
+  it('counts only the prior liquidity of a steady position topped up at m - 1 and drawn at m + 1', async () => {
+    const db = await entryDb();
+    await openPosition(db, 1n, ALICE, NARROW);
+    await addPositionUpdate(db, { ts: T0 + 1799, positionId: 1n, ...NARROW, delta: L });
+    await addPositionUpdate(db, { ts: T0 + 1801, positionId: 1n, ...NARROW, delta: -L });
+    await indexedTo(db, T0 + HOUR);
+
+    await runPointsEpochs(db, network, T0 + HOUR);
+    expect(await ledger(db)).toEqual([`${ALICE} lp 0 1 ${lpMicro(12n, valueAtZero(NARROW))}`]);
+  });
+
   it('values a whole sample at 0 when its quote has no USD price, USDC half included', async () => {
     const db = await entryDb();
     await openPosition(db, 1n, ALICE, NARROW);
