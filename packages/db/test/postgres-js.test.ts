@@ -1,3 +1,4 @@
+import { createServer } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { eq, sql } from 'drizzle-orm';
@@ -9,6 +10,7 @@ import {
   createDb,
   MIGRATIONS_DIR,
   pointsLedger,
+  positionUpdates,
   queryRows,
   transfers,
 } from '../src/index.ts';
@@ -16,7 +18,18 @@ import {
 // The production driver (postgres.js) speaks the wire protocol to a PGlite instance through
 // pglite-socket, so the postgres.js type mapping is exercised without an external server.
 
-const PORT = 54_329;
+/** A port the OS reports free. pglite-socket cannot report the port it bound for port 0. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
 
 function felt(n: number | bigint): string {
   return `0x${BigInt(n).toString(16).padStart(64, '0')}`;
@@ -29,9 +42,10 @@ let db: ClosableDb;
 beforeAll(async () => {
   pglite = new PGlite();
   await migrate(drizzle(pglite), { migrationsFolder: MIGRATIONS_DIR });
-  server = new PGLiteSocketServer({ db: pglite, port: PORT, host: '127.0.0.1' });
+  const port = await freePort();
+  server = new PGLiteSocketServer({ db: pglite, port, host: '127.0.0.1' });
   await server.start();
-  db = createDb(`postgres://postgres@127.0.0.1:${PORT}/postgres`, { max: 1 });
+  db = createDb(`postgres://postgres@127.0.0.1:${port}/postgres`, { max: 1 });
 });
 
 afterAll(async () => {
@@ -63,6 +77,29 @@ describe('createDb (postgres.js)', () => {
     expect(row?.ts).toBe(1_765_000_010);
     const raw = await queryRows<{ v: string }>(db, sql`select amount::text as v from transfers`);
     expect(raw).toEqual([{ v: amount.toString() }]);
+  });
+
+  it('round-trips negative numeric(78,0): -1 and -(2^255)', async () => {
+    const deltas = [-1n, -(2n ** 255n)];
+    for (const [i, liquidityDelta] of deltas.entries()) {
+      await db.insert(positionUpdates).values({
+        txHash: felt(0x7000 + i),
+        eventIndex: 0,
+        txIndex: 0,
+        blockNumber: 19_315_978,
+        ts: 1_765_000_020,
+        positionId: 11418n,
+        poolId: felt(0x9001),
+        lowerTick: -1000n,
+        upperTick: 1000n,
+        liquidityDelta,
+      });
+    }
+    const rows = await db
+      .select({ d: positionUpdates.liquidityDelta })
+      .from(positionUpdates)
+      .orderBy(positionUpdates.txHash);
+    expect(rows.map((r) => r.d)).toEqual(deltas);
   });
 
   it('round-trips numeric(38,6) micro-points', async () => {
