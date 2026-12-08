@@ -317,6 +317,33 @@ describe('metadata worker', () => {
     expect((await tokenRow(db, fine))?.metadata).toEqual({ description: 'ok' });
   });
 
+  it('tries a flagged token again after an operator refetch', async () => {
+    const db = await testDb();
+    const token = await addToken(db, 'http://meta.example.com/token.json');
+    const { worker: w } = worker(db, () => jsonResponse({}));
+    expect(await w.runOnce()).toEqual({ stored: [], retrying: [], unavailable: [token] });
+
+    // The creator cannot change an on-chain URI; here the operator fixes it in place to stand
+    // in for a host that came back.
+    await db
+      .update(tokens)
+      .set({ metadataUri: 'https://meta.example.com/token.json' })
+      .where(eq(tokens.address, token));
+    expect(await w.runOnce()).toEqual({ stored: [], retrying: [], unavailable: [] });
+    const out: string[] = [];
+    const code = await runModerationCli([token, 'refetch', 'host is back'], {
+      env: { DATABASE_URL: 'postgres://test' },
+      withDb: (_url, work) => work(db),
+      out: (line) => out.push(line),
+      err: () => {},
+      now: () => 1_800_000_000,
+    });
+    expect(code).toBe(0);
+    expect(out).toEqual([`metadata refetch queued for ${token}: host is back`]);
+    expect(await w.runOnce()).toEqual({ stored: [token], retrying: [], unavailable: [] });
+    expect((await tokenRow(db, token))?.flags).toEqual([]);
+  });
+
   it('runs passes until stopped, sleeping between them and reporting failed passes', async () => {
     const db = await testDb();
     await addToken(db, '');

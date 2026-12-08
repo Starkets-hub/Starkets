@@ -24,3 +24,17 @@ export async function addTokenFlag(
     .returning({ address: tokens.address });
   return changed.length > 0;
 }
+
+/** Removes `flag` from a token's `flags`. Returns whether the token had it. */
+export async function removeTokenFlag(
+  db: Db | DbTx,
+  token: string,
+  flag: TokenFlag,
+): Promise<boolean> {
+  const changed = await db
+    .update(tokens)
+    .set({ flags: sql`array_remove(${tokens.flags}, ${flag}::text)` })
+    .where(and(eq(tokens.address, token), sql`${flag}::text = any(${tokens.flags})`))
+    .returning({ address: tokens.address });
+  return changed.length > 0;
+}

@@ -1,11 +1,15 @@
 /**
  * Manual moderation, run by an operator:
  *
- *   pnpm --filter indexer moderate <token> hidden|flagged|clear "<reason>"
+ *   pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"
  *
  * `hidden` and `flagged` upsert the token's `moderation` row; `clear` deletes it, which makes the
  * token visible again (no row means visible). A decision may be recorded for a token the indexer
  * has not seen yet, so it applies the moment the launch is indexed; the output says so.
+ *
+ * `refetch` removes `metadata_unavailable` from the token's flags, so the metadata worker starts a
+ * fresh schedule of attempts on its next pass (for a creator who fixed their URI's host). It
+ * touches nothing else; the reason is printed, not stored.
  */
 import { normalizeAddress } from '@starkets/chain';
 import {
@@ -16,11 +20,12 @@ import {
   tokens,
 } from '@starkets/db';
 import { eq } from 'drizzle-orm';
+import { removeTokenFlag } from './token-flags.ts';
 
 export const MODERATION_USAGE =
-  'usage: pnpm --filter indexer moderate <token> hidden|flagged|clear "<reason>"';
+  'usage: pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"';
 
-const ACTIONS = [...MODERATION_STATUSES, 'clear'] as const;
+const ACTIONS = [...MODERATION_STATUSES, 'clear', 'refetch'] as const;
 export type ModerationAction = (typeof ACTIONS)[number];
 
 export interface ModerationCommand {
@@ -32,7 +37,7 @@ export interface ModerationCommand {
 }
 
 export interface ModerationResult extends ModerationCommand {
-  /** For `clear`, whether a row existed; otherwise always true. */
+  /** For `clear`, whether a row existed; for `refetch`, whether the flag was set; else true. */
   changed: boolean;
   /** Whether `tokens` has the token. */
   indexed: boolean;
@@ -89,6 +94,10 @@ export async function applyModeration(
       .returning({ token: moderation.token });
     return { ...command, changed: deleted.length > 0, indexed };
   }
+  if (action === 'refetch') {
+    const changed = await removeTokenFlag(db, token, 'metadata_unavailable');
+    return { ...command, changed, indexed };
+  }
   const status: ModerationStatus = action;
   await db
     .insert(moderation)
@@ -103,9 +112,16 @@ export async function applyModeration(
 /** The one line the CLI prints. */
 export function describeModeration(result: ModerationResult): string {
   const subject = result.indexed ? result.token : `${result.token} (not indexed yet)`;
-  if (result.action !== 'clear') return `${result.action} ${subject}: ${result.reason}`;
-  const verb = result.changed ? 'cleared' : 'nothing to clear for';
-  return `${verb} ${subject}: ${result.reason}`;
+  switch (result.action) {
+    case 'clear':
+      return `${result.changed ? 'cleared' : 'nothing to clear for'} ${subject}: ${result.reason}`;
+    case 'refetch':
+      return result.changed
+        ? `metadata refetch queued for ${subject}: ${result.reason}`
+        : `nothing to refetch for ${subject} (metadata not marked unavailable): ${result.reason}`;
+    default:
+      return `${result.action} ${subject}: ${result.reason}`;
+  }
 }
 
 export interface ModerationIo {
