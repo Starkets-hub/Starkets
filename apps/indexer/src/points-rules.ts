@@ -1,5 +1,5 @@
 /**
- * The Points rules and the exact arithmetic every Points kind shares.
+ * The Points rules and the exact arithmetic common to every Points kind.
  *
  * Points are a non-transferable loyalty score with no promised value: a ranking of activity on
  * Starkets, nothing more. `POINTS_RULES` holds every tunable value in one place. Each hourly epoch
