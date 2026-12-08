@@ -118,7 +118,9 @@ export class PointsForkUnknownError extends Error {
   readonly fork: number;
 
   constructor(fork: number) {
-    super(`fork block ${fork} is not stored: its timestamp, the Points rollback cutoff, is unknown`);
+    super(
+      `fork block ${fork} is not stored: its timestamp, the Points rollback cutoff, is unknown`,
+    );
     this.fork = fork;
   }
 }
