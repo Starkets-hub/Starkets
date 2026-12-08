@@ -320,7 +320,14 @@ export const pools = pgTable(
 // Trading (raw events and derived state)
 // ---------------------------------------------------------------------------------------
 
-/** Ekubo `Swapped` in a followed pool, valued at the block's quote USD price. */
+/**
+ * Ekubo `Swapped` in a followed pool, valued at the block's quote USD price.
+ *
+ * Quote reference pools have rows too: they rebuild `pools` and price quotes by pool. In those
+ * rows `token` is the priced quote asset, `side` and `meme_amount` are relative to it, and
+ * `trader` is the zero address. Every market consumer (trade lists, volume, trending, candles,
+ * Points) must keep only launch and entry pools (`pools.kind`).
+ */
 export const swaps = pgTable(
   'swaps',
   {

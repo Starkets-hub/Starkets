@@ -19,6 +19,11 @@ const abs = (v: bigint) => (v < 0n ? -v : v);
 /**
  * Stores a swap. `trader` is the transaction's sender, or the zero address when there is none
  * (an L1 handler) or it was not resolved (reference pools): Points must skip those rows.
+ *
+ * Swaps of quote reference pools are stored as well, since the pool rebuild and pool-priced
+ * quotes read them. There `token` is the priced quote asset, `side` and `meme_amount` are
+ * relative to it and `trader` is the zero address; they get no candles. Every market consumer
+ * (trade lists, volume, trending, candles, Points) must keep only launch and entry pools.
  */
 export async function recordSwap(
   tx: DbTx,
