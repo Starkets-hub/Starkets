@@ -33,6 +33,41 @@ describe('createRpc', () => {
     }
   });
 
+  it('retries HTTP 408 and 425 too', async () => {
+    const chain = new FakeChain(100);
+    chain.fail({ status: 408 });
+    chain.fail({ status: 425 });
+    const { rpc, delays } = recordingRpc(chain);
+
+    expect(await rpc.blockNumber()).toBe(100);
+    expect(delays).toHaveLength(2);
+  });
+
+  it('waits at least Retry-After, within the same cap', async () => {
+    const chain = new FakeChain(100);
+    chain.fail({ status: 429, retryAfter: '2' });
+    chain.fail({ status: 503, retryAfter: '120' });
+    chain.fail({ status: 429, retryAfter: 'soon' });
+    const { rpc, delays } = recordingRpc(chain);
+
+    expect(await rpc.blockNumber()).toBe(100);
+    // The third header is unparsable, so the jittered backoff (0.75 x 1000 ms) applies.
+    expect(delays).toEqual([2_000, 30_000, 750]);
+  });
+
+  it('retries JSON-RPC errors that report provider load, and only those', async () => {
+    const chain = new FakeChain(100);
+    chain.fail({ rpcError: { code: -32005, message: 'limit exceeded' } });
+    chain.fail({ rpcError: { code: -32603, message: 'Internal error: upstream timed out' } });
+    const { rpc, delays } = recordingRpc(chain);
+    expect(await rpc.blockNumber()).toBe(100);
+    expect(delays).toHaveLength(2);
+
+    chain.fail({ rpcError: { code: -32603, message: 'Internal error: invalid state diff' } });
+    await expect(rpc.blockNumber()).rejects.toMatchObject({ name: 'RpcError', code: -32603 });
+    expect(delays).toHaveLength(2);
+  });
+
   it('caps every delay at maxBackoffMs', async () => {
     const chain = new FakeChain(100);
     chain.fail({ status: 429 }, 20);

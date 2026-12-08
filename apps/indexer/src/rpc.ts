@@ -1,10 +1,11 @@
 /**
  * Starknet JSON-RPC client for the methods the poller needs, with retries.
  *
- * Transport failures (HTTP 429, HTTP 5xx, network errors, timeouts, unparsable bodies) are
- * retried forever with capped exponential backoff and jitter: a public RPC that is slow or
- * down delays indexing but never makes it skip a block. A JSON-RPC error is an answer, not an
- * outage (invalid params, block not found, page too big), so it is thrown at once as
+ * Transport failures (HTTP 408, 425, 429 and 5xx, network errors, timeouts, unparsable
+ * bodies) and the few JSON-RPC errors that report provider load are retried forever with
+ * capped exponential backoff and jitter, honouring `Retry-After`: a public RPC that is slow or
+ * down delays indexing but never makes it skip a block. Any other JSON-RPC error is an answer,
+ * not an outage (invalid params, block not found, page too big), so it is thrown at once as
  * `RpcError` for the caller to act on. Results are validated and normalised here, so the
  * poller never sees a malformed felt.
  */
@@ -116,8 +117,43 @@ export interface RpcOptions {
 const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   delay(ms, undefined, signal === undefined ? {} : { signal });
 
-/** A transport failure worth retrying. */
-class Transient extends Error {}
+/** A failure worth retrying, with the server's requested wait when it sent one. */
+class Transient extends Error {
+  readonly retryAfterMs: number | undefined;
+  constructor(reason: string, retryAfterMs?: number) {
+    super(reason);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** Request timeout, too early, rate limited, and every server error. */
+function retryableStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+/** `Retry-After` as milliseconds: delay-seconds or an HTTP date; undefined when absent. */
+function retryAfterMs(header: string | null): number | undefined {
+  if (header === null) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const at = Date.parse(trimmed);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+}
+
+// Some providers answer rate limits and overloads with HTTP 200 and a JSON-RPC error body.
+// Those report the provider's state, not an answer about the request, so they are retried:
+// -32005 is the de facto "limit exceeded" code (EIP-1474). -32603 "internal error" is retried
+// only when its message names a transient condition; otherwise it may be deterministic (a
+// node fault on one block), and retrying it forever would hide it. Every other code, such as
+// invalid params, block not found or too many keys, is an answer and is thrown.
+const LIMIT_EXCEEDED = -32005;
+const INTERNAL_ERROR = -32603;
+const TRANSIENT_MESSAGE =
+  /rate.?limit|too many requests|timed? ?out|temporar|unavailable|overload|busy|try again/i;
+
+function retryableRpcError(code: number, message: string): boolean {
+  return code === LIMIT_EXCEEDED || (code === INTERNAL_ERROR && TRANSIENT_MESSAGE.test(message));
+}
 
 export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
   const maxBackoffMs = opts.maxBackoffMs ?? 30_000;
@@ -146,7 +182,9 @@ export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
       signal?.throwIfAborted();
       throw new Transient(e instanceof Error ? e.message : String(e));
     }
-    if (res.status === 429 || res.status >= 500) throw new Transient(`HTTP ${res.status}`);
+    if (retryableStatus(res.status)) {
+      throw new Transient(`HTTP ${res.status}`, retryAfterMs(res.headers.get('retry-after')));
+    }
     if (!res.ok) throw new RpcHttpError(method, res.status);
     let msg: unknown;
     try {
@@ -158,7 +196,11 @@ export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
     if (m.error !== undefined) {
       const err = record(m.error, 'error');
       const code = typeof err.code === 'number' ? err.code : Number.NaN;
-      throw new RpcError(method, code, String(err.message ?? ''), err.data);
+      const message = String(err.message ?? '');
+      if (retryableRpcError(code, message)) {
+        throw new Transient(`JSON-RPC error ${code}: ${message}`);
+      }
+      throw new RpcError(method, code, message, err.data);
     }
     if (!('result' in m)) throw new RpcResponseError(`${method}: response has no result`);
     return m.result;
@@ -171,9 +213,11 @@ export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
         return await attempt(method, params);
       } catch (e) {
         if (!(e instanceof Transient)) throw e;
-        // Equal jitter: at least half the exponential step, so delays still grow.
+        // Equal jitter: at least half the exponential step, so delays still grow. A server's
+        // Retry-After is a floor, within the same cap.
         const step = Math.min(maxBackoffMs, baseBackoffMs * 2 ** n);
-        const delayMs = Math.round(step / 2 + (random() * step) / 2);
+        const jittered = Math.round(step / 2 + (random() * step) / 2);
+        const delayMs = Math.min(maxBackoffMs, Math.max(jittered, e.retryAfterMs ?? 0));
         onRetry?.({ method, attempt: n + 1, delayMs, reason: e.message });
         await sleep(delayMs, signal);
       }
