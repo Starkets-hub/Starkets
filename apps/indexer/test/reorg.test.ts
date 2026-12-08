@@ -120,6 +120,30 @@ describe('reorg rollback', () => {
     expect(await snapshot(db)).toEqual(await freshIndex(chain));
   });
 
+  it('commits nothing when the chain forks between reading events and headers', async () => {
+    const chain = new FakeChain(D - 1);
+    chain.addBlock(fixtureTx('launch'));
+    const db = await freshDb();
+    const poller = pollerFor(db, chain, new RecordingHandler(network));
+    await indexToHead(poller);
+    const base = chain.head;
+    // The old chain has no events above `base`, so no event hash can reveal the fork.
+    chain.addEmptyBlocks(4);
+    chain.afterNext('starknet_getEvents', () => {
+      chain.fork(base + 1);
+      chain.addBlock({ events: [transferEvent(SMOKE_TOKEN, account(1), account(2), 4n)] });
+      chain.addBlock({ events: [transferEvent(SMOKE_TOKEN, account(2), account(3), 1n)] });
+      chain.addBlock();
+    });
+
+    expect(await poller.step()).toEqual({ kind: 'behind', head: base + 4 });
+    // The head moves on, so a missed fork would surface as a too-shallow walk-back.
+    chain.addBlock();
+    await indexToHead(poller);
+
+    expect(await snapshot(db)).toEqual(await freshIndex(chain));
+  });
+
   it(`fails loudly, changing nothing, when no stored block within ${REORG_WINDOW} matches`, async () => {
     const chain = new FakeChain(D - 1);
     chain.addBlock(fixtureTx('launch'));

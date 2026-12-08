@@ -302,8 +302,9 @@ export function createPoller(opts: PollerOptions): Poller {
       return h;
     };
 
-    // Read `to` before the cursor check and the events: any reorg after this point changes
-    // `to`'s hash, which the next step's cursor check then catches.
+    // `to` is read first and read again, un-memoized, just before the commit. Every header,
+    // event and cursor check in between belongs to the chain ending in `toHeader` only if that
+    // second read still matches: a reorg at or below `to` in between changes `to`'s hash.
     const toHeader = await header(to);
     if (cursorHash !== null && (await header(cursor)).hash !== cursorHash) {
       return rollBack(cursor, head);
@@ -355,6 +356,10 @@ export function createPoller(opts: PollerOptions): Poller {
         senders.set(raw.txHash, sender);
       }
       rangeSenders.set(raw.txHash, sender);
+    }
+
+    if ((await rpc.getBlockHeader(to)).hash !== toHeader.hash) {
+      throw new NodeBehind(`block ${to} changed while the range was read`);
     }
 
     const touched = new Set<string>();
