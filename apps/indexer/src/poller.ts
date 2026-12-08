@@ -72,7 +72,10 @@ export interface EventMeta {
   txIndex: number;
   /** Index of the event within its transaction (the raw tables' key with `txHash`). */
   eventIndex: number;
-  /** The transaction's `sender_address` for `SENDER_KINDS` events; null for every other event. */
+  /**
+   * The transaction's `sender_address` for a `SENDER_KINDS` event in a pool of a launch token
+   * or an enrolled stock; null for every other event, and for transactions without a sender.
+   */
   sender: string | null;
 }
 
@@ -148,6 +151,21 @@ export function notifyPayload(block: number, touched: Iterable<string> | null): 
   return JSON.stringify({ block, tokens: null });
 }
 
+/**
+ * Whether the poller resolves the transaction sender for `ev`: a `SENDER_KINDS` event in a
+ * pool of a launch token or an enrolled stock. Ekubo Core emits swaps for every pool on the
+ * network, so an unfiltered lookup would cost one request per swap transaction anywhere.
+ */
+function needsSender(
+  ev: EmittedEvent,
+  launchTokens: ReadonlySet<string>,
+  stocks: ReadonlySet<string>,
+): boolean {
+  return (
+    SENDER_KINDS.has(ev.kind) && eventTokens(ev).some((t) => launchTokens.has(t) || stocks.has(t))
+  );
+}
+
 /** Token addresses an event concerns; callers keep the launch tokens among them. */
 function eventTokens(ev: EmittedEvent): string[] {
   switch (ev.kind) {
@@ -187,6 +205,7 @@ export function createPoller(opts: PollerOptions): Poller {
   const maxAddresses = opts.maxAddressesPerFilter ?? MAX_ADDRESSES_PER_FILTER;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const senders = new Lru<string, string | null>(SENDER_CACHE_SIZE);
+  const stocks: ReadonlySet<string> = new Set(network.stocks.map((s) => s.address));
   // Launch tokens committed so far; the `tokens` table is the durable copy.
   let launchTokens: Set<string> | null = null;
 
@@ -349,7 +368,7 @@ export function createPoller(opts: PollerOptions): Poller {
     // every sender at commit time.
     const rangeSenders = new Map<string, string | null>();
     for (const { ev, raw } of decoded) {
-      if (!SENDER_KINDS.has(ev.kind) || rangeSenders.has(raw.txHash)) continue;
+      if (!needsSender(ev, withLaunched, stocks) || rangeSenders.has(raw.txHash)) continue;
       let sender = senders.get(raw.txHash);
       if (sender === undefined) {
         sender = await rpc.getTransactionSender(raw.txHash);
@@ -374,7 +393,9 @@ export function createPoller(opts: PollerOptions): Poller {
           txHash: raw.txHash,
           txIndex: raw.txIndex,
           eventIndex: raw.eventIndex,
-          sender: SENDER_KINDS.has(ev.kind) ? (rangeSenders.get(raw.txHash) ?? null) : null,
+          sender: needsSender(ev, withLaunched, stocks)
+            ? (rangeSenders.get(raw.txHash) ?? null)
+            : null,
         };
         for (const h of handlers) await h.handle(tx, ev, meta);
         for (const t of eventTokens(ev)) if (withLaunched.has(t)) touched.add(t);

@@ -262,19 +262,20 @@ describe('poller', () => {
 
   it('resolves the sender once per transaction with a swap, and only for swaps', async () => {
     expect([...SENDER_KINDS]).toEqual(['EkuboSwapped']);
+    const token = felt(0x70c3);
     const quote = network.quotes[0]?.address as string;
     const chain = new FakeChain(D - 1);
+    chain.addBlock({
+      sender: account(3),
+      events: [tokenLaunchedEvent(network, token, account(3))],
+    });
     chain.addBlock(
-      { sender: account(1), events: [ekuboSwapEvent(network, SMOKE_TOKEN, quote)] },
+      { sender: account(1), events: [ekuboSwapEvent(network, token, quote)] },
       {
         sender: account(2),
-        events: [
-          ekuboSwapEvent(network, SMOKE_TOKEN, quote),
-          ekuboSwapEvent(network, SMOKE_TOKEN, quote),
-        ],
+        events: [ekuboSwapEvent(network, token, quote), ekuboSwapEvent(network, token, quote)],
       },
-      { sender: account(3), events: [tokenLaunchedEvent(network, felt(0x70c3), account(3))] },
-      { sender: null, events: [ekuboSwapEvent(network, SMOKE_TOKEN, quote)] },
+      { sender: null, events: [ekuboSwapEvent(network, token, quote)] },
     );
     const db = await freshDb();
     const handler = new RecordingHandler(network);
@@ -282,13 +283,26 @@ describe('poller', () => {
     await indexToHead(pollerFor(db, chain, handler));
 
     expect(handler.log.map((e) => [e.kind, e.sender])).toEqual([
+      ['TokenLaunched', null],
       ['EkuboSwapped', account(1)],
       ['EkuboSwapped', account(2)],
       ['EkuboSwapped', account(2)],
-      ['TokenLaunched', null],
       ['EkuboSwapped', null],
     ]);
     expect(chain.calls.get('starknet_getTransactionByHash')).toBe(3);
+  });
+
+  it('looks up no sender for a swap in a pool of a token it does not follow', async () => {
+    const quote = network.quotes[0]?.address as string;
+    const chain = new FakeChain(D - 1);
+    chain.addBlock({ sender: account(4), events: [ekuboSwapEvent(network, felt(0x1234), quote)] });
+    const db = await freshDb();
+    const handler = new RecordingHandler(network);
+
+    await indexToHead(pollerFor(db, chain, handler));
+
+    expect(handler.log.map((e) => [e.kind, e.sender])).toEqual([['EkuboSwapped', null]]);
+    expect(chain.calls.get('starknet_getTransactionByHash')).toBeUndefined();
   });
 
   it('records head and update time on idle polls, before and after the first range', async () => {

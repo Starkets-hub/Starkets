@@ -195,7 +195,11 @@ export function expectedEvents(
       txIndex,
       eventIndex,
       kind: ev.kind,
-      sender: ev.kind === 'EkuboSwapped' ? tx.sender : null,
+      sender:
+        ev.kind === 'EkuboSwapped' &&
+        (tokenSet.has(ev.poolKey.token0) || tokenSet.has(ev.poolKey.token1))
+          ? tx.sender
+          : null,
     });
   }
   return out;
