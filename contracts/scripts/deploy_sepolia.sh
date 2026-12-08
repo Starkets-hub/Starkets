@@ -156,17 +156,30 @@ run_sncast() {
     } >&2
     return 0
   fi
-  local out
-  if ! out="$("${SNCAST[@]}" --json --wait "$@" 2>&1)"; then
-    echo "$out" >&2
-    die "sncast $1 failed"
+  # The raw output is kept in RAW_OUT (a global, so no subshell hides it). Callers persist
+  # what identifies the on-chain effect before they parse anything else.
+  local rc=0
+  RAW_OUT="$("${SNCAST[@]}" --json --wait "$@" 2>&1)" || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "--- raw sncast output ---" >&2
+    echo "$RAW_OUT" >&2
+    echo "-------------------------" >&2
+    die "sncast $1 failed (exit $rc). The transaction may still have been sent (for example a --wait timeout): check the deployer account on Voyager Sepolia before re-running. Re-running resumes from $STATE_FILE."
   fi
-  echo "$out" | grep '"type":"response"' | tail -n 1
 }
 
+# json_field <field> <text>: first string value of "field" in the text, or nothing.
+# Never fails, so a missing field cannot abort the script through pipefail.
 json_field() {
-  # json_field <field> reads a JSON line on stdin and prints the string value.
-  grep -o "\"$1\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f4
+  { printf '%s\n' "$2" | grep -o "\"$1\":\"[^\"]*\"" | head -n 1 | cut -d'"' -f4; } || true
+}
+
+# fail_parse <what> <hint>: print the raw sncast output and stop with resume instructions.
+fail_parse() {
+  echo "--- raw sncast output ---" >&2
+  echo "$RAW_OUT" >&2
+  echo "-------------------------" >&2
+  die "$1. $2"
 }
 
 state_get() {
@@ -184,15 +197,17 @@ state_set() {
 # the class already exists on the network.
 declare_class() {
   local name="$1" hash
-  hash="$(sncast --json utils class-hash --contract-name "$name" | json_field class_hash)"
-  [ -n "$hash" ] || die "could not compute the class hash of $name (does scarb build succeed?)"
+  RAW_OUT="$(sncast --json utils class-hash --contract-name "$name" 2>&1)" || true
+  hash="$(json_field class_hash "$RAW_OUT")"
+  [ -n "$hash" ] || fail_parse "could not compute the class hash of $name" "No transaction was sent. Fix the build and re-run."
   if [ "$DRY_RUN" = 1 ]; then
     run_sncast declare --contract-name "$name" >&2
   elif "${SNCAST[@]}" --json get class --class-hash "$hash" >/dev/null 2>&1; then
     echo "$name already declared: $hash" >&2
   else
-    run_sncast declare --contract-name "$name" >/dev/null
-    echo "declared $name: $hash" >&2
+    # Nothing to parse: re-running re-checks the class on the network before declaring.
+    run_sncast declare --contract-name "$name"
+    echo "declared $name: $hash (tx $(json_field transaction_hash "$RAW_OUT"))" >&2
   fi
   echo "$hash"
 }
@@ -213,8 +228,17 @@ deploy_contract() {
     echo "$placeholder"
     return 0
   fi
-  address="$(run_sncast deploy --class-hash "$class_hash" --constructor-calldata "$@" | json_field contract_address)"
-  [ -n "$address" ] || die "deploy of $key returned no contract address"
+  # A recorded transaction without an address means a previous run lost the address.
+  # Deploying again would orphan that contract, so stop and let the operator resolve it.
+  local pending
+  pending="$(state_get "${key}_tx")"
+  [ -z "$pending" ] || die "$key was deployed in transaction $pending but its address was not recorded. Look the address up on Voyager Sepolia (the contract deployed by that transaction), add the line '$key=<address>' to $STATE_FILE and re-run."
+  run_sncast deploy --class-hash "$class_hash" --constructor-calldata "$@"
+  local tx
+  tx="$(json_field transaction_hash "$RAW_OUT")"
+  [ -z "$tx" ] || state_set "${key}_tx" "$tx"
+  address="$(json_field contract_address "$RAW_OUT")"
+  [ -n "$address" ] || fail_parse "deploy of $key succeeded but no contract address could be read (transaction hash: ${tx:-unknown})" "Look the address up on Voyager Sepolia from the transaction, or from the deployer account's recent transactions if the hash is unknown, add the line '$key=<address>' to $STATE_FILE and re-run. Do not re-run before that, it would deploy a duplicate."
   state_set "$key" "$address"
   echo "deployed $key: $address" >&2
   echo "$address"
@@ -254,14 +278,22 @@ LAUNCHER="$(deploy_contract launcher LAUNCHER_ADDRESS "$LAUNCHER_CLASS" \
 # FeeRouter.set_launcher(launcher). Owner only, and it can be set once.
 BLOCK="$(state_get block)"
 if [ -z "$BLOCK" ]; then
-  RESPONSE="$(run_sncast invoke --contract-address "$FEE_ROUTER" --function set_launcher --calldata "$LAUNCHER")"
   if [ "$DRY_RUN" = 1 ]; then
+    run_sncast invoke --contract-address "$FEE_ROUTER" --function set_launcher --calldata "$LAUNCHER"
     BLOCK=BLOCK_NUMBER
   else
-    TX_HASH="$(echo "$RESPONSE" | json_field transaction_hash)"
-    [ -n "$TX_HASH" ] || die "set_launcher returned no transaction hash"
-    BLOCK="$("${SNCAST[@]}" --json get tx-receipt "$TX_HASH" | grep -o '"block_number":[0-9]*' | head -n 1 | cut -d: -f2)"
-    [ -n "$BLOCK" ] || die "could not read the block number of $TX_HASH"
+    TX_HASH="$(state_get set_launcher_tx)"
+    if [ -z "$TX_HASH" ]; then
+      run_sncast invoke --contract-address "$FEE_ROUTER" --function set_launcher --calldata "$LAUNCHER"
+      TX_HASH="$(json_field transaction_hash "$RAW_OUT")"
+      [ -n "$TX_HASH" ] || fail_parse "set_launcher was sent but no transaction hash could be read" "Find the set_launcher transaction on Voyager Sepolia, add the line 'set_launcher_tx=<hash>' to $STATE_FILE and re-run. Do not re-run before that: a second set_launcher reverts with ALREADY_SET."
+      state_set set_launcher_tx "$TX_HASH"
+    else
+      echo "set_launcher already sent in $TX_HASH, reading its block" >&2
+    fi
+    RAW_OUT="$("${SNCAST[@]}" --json get tx-receipt "$TX_HASH" 2>&1)" || true
+    BLOCK="$({ printf '%s\n' "$RAW_OUT" | grep -o '"block_number":[0-9]*' | head -n 1 | cut -d: -f2; } || true)"
+    [ -n "$BLOCK" ] || fail_parse "could not read the block number of set_launcher transaction $TX_HASH" "The transaction hash is saved in $STATE_FILE. Re-run to retry the receipt lookup; set_launcher is not sent again."
     state_set block "$BLOCK"
   fi
 else
