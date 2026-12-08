@@ -132,6 +132,12 @@ pub trait IFeeRouter<TContractState> {
     fn set_platform_token(ref self: TContractState, token: ContractAddress);
     /// Owner only. Replaces the address allowed to run the swap functions.
     fn set_keeper(ref self: TContractState, keeper: ContractAddress);
+    /// Owner only. Replaces the wallets `split_usdc` pays and the TradeRouter charges its fee
+    /// to. Both must be non-zero (`'ZERO_ADDRESS'`). Tokens launched from then on exempt the
+    /// new wallets from the launch guard; earlier tokens keep the wallets they launched with.
+    fn set_fee_wallets(
+        ref self: TContractState, treasury: ContractAddress, growth: ContractAddress,
+    );
     /// Launcher only (`'ONLY_LAUNCHER'`). Credits fees the Launcher has already transferred
     /// to this contract: `creator_buyback_quote` to the creator buyback of `meme`, and
     /// `protocol_quote` to the platform buyback (on the platform token's own pools), to the
@@ -186,12 +192,16 @@ pub trait IFeeRouter<TContractState> {
     /// Zero until set.
     fn platform_token(self: @TContractState) -> ContractAddress;
     fn keeper(self: @TContractState) -> ContractAddress;
+    /// Receives the treasury part of USDC splits and of the TradeRouter fee.
+    fn treasury(self: @TContractState) -> ContractAddress;
+    /// Receives the growth part of USDC splits and of the TradeRouter fee.
+    fn growth(self: @TContractState) -> ContractAddress;
 }
 
 /// Instant-trading entry point, and the only contract a trading session key may call. Swaps
 /// through the Ekubo Router for a flat `INSTANT_FEE_BPS` fee taken in the input token and
-/// split between the treasury and growth addresses fixed at deployment. Tokens are pulled
-/// only from the caller, and the output and any unspent input go only to the caller.
+/// split between the FeeRouter's treasury and growth wallets, read on every swap. Tokens
+/// are pulled only from the caller, and the output and any unspent input go only to the caller.
 #[starknet::interface]
 pub trait ITradeRouter<TContractState> {
     /// Pulls `amount_in` of `token_in` from the caller, pays the fee, swaps the rest along
@@ -214,8 +224,8 @@ pub trait ITradeRouter<TContractState> {
         token_out: ContractAddress,
         min_out: u128,
     ) -> u256;
-    /// Receives the treasury part of the fee. Fixed at deployment.
+    /// Receives the treasury part of the fee: the FeeRouter's `treasury()`.
     fn treasury(self: @TContractState) -> ContractAddress;
-    /// Receives the growth part of the fee. Fixed at deployment.
+    /// Receives the growth part of the fee: the FeeRouter's `growth()`.
     fn growth(self: @TContractState) -> ContractAddress;
 }

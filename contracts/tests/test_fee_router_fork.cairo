@@ -734,3 +734,78 @@ fn test_stray_balance_is_not_spent() {
     assert(r.pending_platform_buyback(USDC()) == out - treasury - growth, 'buyback share');
     assert(balance(USDC(), fr) == stray_usdc + out - treasury - growth, 'stray kept');
 }
+
+// ---------------------------------------------------------------------------------------
+// Fee wallet rotation.
+
+fn NEW_TREASURY() -> ContractAddress {
+    addr('NEW_TREASURY')
+}
+
+fn NEW_GROWTH() -> ContractAddress {
+    addr('NEW_GROWTH')
+}
+
+fn rotate(fr: ContractAddress) {
+    as_owner(fr);
+    fee_router(fr).set_fee_wallets(NEW_TREASURY(), NEW_GROWTH());
+    stop_cheat_caller_address(fr);
+}
+
+#[test]
+fn test_set_fee_wallets() {
+    let fr = deploy_fee_router();
+    let r = fee_router(fr);
+    assert(r.treasury() == TREASURY() && r.growth() == GROWTH(), 'initial wallets');
+
+    let mut spy = spy_events();
+    rotate(fr);
+    assert(r.treasury() == NEW_TREASURY() && r.growth() == NEW_GROWTH(), 'rotated');
+    spy
+        .assert_emitted(
+            @array![
+                (
+                    fr,
+                    FeeRouter::Event::FeeWalletsUpdated(
+                        FeeRouter::FeeWalletsUpdated {
+                            treasury: NEW_TREASURY(), growth: NEW_GROWTH(),
+                        },
+                    ),
+                ),
+            ],
+        );
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn test_set_fee_wallets_guards() {
+    let fr = deploy_fee_router();
+    for caller in array![OTHER(), TREASURY(), KEEPER(), LAUNCHER()] {
+        start_cheat_caller_address(fr, caller);
+        expect_err(
+            safe(fr).set_fee_wallets(NEW_TREASURY(), NEW_GROWTH()), 'Caller is not the owner',
+        );
+        stop_cheat_caller_address(fr);
+    }
+    as_owner(fr);
+    expect_err(safe(fr).set_fee_wallets(zero(), NEW_GROWTH()), 'ZERO_ADDRESS');
+    expect_err(safe(fr).set_fee_wallets(NEW_TREASURY(), zero()), 'ZERO_ADDRESS');
+    stop_cheat_caller_address(fr);
+    let r = fee_router(fr);
+    assert(r.treasury() == TREASURY() && r.growth() == GROWTH(), 'unchanged');
+}
+
+#[test]
+#[fork("MAINNET")]
+fn test_split_usdc_pays_rotated_wallets() {
+    let fr = setup_unit();
+    rotate(fr);
+    let treasury_before = balance(USDC(), TREASURY());
+    let growth_before = balance(USDC(), GROWTH());
+    credit(fr, LAUNCHER(), MEME(), USDC(), 0, 10_000 * USD);
+    split(fr);
+    assert(balance(USDC(), NEW_TREASURY()) == 3_500 * USD, 'new treasury');
+    assert(balance(USDC(), NEW_GROWTH()) == 2_500 * USD, 'new growth');
+    assert(balance(USDC(), TREASURY()) == treasury_before, 'old treasury');
+    assert(balance(USDC(), GROWTH()) == growth_before, 'old growth');
+}

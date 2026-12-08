@@ -14,7 +14,7 @@ use starkets::ekubo::{
 };
 use starkets::interfaces::{
     IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait,
-    ITradeRouterDispatcher, ITradeRouterDispatcherTrait, LaunchParams, QuoteConfig,
+    LaunchParams, QuoteConfig,
 };
 use starknet::{ClassHash, ContractAddress};
 
@@ -148,12 +148,11 @@ pub fn deploy_fee_router() -> ContractAddress {
     fee_router
 }
 
-/// Deploys a TradeRouter paying its fee to `TREASURY` and `GROWTH`, swapping through the
+/// Deploys a TradeRouter paying its fee to the wallets of `fee_router`, swapping through the
 /// mainnet Ekubo Router.
-pub fn deploy_trade_router() -> ContractAddress {
+pub fn deploy_trade_router(fee_router: ContractAddress) -> ContractAddress {
     let mut calldata = array![];
-    TREASURY().serialize(ref calldata);
-    GROWTH().serialize(ref calldata);
+    fee_router.serialize(ref calldata);
     ROUTER().serialize(ref calldata);
     let (trade_router, _) = declare("TradeRouter")
         .unwrap()
@@ -183,7 +182,7 @@ pub fn deploy_stack() -> Stack {
         .unwrap();
 
     let fee_router = deploy_fee_router();
-    let trade_router = deploy_trade_router();
+    let trade_router = deploy_trade_router(fee_router);
 
     let mut calldata = array![];
     token_class.serialize(ref calldata);
@@ -206,12 +205,13 @@ pub fn deploy_stack() -> Stack {
 // predictable.
 pub const NOW: u64 = 1_800_000_000;
 
-/// Addresses the Launcher passes to every token as guard-exempt, in its order.
+/// Addresses the Launcher passes to a token launched now as guard-exempt, in its order. The
+/// fee wallets are the FeeRouter's current ones.
 pub fn exempt(stack: Stack) -> Array<ContractAddress> {
-    let trade = ITradeRouterDispatcher { contract_address: stack.trade_router };
+    let fees = IFeeRouterDispatcher { contract_address: stack.fee_router };
     array![
         CORE(), POSITIONS(), ROUTER(), stack.launcher, stack.trade_router, stack.fee_router,
-        trade.treasury(), trade.growth(),
+        fees.treasury(), fees.growth(),
     ]
 }
 

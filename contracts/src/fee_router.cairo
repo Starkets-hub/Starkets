@@ -8,10 +8,11 @@
 //!   token (USDC, the creator's token or the platform token), checks the keeper's route
 //!   against it and clears the output to this contract. Swapped creator and platform tokens
 //!   are burned in the same call.
-//! - USDC leaves only through `split_usdc`, to the treasury and growth addresses fixed at
-//!   deployment. No function sends a token to an address chosen by its caller.
+//! - USDC leaves only through `split_usdc`, to the treasury and growth wallets. No function
+//!   sends a token to an address chosen by its caller.
 //! - There is no withdraw, sweep or upgrade path. The owner can only set the launcher and
-//!   the platform token once each, and replace the keeper.
+//!   the platform token once each, replace the keeper and replace the fee wallets. The
+//!   TradeRouter and the Launcher read the fee wallets from here.
 
 #[starknet::contract]
 pub mod FeeRouter {
@@ -57,14 +58,15 @@ pub mod FeeRouter {
         ownable: OwnableComponent::Storage,
         // Fixed at deployment.
         usdc: ContractAddress,
-        treasury: ContractAddress,
-        growth: ContractAddress,
         stage_threshold_usdc: u256,
         ekubo_router: ContractAddress,
+        // Replaceable by the owner.
+        treasury: ContractAddress,
+        growth: ContractAddress,
+        keeper: ContractAddress,
         // Set once by the owner.
         launcher: ContractAddress,
         platform_token: ContractAddress,
-        keeper: ContractAddress,
         // 1 or 2. Only ever moves from 1 to 2.
         stage: u8,
         treasury_inflow_usdc: u256,
@@ -84,6 +86,7 @@ pub mod FeeRouter {
         LauncherSet: LauncherSet,
         PlatformTokenSet: PlatformTokenSet,
         KeeperSet: KeeperSet,
+        FeeWalletsUpdated: FeeWalletsUpdated,
         Notified: Notified,
         Split: Split,
         StageAdvanced: StageAdvanced,
@@ -104,6 +107,12 @@ pub mod FeeRouter {
     #[derive(Drop, starknet::Event)]
     pub struct KeeperSet {
         pub keeper: ContractAddress,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct FeeWalletsUpdated {
+        pub treasury: ContractAddress,
+        pub growth: ContractAddress,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -198,6 +207,16 @@ pub mod FeeRouter {
             assert(keeper.is_non_zero(), Errors::ZERO_ADDRESS);
             self.keeper.write(keeper);
             self.emit(KeeperSet { keeper });
+        }
+
+        fn set_fee_wallets(
+            ref self: ContractState, treasury: ContractAddress, growth: ContractAddress,
+        ) {
+            self.ownable.assert_only_owner();
+            assert(treasury.is_non_zero() && growth.is_non_zero(), Errors::ZERO_ADDRESS);
+            self.treasury.write(treasury);
+            self.growth.write(growth);
+            self.emit(FeeWalletsUpdated { treasury, growth });
         }
 
         fn notify(
@@ -361,6 +380,14 @@ pub mod FeeRouter {
 
         fn keeper(self: @ContractState) -> ContractAddress {
             self.keeper.read()
+        }
+
+        fn treasury(self: @ContractState) -> ContractAddress {
+            self.treasury.read()
+        }
+
+        fn growth(self: @ContractState) -> ContractAddress {
+            self.growth.read()
         }
     }
 

@@ -11,7 +11,7 @@
 //!   the change in the Router's balance over the swap, and the stray part goes to the
 //!   treasury. This contract and the treasury are guard-exempt on every launch token.
 //! - The fee, `INSTANT_FEE_BPS` of the input, is paid in the input token to the treasury and
-//!   growth addresses fixed at deployment.
+//!   growth wallets of the FeeRouter, read on every swap, so a rotation there applies here.
 //! - Tokens rest here only within one call. There is no owner, setter, sweep or upgrade
 //!   path, and no Ekubo lock callback.
 
@@ -25,7 +25,7 @@ pub mod TradeRouter {
         IClearDispatcher, IClearDispatcherTrait, IRouterDispatcher, IRouterDispatcherTrait,
         RouteNode, TokenAmount, i129,
     };
-    use crate::interfaces::ITradeRouter;
+    use crate::interfaces::{IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ITradeRouter};
     use crate::math::fees::instant_fee;
     use crate::route::assert_route;
 
@@ -37,9 +37,8 @@ pub mod TradeRouter {
 
     #[storage]
     struct Storage {
-        // Fixed at deployment.
-        treasury: ContractAddress,
-        growth: ContractAddress,
+        // Fixed at deployment. The fee wallets are read from the FeeRouter.
+        fee_router: ContractAddress,
         ekubo_router: ContractAddress,
     }
 
@@ -66,16 +65,12 @@ pub mod TradeRouter {
 
     #[constructor]
     fn constructor(
-        ref self: ContractState,
-        treasury: ContractAddress,
-        growth: ContractAddress,
-        ekubo_router: ContractAddress,
+        ref self: ContractState, fee_router: ContractAddress, ekubo_router: ContractAddress,
     ) {
-        for address in array![treasury, growth, ekubo_router] {
+        for address in array![fee_router, ekubo_router] {
             assert(address.is_non_zero(), Errors::ZERO_ADDRESS);
         }
-        self.treasury.write(treasury);
-        self.growth.write(growth);
+        self.fee_router.write(fee_router);
         self.ekubo_router.write(ekubo_router);
     }
 
@@ -105,12 +100,15 @@ pub mod TradeRouter {
             // wallets are guard-exempt recipients: the Launcher adds the wallets to every
             // token's exempt list. Were a wallet capped, anyone could fill it to the cap with a
             // donation and make the meme fee of every later sell revert until the window closed.
+            let fees = IFeeRouterDispatcher { contract_address: self.fee_router.read() };
+            let treasury = fees.treasury();
+            let growth = fees.growth();
             let (treasury_fee, growth_fee, net_in) = instant_fee(amount);
             if treasury_fee > 0 {
-                assert(token.transfer(self.treasury.read(), treasury_fee), Errors::TRANSFER_FAILED);
+                assert(token.transfer(treasury, treasury_fee), Errors::TRANSFER_FAILED);
             }
             if growth_fee > 0 {
-                assert(token.transfer(self.growth.read(), growth_fee), Errors::TRANSFER_FAILED);
+                assert(token.transfer(growth, growth_fee), Errors::TRANSFER_FAILED);
             }
 
             // Whatever the Ekubo Router already holds is not the caller's. It is read before
@@ -151,7 +149,6 @@ pub mod TradeRouter {
                 assert(token.transfer(caller, refund), Errors::TRANSFER_FAILED);
             }
             // The stray part goes to the guard-exempt treasury, never to the caller.
-            let treasury = self.treasury.read();
             if stray_out > 0 {
                 assert(out_token.transfer(treasury, stray_out), Errors::TRANSFER_FAILED);
             }
@@ -174,11 +171,11 @@ pub mod TradeRouter {
         }
 
         fn treasury(self: @ContractState) -> ContractAddress {
-            self.treasury.read()
+            IFeeRouterDispatcher { contract_address: self.fee_router.read() }.treasury()
         }
 
         fn growth(self: @ContractState) -> ContractAddress {
-            self.growth.read()
+            IFeeRouterDispatcher { contract_address: self.fee_router.read() }.growth()
         }
     }
 }

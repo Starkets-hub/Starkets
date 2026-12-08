@@ -14,8 +14,10 @@
 #               arguments. Nothing is sent, no account is needed and no file is written.
 #
 # Required environment:
-#   STARKETS_TREASURY         Treasury wallet (TradeRouter and FeeRouter fee recipient).
-#   STARKETS_GROWTH           Growth wallet (TradeRouter and FeeRouter fee recipient).
+#   STARKETS_TREASURY         Initial treasury wallet of the FeeRouter, which the TradeRouter
+#                             and the Launcher read from it. The owner can replace it later
+#                             with FeeRouter.set_fee_wallets.
+#   STARKETS_GROWTH           Initial growth wallet of the FeeRouter, likewise.
 #   STARKETS_OWNER            Owner of the QuoteRegistry and the FeeRouter. It must be the
 #                             address of the deployer account, which calls set_launcher.
 #   STARKETS_STRK_START_TICK  Start tick of the STRK quote as "<magnitude> <sign>", the
@@ -265,10 +267,10 @@ REGISTRY="$(deploy_contract quote_registry QUOTE_REGISTRY_ADDRESS "$REGISTRY_CLA
 FEE_ROUTER="$(deploy_contract fee_router FEE_ROUTER_ADDRESS "$FEE_ROUTER_CLASS" \
   "$OWNER" "$USDC" "$TREASURY" "$GROWTH" "$STAGE_THRESHOLD" 0 "$KEEPER" "$EKUBO_ROUTER")"
 
-# TradeRouter(treasury, growth, ekubo_router). It must exist before the Launcher, whose
-# constructor reads the fee wallets from it.
+# TradeRouter(fee_router, ekubo_router). It reads the fee wallets from the FeeRouter on
+# every swap.
 TRADE_ROUTER="$(deploy_contract trade_router TRADE_ROUTER_ADDRESS "$TRADE_ROUTER_CLASS" \
-  "$TREASURY" "$GROWTH" "$EKUBO_ROUTER")"
+  "$FEE_ROUTER" "$EKUBO_ROUTER")"
 
 # Launcher(token_class_hash, quote_registry, fee_router, trade_router, core, positions, router)
 LAUNCHER="$(deploy_contract launcher LAUNCHER_ADDRESS "$LAUNCHER_CLASS" \

@@ -12,16 +12,17 @@ use starkets::ekubo::{
     RouteNode, TokenAmount, i129,
 };
 use starkets::interfaces::{
-    ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncherDispatcher,
-    ILauncherDispatcherTrait, ITradeRouterDispatcher, ITradeRouterDispatcherTrait,
-    ITradeRouterSafeDispatcher, ITradeRouterSafeDispatcherTrait, LaunchParams,
+    IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILaunchTokenDispatcher,
+    ILaunchTokenDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait,
+    ITradeRouterDispatcher, ITradeRouterDispatcherTrait, ITradeRouterSafeDispatcher,
+    ITradeRouterSafeDispatcherTrait, LaunchParams,
 };
 use starkets::math::fees::instant_fee;
 use starkets::trade_router::TradeRouter;
 use starknet::ContractAddress;
 use super::fork_utils::{
-    CORE, ETH, GROWTH, NOW, OTHER, ROUTER, STRK, TREASURY, USDC, USER, balance, buy, deploy_stack,
-    deploy_trade_router, fund, launch_as,
+    CORE, ETH, FEE_OWNER, GROWTH, NOW, OTHER, ROUTER, STRK, TREASURY, USDC, USER, balance, buy,
+    deploy_fee_router, deploy_stack, deploy_trade_router, fund, launch_as,
 };
 
 // One USDC and one STRK in raw units.
@@ -183,14 +184,17 @@ fn buy_meme(
 // Input checks, no fork needed. Each panics before any token is called: the tokens and
 // pools below do not exist off the fork, so a call reaching them would fail differently.
 
+/// A TradeRouter on a fresh FeeRouter that pays `TREASURY` and `GROWTH`.
+fn standalone() -> ContractAddress {
+    deploy_trade_router(deploy_fee_router())
+}
+
 #[test]
 fn test_constructor_rejects_zero_addresses() {
     let class = declare("TradeRouter").unwrap().contract_class();
-    // Positions of treasury, growth and ekubo_router in the calldata.
-    for position in array![0_usize, 1, 2] {
-        let mut calldata: Array<felt252> = array![
-            TREASURY().into(), GROWTH().into(), ROUTER().into(),
-        ];
+    // Positions of fee_router and ekubo_router in the calldata.
+    for position in array![0_usize, 1] {
+        let mut calldata: Array<felt252> = array![addr('fee_router').into(), ROUTER().into()];
         let mut patched = array![];
         let mut i = 0_usize;
         for value in calldata.span() {
@@ -209,16 +213,58 @@ fn test_constructor_rejects_zero_addresses() {
     }
 }
 
+fn rotate(fee_router: ContractAddress) {
+    start_cheat_caller_address(fee_router, FEE_OWNER());
+    IFeeRouterDispatcher { contract_address: fee_router }
+        .set_fee_wallets(NEW_TREASURY(), NEW_GROWTH());
+    stop_cheat_caller_address(fee_router);
+}
+
+fn NEW_TREASURY() -> ContractAddress {
+    addr('NEW_TREASURY')
+}
+
+fn NEW_GROWTH() -> ContractAddress {
+    addr('NEW_GROWTH')
+}
+
+// The fee wallets are the FeeRouter's, read on every call.
 #[test]
 fn test_fee_recipients() {
-    let tr = trade_router(deploy_trade_router());
+    let fr = deploy_fee_router();
+    let tr = trade_router(deploy_trade_router(fr));
     assert(tr.treasury() == TREASURY(), 'treasury');
     assert(tr.growth() == GROWTH(), 'growth');
+    rotate(fr);
+    assert(tr.treasury() == NEW_TREASURY(), 'rotated treasury');
+    assert(tr.growth() == NEW_GROWTH(), 'rotated growth');
+}
+
+#[test]
+#[fork("MAINNET")]
+fn test_swap_pays_rotated_fee_wallets() {
+    let fr = deploy_fee_router();
+    let tr = deploy_trade_router(fr);
+    rotate(fr);
+    let amount = 1_000 * STRK_UNIT;
+    fund(STRK(), USER(), amount.into());
+    approve_as(STRK(), USER(), tr, amount.into());
+    let (treasury_fee, growth_fee, _) = instant_fee(amount.into());
+    let treasury_before = balance(STRK(), TREASURY());
+    let growth_before = balance(STRK(), GROWTH());
+
+    let out = swap_as(tr, USER(), route(strk_usdc_key(), STRK()), STRK(), amount, USDC(), 1);
+
+    assert(out > 0, 'out');
+    assert(balance(STRK(), NEW_TREASURY()) == treasury_fee, 'new treasury');
+    assert(balance(STRK(), NEW_GROWTH()) == growth_fee, 'new growth');
+    assert(balance(STRK(), TREASURY()) == treasury_before, 'old treasury');
+    assert(balance(STRK(), GROWTH()) == growth_before, 'old growth');
 }
 
 #[test]
 fn test_zero_amount_rejected() {
-    let tr = deploy_trade_router();
+    let tr = standalone();
     expect_err(
         safe_swap_as(tr, USER(), route(strk_usdc_key(), STRK()), STRK(), 0, USDC(), 0),
         'ZERO_AMOUNT',
@@ -227,7 +273,7 @@ fn test_zero_amount_rejected() {
 
 #[test]
 fn test_route_must_chain_to_token_out() {
-    let tr = deploy_trade_router();
+    let tr = standalone();
     let key = strk_usdc_key();
     let eth_usdc = PoolKey {
         token0: ETH(), token1: USDC(), fee: STRK_USDC_FEE, tick_spacing: 1000, extension: zero(),
@@ -351,7 +397,7 @@ fn test_sell_starkets_token_without_approve() {
 #[test]
 #[fork("MAINNET")]
 fn test_sell_foreign_token_requires_approve() {
-    let tr = deploy_trade_router();
+    let tr = standalone();
     let amount = 1_000 * STRK_UNIT;
     fund(STRK(), USER(), amount.into());
     let key = strk_usdc_key();
@@ -381,7 +427,7 @@ fn test_sell_foreign_token_requires_approve() {
 #[test]
 #[fork("MAINNET")]
 fn test_min_out_enforced() {
-    let tr = deploy_trade_router();
+    let tr = standalone();
     let amount = 1_000 * STRK_UNIT;
     fund(STRK(), USER(), amount.into());
     approve_as(STRK(), USER(), tr, amount.into());
@@ -479,7 +525,7 @@ fn test_trade_router_holds_nothing_after_swap() {
 #[test]
 #[fork("MAINNET")]
 fn test_unspent_input_returns_to_caller() {
-    let tr = deploy_trade_router();
+    let tr = standalone();
     // About 53,000 USD of STRK, far more than the pool can absorb within the price limit.
     let amount = 1_000_000 * STRK_UNIT;
     fund(STRK(), USER(), amount.into());

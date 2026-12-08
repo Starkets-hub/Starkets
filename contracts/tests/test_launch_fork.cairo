@@ -1,6 +1,6 @@
 use openzeppelin::interfaces::token::erc20::{
     IERC20Dispatcher, IERC20DispatcherTrait, IERC20MetadataDispatcher,
-    IERC20MetadataDispatcherTrait,
+    IERC20MetadataDispatcherTrait, IERC20SafeDispatcher, IERC20SafeDispatcherTrait,
 };
 use openzeppelin::interfaces::token::erc721::{IERC721Dispatcher, IERC721DispatcherTrait};
 use snforge_std::{
@@ -13,16 +13,18 @@ use starkets::ekubo::{
     IRouterDispatcher, IRouterDispatcherTrait, PoolKey, RouteNode, TokenAmount, i129,
 };
 use starkets::interfaces::{
-    ILaunchTokenDispatcher, ILaunchTokenDispatcherTrait, ILauncherDispatcher,
-    ILauncherDispatcherTrait, LaunchInfo, LaunchParams,
+    IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILaunchTokenDispatcher,
+    ILaunchTokenDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait, LaunchInfo,
+    LaunchParams,
 };
 use starkets::launcher::Launcher;
 use starkets::math::fees::tax_bps_to_pool_fee;
 use starkets::math::ticks;
 use starknet::ContractAddress;
 use super::fork_utils::{
-    CORE, ETH, NOW, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, USDC, USDC_START_TICK,
-    balance, below, buy, deploy_stack, exempt, fund, launch_as, pick_salt, predict, sell, supply,
+    CORE, ETH, FEE_OWNER, NOW, OTHER, POSITIONS, POSITIONS_NFT, ROUTER, STRK, Stack, TREASURY, USDC,
+    USDC_START_TICK, balance, below, buy, deploy_stack, exempt, fund, launch_as, pick_salt, predict,
+    sell, supply,
 };
 
 const GUARD_SECONDS: u64 = 1800;
@@ -570,4 +572,56 @@ fn test_launch_rejects_price_nudged_inside_launch_tick() {
     assert(ticks::eq(nudged.tick, initial_tick), 'tick moved');
 
     launch_as(launcher, CREATOR(), p);
+}
+
+// The Launcher reads the fee wallets from the FeeRouter at each launch, so a token launched
+// after a rotation exempts the new wallets and no longer the old ones.
+#[test]
+#[fork("MAINNET")]
+#[feature("safe_dispatcher")]
+fn test_launch_after_fee_wallet_rotation_exempts_new_wallets() {
+    let (stack, launcher) = setup();
+    let new_treasury = addr('new_treasury');
+    let new_growth = addr('new_growth');
+    start_cheat_caller_address(stack.fee_router, FEE_OWNER());
+    IFeeRouterDispatcher { contract_address: stack.fee_router }
+        .set_fee_wallets(new_treasury, new_growth);
+    stop_cheat_caller_address(stack.fee_router);
+
+    let p = params(USDC(), 1);
+    let expected = exempt(stack);
+    assert(*expected.at(6) == new_treasury && *expected.at(7) == new_growth, 'exempt list');
+    let predicted = predict(stack, CREATOR(), @p);
+    let token = launch_as(launcher, CREATOR(), p);
+    // The address commits to the constructor calldata, exempt list included.
+    assert(token == predicted, 'address');
+
+    // Inside the window, the new wallets take more than the cap; the old treasury does not.
+    let info = launcher.info(token);
+    let wallets = array![OTHER(), addr('buyer2')];
+    for wallet in wallets.span() {
+        fund(USDC(), *wallet, (100 * USD).into());
+        buy(*wallet, info.pool_key, token, USDC(), 100 * USD);
+    }
+    for wallet in wallets.span() {
+        transfer_as(token, *wallet, new_treasury, balance(token, *wallet));
+    }
+    let held = balance(token, new_treasury);
+    assert(held > WALLET_CAP, 'treasury under cap');
+    transfer_as(token, new_treasury, new_growth, held);
+    assert(balance(token, new_growth) == held, 'growth');
+
+    start_cheat_caller_address(token, new_growth);
+    let result = IERC20SafeDispatcher { contract_address: token }.transfer(TREASURY(), held);
+    stop_cheat_caller_address(token);
+    match result {
+        Result::Ok(_) => panic!("old treasury took more than the cap"),
+        Result::Err(data) => assert(*data.at(0) == 'LAUNCH_GUARD_CAP', 'wrong error'),
+    }
+}
+
+fn transfer_as(token: ContractAddress, from: ContractAddress, to: ContractAddress, amount: u256) {
+    start_cheat_caller_address(token, from);
+    IERC20Dispatcher { contract_address: token }.transfer(to, amount);
+    stop_cheat_caller_address(token);
 }
