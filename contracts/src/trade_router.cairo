@@ -141,5 +141,13 @@ pub mod TradeRouter {
                 );
             amount_out
         }
+
+        fn treasury(self: @ContractState) -> ContractAddress {
+            self.treasury.read()
+        }
+
+        fn growth(self: @ContractState) -> ContractAddress {
+            self.growth.read()
+        }
     }
 }

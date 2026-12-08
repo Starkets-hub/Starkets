@@ -211,4 +211,8 @@ pub trait ITradeRouter<TContractState> {
         token_out: ContractAddress,
         min_out: u128,
     ) -> u256;
+    /// Receives the treasury part of the fee. Fixed at deployment.
+    fn treasury(self: @TContractState) -> ContractAddress;
+    /// Receives the growth part of the fee. Fixed at deployment.
+    fn growth(self: @TContractState) -> ContractAddress;
 }
