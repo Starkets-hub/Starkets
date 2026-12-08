@@ -6,6 +6,7 @@
  * latest closes it, and high, low, volume and the trade count accumulate.
  */
 import {
+  CANDLE_INTERVAL_SECONDS,
   CANDLE_INTERVALS,
   type CandleCurrency,
   type CandleInterval,
@@ -13,15 +14,6 @@ import {
   type DbTx,
 } from '@starkets/db';
 import { sql } from 'drizzle-orm';
-
-export const INTERVAL_SECONDS: Readonly<Record<CandleInterval, number>> = {
-  '1m': 60,
-  '5m': 300,
-  '15m': 900,
-  '1h': 3_600,
-  '4h': 14_400,
-  '1d': 86_400,
-};
 
 /** One swap as the candles see it. Prices and volumes are RAY-scaled whole units. */
 export interface CandleTrade {
@@ -39,7 +31,7 @@ export type CandleRow = typeof candles.$inferSelect;
 
 /** Start of the UTC bucket of `interval` that holds `ts`. */
 export function bucketStart(ts: number, interval: CandleInterval): number {
-  return ts - (ts % INTERVAL_SECONDS[interval]);
+  return ts - (ts % CANDLE_INTERVAL_SECONDS[interval]);
 }
 
 /** The candle each interval and currency would hold if `trade` were its only trade. */

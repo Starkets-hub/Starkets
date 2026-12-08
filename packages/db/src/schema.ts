@@ -122,6 +122,15 @@ export type PoolKind = (typeof POOL_KINDS)[number];
 export type SwapSide = (typeof SWAP_SIDES)[number];
 export type CandleCurrency = (typeof CANDLE_CURRENCIES)[number];
 export type CandleInterval = (typeof CANDLE_INTERVALS)[number];
+/** Length of each candle interval in seconds. Buckets start at multiples of it (UTC). */
+export const CANDLE_INTERVAL_SECONDS: Readonly<Record<CandleInterval, number>> = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '1h': 3_600,
+  '4h': 14_400,
+  '1d': 86_400,
+};
 export type PointsKind = (typeof POINTS_KINDS)[number];
 export type ModerationStatus = (typeof MODERATION_STATUSES)[number];
 export type TokenFlag = (typeof TOKEN_FLAGS)[number];
