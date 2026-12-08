@@ -8,8 +8,8 @@
  * mismatch the poller walks back to the fork (see `reorg.ts`), deletes everything above it,
  * lets each handler rebuild its derived state, and resumes from the fork.
  *
- * All network I/O (headers, events, transaction senders) happens before the transaction opens,
- * so a slow RPC never holds database locks.
+ * All network I/O (headers, events, transaction senders, handlers' `prepare` reads) happens
+ * before the transaction opens, so a slow RPC never holds database locks.
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -79,6 +79,18 @@ export interface EventMeta {
   sender: string | null;
 }
 
+/** A decoded event of a range and where it sits on the chain. */
+export interface RangeEvent {
+  ev: EmittedEvent;
+  meta: EventMeta;
+}
+
+/** The blocks of one range, both ends included. */
+export interface BlockRange {
+  from: number;
+  to: number;
+}
+
 /**
  * A consumer of decoded events. Every handler sees every decoded event of a range, in chain
  * order, and ignores the kinds it does not own.
@@ -86,6 +98,14 @@ export interface EventMeta {
 export interface Handler {
   /** Contract addresses whose events this handler needs fetched. Launch tokens are implicit. */
   addresses(): string[];
+  /**
+   * Called once per range, before `handle` and outside the transaction, with every event the
+   * range will hand to `handle`. The only place a handler may do network I/O: it reads what it
+   * needs (view calls at a block of the range) into per-range state that `handle` consumes.
+   * It runs before the range end is re-read, so a reorg during it still voids the range. A
+   * range that is retried is prepared again.
+   */
+  prepare?(events: readonly RangeEvent[], rpc: Rpc, range: BlockRange): Promise<void>;
   /**
    * Applies one event inside the range's transaction. Throwing aborts the whole range, which
    * is retried from the same cursor, so writes need no idempotency of their own.
@@ -388,6 +408,22 @@ export function createPoller(opts: PollerOptions): Poller {
       rangeSenders.set(raw.txHash, sender);
     }
 
+    const rangeEvents: RangeEvent[] = decoded.map(({ ev, raw }) => ({
+      ev,
+      meta: {
+        blockNumber: raw.blockNumber,
+        blockHash: raw.blockHash,
+        blockTimestamp: (byNumber.get(raw.blockNumber) as BlockHeader).timestamp,
+        txHash: raw.txHash,
+        txIndex: raw.txIndex,
+        eventIndex: raw.eventIndex,
+        sender: needsSender(ev, withLaunched, stocks)
+          ? (rangeSenders.get(raw.txHash) ?? null)
+          : null,
+      },
+    }));
+    for (const h of handlers) await h.prepare?.(rangeEvents, rpc, { from, to });
+
     if ((await rpc.getBlockHeader(to)).hash !== toHeader.hash) {
       throw new NodeBehind(`block ${to} changed while the range was read`);
     }
@@ -395,19 +431,7 @@ export function createPoller(opts: PollerOptions): Poller {
     const touched = new Set<string>();
     await db.transaction(async (tx) => {
       if (stored.length > 0) await tx.insert(blocks).values(stored);
-      for (const { ev, raw } of decoded) {
-        const block = byNumber.get(raw.blockNumber) as BlockHeader;
-        const meta: EventMeta = {
-          blockNumber: raw.blockNumber,
-          blockHash: raw.blockHash,
-          blockTimestamp: block.timestamp,
-          txHash: raw.txHash,
-          txIndex: raw.txIndex,
-          eventIndex: raw.eventIndex,
-          sender: needsSender(ev, withLaunched, stocks)
-            ? (rangeSenders.get(raw.txHash) ?? null)
-            : null,
-        };
+      for (const { ev, meta } of rangeEvents) {
         for (const h of handlers) await h.handle(tx, ev, meta);
         for (const t of eventTokens(ev)) if (withLaunched.has(t)) touched.add(t);
       }

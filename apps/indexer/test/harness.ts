@@ -12,7 +12,15 @@ import {
   transfers,
 } from '@starkets/db';
 import { sql } from 'drizzle-orm';
-import type { EventMeta, Handler, Poller, StepResult } from '../src/poller.ts';
+import type {
+  BlockRange,
+  EventMeta,
+  Handler,
+  Poller,
+  RangeEvent,
+  StepResult,
+} from '../src/poller.ts';
+import type { Rpc } from '../src/rpc.ts';
 import { type FakeChain, felt } from './fake-rpc.ts';
 
 export interface HandledRecord {
@@ -33,6 +41,8 @@ export interface RecordingOptions {
   failRebuild?: boolean;
   /** More addresses to fetch, beyond the Starkets contracts and Ekubo Core. */
   extra?: string[];
+  /** Runs as the handler's `prepare`. */
+  onPrepare?: (events: readonly RangeEvent[], rpc: Rpc, range: BlockRange) => void;
 }
 
 /**
@@ -54,6 +64,10 @@ export class RecordingHandler implements Handler {
   addresses(): string[] {
     const n = this.#network;
     return [n.launcher, n.feeRouter, n.tradeRouter, n.ekubo.core, ...(this.#opts.extra ?? [])];
+  }
+
+  async prepare(events: readonly RangeEvent[], rpc: Rpc, range: BlockRange): Promise<void> {
+    this.#opts.onPrepare?.(events, rpc, range);
   }
 
   async handle(tx: DbTx, ev: EmittedEvent, meta: EventMeta): Promise<void> {

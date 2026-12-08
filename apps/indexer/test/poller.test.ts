@@ -4,6 +4,7 @@ import { type ClosableDb, queryRows } from '@starkets/db';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type BlockRange,
   createPoller,
   NOTIFY_CHANNEL,
   NOTIFY_SAFE_BYTES,
@@ -25,6 +26,7 @@ import {
 import {
   account,
   expectedEvents,
+  type HandledRecord,
   InjectedFailure,
   indexToHead,
   RecordingHandler,
@@ -430,6 +432,58 @@ describe('poller', () => {
 
     expect(sleeps).toEqual([250]);
     expect(handler.log).toEqual(expectedEvents(chain, network, [SMOKE_TOKEN]));
+  });
+});
+
+describe('prepare', () => {
+  it('runs outside the transaction, with the range and its events, before the range end is re-read', async () => {
+    const chain = smokeChain();
+    const db = await freshDb();
+    let inTransaction = false;
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementation(async (fn, config) => {
+      inTransaction = true;
+      try {
+        return await transaction(fn, config);
+      } finally {
+        inTransaction = false;
+      }
+    });
+    const headerReads = () => chain.calls.get('starknet_getBlockWithTxHashes') ?? 0;
+    const prepared: {
+      range: BlockRange;
+      events: HandledRecord[];
+      inTransaction: boolean;
+      headerReads: number;
+    }[] = [];
+    const handler = new RecordingHandler(network, {
+      onPrepare: (events, _rpc, range) => {
+        prepared.push({
+          range,
+          events: events.map(({ ev, meta }) => ({
+            blockNumber: meta.blockNumber,
+            txIndex: meta.txIndex,
+            eventIndex: meta.eventIndex,
+            kind: ev.kind,
+            sender: meta.sender,
+          })),
+          inTransaction,
+          headerReads: headerReads(),
+        });
+      },
+    });
+
+    expect(await pollerFor(db, chain, handler).step()).toMatchObject({ kind: 'range' });
+
+    expect(prepared).toHaveLength(1);
+    const [p] = prepared as [(typeof prepared)[0]];
+    expect(p.inTransaction).toBe(false);
+    expect(p.range).toEqual({ from: D, to: D + 3 });
+    // Exactly one header read follows prepare: the re-read of the range end.
+    expect(headerReads() - p.headerReads).toBe(1);
+    // prepare sees every event the handlers then handle, with the same metadata.
+    expect(p.events).toEqual(handler.log);
+    expect(p.events.some((e) => e.kind === 'EkuboSwapped' && e.sender !== null)).toBe(true);
   });
 });
 

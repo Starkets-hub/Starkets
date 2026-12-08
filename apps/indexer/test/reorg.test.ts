@@ -152,6 +152,35 @@ describe('reorg rollback', () => {
     expect(await snapshot(db)).toEqual(await freshIndex(chain));
   });
 
+  it('commits nothing when the chain forks while handlers prepare', async () => {
+    const chain = new FakeChain(D - 1);
+    chain.addBlock(fixtureTx('launch'));
+    let forkArmed = false;
+    const handler = new RecordingHandler(network, {
+      onPrepare: () => {
+        if (!forkArmed) return;
+        forkArmed = false;
+        chain.fork(base + 1);
+        chain.addBlock({ events: [transferEvent(SMOKE_TOKEN, account(1), account(2), 4n)] });
+        chain.addBlock();
+        chain.addBlock();
+      },
+    });
+    const db = await freshDb();
+    const poller = pollerFor(db, chain, handler);
+    await indexToHead(poller);
+    const base = chain.head;
+    chain.addBlock({ events: [transferEvent(SMOKE_TOKEN, account(2), account(3), 1n)] });
+    chain.addEmptyBlocks(3);
+    forkArmed = true;
+
+    expect(await poller.step()).toEqual({ kind: 'behind', head: base + 4 });
+    chain.addBlock();
+    await indexToHead(poller);
+
+    expect(await snapshot(db)).toEqual(await freshIndex(chain));
+  });
+
   it('leaves every row and the cursor untouched when a rebuild fails', async () => {
     const chain = chainWithOrphanableTail();
     const n = chain.head;
