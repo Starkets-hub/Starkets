@@ -13,7 +13,7 @@ Starkets: memecoins priced in real stocks, on Starknet.
 - Scarb 2.22.0 and Starknet Foundry 0.65.0 (`snforge`, `sncast`) for Cairo.
 - Foundry (`forge`) for the Phase 0 fork tests.
 
-Starknet Foundry has no Windows build, so on Windows run the Cairo toolchain inside WSL. From the repository root: `wsl -e bash -lc "cd contracts && snforge test"`.
+Starknet Foundry has no Windows build, so on Windows run the Cairo toolchain inside WSL. From the repository root: `wsl -e bash -lc "cd contracts && scarb run test"` (runs `snforge test --max-threads 1`; parallel fork runs corrupt the shared fork cache).
 
 ## Phase 0 setup
 

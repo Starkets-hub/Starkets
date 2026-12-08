@@ -18,7 +18,8 @@ casm = true
 allow-prebuilt-plugins = ["snforge_std"]
 
 [scripts]
-test = "snforge test"
+# Parallel fork runs corrupt the shared fork cache, so tests run on a single thread.
+test = "snforge test --max-threads 1"
 
 # Mainnet fork used by the integration tests against the real Ekubo contracts.
 # Public endpoint, no API key. State is pinned to block 19145000 (2026-12-08).
