@@ -237,6 +237,9 @@ function latestSwap(column: AnyColumn): SQL {
  * is forgotten; a row nothing stored refers to any more (no launch, swap, position or
  * initialisation) is deleted; and a pool whose state an orphaned event set takes it from its
  * latest stored swap, else its initial state. Pools left untouched since the fork keep theirs.
+ *
+ * PoolInitialized has no raw table, so this relies on the poller's contract: `deleteAbove(fork)`
+ * has already removed every raw row above `fork` before `rebuild(tx, fork)` runs.
  */
 export async function rebuildPools(tx: DbTx, fork: number): Promise<void> {
   await tx
