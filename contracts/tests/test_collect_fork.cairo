@@ -6,7 +6,7 @@ use starkets::ekubo::{IPositionsDispatcher, IPositionsDispatcherTrait};
 use starkets::fee_router::FeeRouter;
 use starkets::interfaces::{
     IFeeRouterDispatcher, IFeeRouterDispatcherTrait, ILauncherDispatcher, ILauncherDispatcherTrait,
-    LaunchInfo, LaunchParams,
+    ILauncherSafeDispatcher, ILauncherSafeDispatcherTrait, LaunchInfo, LaunchParams,
 };
 use starkets::launcher::Launcher;
 use starkets::math::fees::{FeeSplit, split_collected};
@@ -126,7 +126,7 @@ fn cut_is_one_fifth(accrued: u256, collected: u256) -> bool {
     collected <= accrued && accrued - collected == (accrued + 4) / 5
 }
 
-/// Balances and FeeRouter counters that `collect` may change.
+/// Balances, FeeRouter counters and claimable balances that `collect` and `claim` may change.
 #[derive(Copy, Drop, PartialEq, Debug)]
 struct Snapshot {
     payout_meme: u256,
@@ -139,10 +139,14 @@ struct Snapshot {
     unsplit_usdc: u256,
     pending_protocol: u256,
     pending_platform_buyback: u256,
+    claimable_quote: u256,
+    claimable_meme: u256,
 }
 
 fn snapshot(stack: Stack, token: ContractAddress) -> Snapshot {
     let fr = IFeeRouterDispatcher { contract_address: stack.fee_router };
+    let (claimable_quote, claimable_meme) = ILauncherDispatcher { contract_address: stack.launcher }
+        .claimable(token);
     Snapshot {
         payout_meme: balance(token, PAYOUT()),
         payout_quote: balance(USDC(), PAYOUT()),
@@ -154,6 +158,8 @@ fn snapshot(stack: Stack, token: ContractAddress) -> Snapshot {
         unsplit_usdc: fr.unsplit_usdc(),
         pending_protocol: fr.pending_protocol(USDC()),
         pending_platform_buyback: fr.pending_platform_buyback(USDC()),
+        claimable_quote,
+        claimable_meme,
     }
 }
 
@@ -210,8 +216,15 @@ fn check_collect_after_trades(token0: bool) {
     assert(split.creator_buyback_quote > 0 && split.protocol_quote > 0, 'router parts');
 
     let after = snapshot(stack, token);
-    assert(after.payout_meme - before.payout_meme == split.creator_meme, 'payout meme');
-    assert(after.payout_quote - before.payout_quote == split.creator_quote, 'payout quote');
+    // The creator parts are credited, not paid: the payout wallet receives nothing here.
+    assert(after.payout_meme == before.payout_meme, 'payout meme');
+    assert(after.payout_quote == before.payout_quote, 'payout quote');
+    assert(transferred(ref spy, token, stack.launcher, PAYOUT()) == 0, 'meme paid');
+    assert(transferred(ref spy, USDC(), stack.launcher, PAYOUT()) == 0, 'usdc paid');
+    assert(after.claimable_meme - before.claimable_meme == split.creator_meme, 'claimable meme');
+    assert(
+        after.claimable_quote - before.claimable_quote == split.creator_quote, 'claimable quote',
+    );
     assert(before.meme_supply - after.meme_supply == split.burn_meme, 'burned');
     assert(
         after.router_quote
@@ -228,9 +241,9 @@ fn check_collect_after_trades(token0: bool) {
     assert(after.unsplit_usdc - before.unsplit_usdc == split.protocol_quote, 'unsplit usdc');
     assert(after.pending_protocol == before.pending_protocol, 'pending protocol');
     assert(after.pending_platform_buyback == before.pending_platform_buyback, 'platform');
-    // Ekubo paid the Launcher, and the Launcher passed on all of it.
-    assert(after.launcher_meme == 0, 'launcher meme after');
-    assert(after.launcher_quote == 0, 'launcher usdc after');
+    // Ekubo paid the Launcher, which keeps exactly the claimable creator parts.
+    assert(after.launcher_meme == split.creator_meme, 'launcher meme after');
+    assert(after.launcher_quote == split.creator_quote, 'launcher usdc after');
     assert(accrued(info) == (0, 0), 'fees left');
 
     spy
@@ -327,4 +340,125 @@ fn test_collect_routes_platform_token_protocol_share() {
 fn test_collect_unknown_token_panics() {
     let stack = deploy_stack();
     ILauncherDispatcher { contract_address: stack.launcher }.collect(USDC());
+}
+
+/// Native USDC's blocklist, part of its deployed ABI.
+#[starknet::interface]
+trait IBlocklistable<T> {
+    fn blocklister(self: @T) -> ContractAddress;
+    fn blocklist(ref self: T, address: ContractAddress);
+    fn is_blocklisted(self: @T, address: ContractAddress) -> bool;
+}
+
+fn blocklist_usdc(account: ContractAddress) {
+    let usdc = IBlocklistableDispatcher { contract_address: USDC() };
+    start_cheat_caller_address(USDC(), usdc.blocklister());
+    usdc.blocklist(account);
+    stop_cheat_caller_address(USDC());
+    assert(usdc.is_blocklisted(account), 'not blocklisted');
+}
+
+// A payout wallet the quote token refuses must not stop `collect`: the protocol share, the
+// buyback and the burn of every later collect depend on it.
+#[test]
+#[fork("MAINNET")]
+#[feature("safe_dispatcher")]
+fn test_collect_works_with_blocklisted_payout_wallet() {
+    let (stack, launcher, token, info) = launch(false);
+    trade(token, info);
+    blocklist_usdc(PAYOUT());
+    let before = snapshot(stack, token);
+
+    let mut spy = spy_events();
+    let split = collect(launcher, token);
+
+    assert(split.creator_quote > 0 && split.protocol_quote > 0, 'fees');
+    let after = snapshot(stack, token);
+    assert(before.meme_supply - after.meme_supply == split.burn_meme, 'burned');
+    assert(after.unsplit_usdc - before.unsplit_usdc == split.protocol_quote, 'protocol');
+    // Nothing was sent to the payout wallet.
+    assert(transferred(ref spy, USDC(), stack.launcher, PAYOUT()) == 0, 'usdc paid');
+    assert(transferred(ref spy, token, stack.launcher, PAYOUT()) == 0, 'meme paid');
+    assert(after.payout_quote == before.payout_quote, 'payout quote');
+    assert(after.payout_meme == before.payout_meme, 'payout meme');
+
+    // Only the claim is blocked, and it leaves the balance in place.
+    start_cheat_caller_address(launcher.contract_address, OTHER());
+    let result = ILauncherSafeDispatcher { contract_address: launcher.contract_address }
+        .claim(token);
+    stop_cheat_caller_address(launcher.contract_address);
+    match result {
+        Result::Ok(_) => panic!("claim paid a blocklisted wallet"),
+        Result::Err(data) => assert(*data.at(0) == 'Address is blocklisted', 'wrong error'),
+    }
+    assert(
+        launcher.claimable(token) == (split.creator_quote, split.creator_meme), 'claimable kept',
+    );
+
+    // Later collects keep working.
+    trade(token, info);
+    let next = collect(launcher, token);
+    assert(next.protocol_quote > 0, 'second collect');
+}
+
+fn claim_as(launcher: ILauncherDispatcher, caller: ContractAddress, token: ContractAddress) {
+    start_cheat_caller_address(launcher.contract_address, caller);
+    launcher.claim(token);
+    stop_cheat_caller_address(launcher.contract_address);
+}
+
+#[test]
+#[fork("MAINNET")]
+fn test_claim_pays_payout_wallet_and_zeroes() {
+    let (stack, launcher, token, info) = launch(true);
+    trade(token, info);
+    let first = collect(launcher, token);
+    // A second collect adds to the same balance.
+    trade(token, info);
+    let second = collect(launcher, token);
+    let quote_owed = first.creator_quote + second.creator_quote;
+    let meme_owed = first.creator_meme + second.creator_meme;
+    assert(quote_owed > 0 && meme_owed > 0, 'nothing owed');
+    assert(launcher.claimable(token) == (quote_owed, meme_owed), 'claimable');
+    let before = snapshot(stack, token);
+
+    // Anyone may claim, and only the payout wallet is paid.
+    let mut spy = spy_events();
+    claim_as(launcher, OTHER(), token);
+
+    let after = snapshot(stack, token);
+    assert(after.payout_quote - before.payout_quote == quote_owed, 'payout quote');
+    assert(after.payout_meme - before.payout_meme == meme_owed, 'payout meme');
+    assert(after.claimable_quote == 0 && after.claimable_meme == 0, 'not zeroed');
+    assert(after.launcher_quote == before.launcher_quote - quote_owed, 'launcher quote');
+    assert(after.launcher_meme == before.launcher_meme - meme_owed, 'launcher meme');
+    assert(transferred(ref spy, USDC(), stack.launcher, OTHER()) == 0, 'caller paid usdc');
+    assert(transferred(ref spy, token, stack.launcher, OTHER()) == 0, 'caller paid meme');
+    spy
+        .assert_emitted(
+            @array![
+                (
+                    stack.launcher,
+                    Launcher::Event::Claimed(
+                        Launcher::Claimed {
+                            token, payout_wallet: PAYOUT(), quote: quote_owed, meme: meme_owed,
+                        },
+                    ),
+                ),
+            ],
+        );
+
+    // A second claim has nothing to pay and changes nothing.
+    let mut spy = spy_events();
+    claim_as(launcher, PAYOUT(), token);
+    assert(snapshot(stack, token) == after, 'second claim');
+    assert(spy.get_events().emitted_by(stack.launcher).events.len() == 0, 'second event');
+    assert(spy.get_events().emitted_by(token).events.len() == 0, 'meme moved');
+}
+
+#[test]
+#[should_panic(expected: 'UNKNOWN_TOKEN')]
+fn test_claim_unknown_token_panics() {
+    let stack = deploy_stack();
+    ILauncherDispatcher { contract_address: stack.launcher }.claim(USDC());
 }

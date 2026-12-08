@@ -103,11 +103,21 @@ pub trait ILauncher<TContractState> {
     /// not deploy.
     fn info(self: @TContractState, token: ContractAddress) -> LaunchInfo;
     /// Callable by anyone. Collects the trading fees of `token`'s position and splits them
-    /// by the creator wallet share frozen at launch: the creator parts go to the payout
-    /// wallet, the rest of the meme burns, and the buyback and protocol quote go to the
-    /// FeeRouter. Returns the split; all zero when no fees have accrued. Panics with
-    /// `'UNKNOWN_TOKEN'` for a token this launcher did not deploy.
+    /// by the creator wallet share frozen at launch: the creator parts are credited to the
+    /// payout wallet's claimable balance (never transferred here), the rest of the meme
+    /// burns, and the buyback and protocol quote go to the FeeRouter. Returns the split; all
+    /// zero when no fees have accrued. Panics with `'UNKNOWN_TOKEN'` for a token this
+    /// launcher did not deploy.
     fn collect(ref self: TContractState, token: ContractAddress) -> FeeSplit;
+    /// Callable by anyone. Pays the whole claimable quote and meme of `token` to its payout
+    /// wallet, the only possible recipient, and zeroes both balances first. Does nothing
+    /// when both are zero. A payout wallet the quote token refuses blocks only this call,
+    /// never `collect`. Panics with `'UNKNOWN_TOKEN'` for a token this launcher did not
+    /// deploy.
+    fn claim(ref self: TContractState, token: ContractAddress);
+    /// Creator fees of `token` collected and not yet claimed, as (quote, meme). Panics with
+    /// `'UNKNOWN_TOKEN'` for a token this launcher did not deploy.
+    fn claimable(self: @TContractState, token: ContractAddress) -> (u256, u256);
     /// Callable by anyone. Advances the graduation check of `token` and returns whether it
     /// has graduated. The check passes when the pool tick sits `GRAD_TICK_DELTA` ticks
     /// beyond the launch tick in the meme-raising direction (a 17x price). The first poke

@@ -63,6 +63,9 @@ pub mod Launcher {
         ekubo_router: ContractAddress,
         infos: Map<ContractAddress, LaunchInfo>,
         launched: Map<ContractAddress, bool>,
+        // (launch token, asset) -> creator fees the payout wallet can claim. The asset is the
+        // launch token itself or its quote token.
+        claimable: Map<(ContractAddress, ContractAddress), u256>,
     }
 
     #[event]
@@ -70,6 +73,7 @@ pub mod Launcher {
     pub enum Event {
         TokenLaunched: TokenLaunched,
         FeesCollected: FeesCollected,
+        Claimed: Claimed,
         GradArmed: GradArmed,
         GradReset: GradReset,
         Graduated: Graduated,
@@ -92,11 +96,24 @@ pub mod Launcher {
         pub via_agent: bool,
     }
 
+    /// `split.creator_meme` and `split.creator_quote` were credited to the payout wallet's
+    /// claimable balance, not paid; `Claimed` reports the payment.
     #[derive(Drop, starknet::Event)]
     pub struct FeesCollected {
         #[key]
         pub token: ContractAddress,
         pub split: FeeSplit,
+    }
+
+    /// The whole claimable balance of `token` was paid to its payout wallet.
+    #[derive(Drop, starknet::Event)]
+    pub struct Claimed {
+        #[key]
+        pub token: ContractAddress,
+        #[key]
+        pub payout_wallet: ContractAddress,
+        pub quote: u256,
+        pub meme: u256,
     }
 
     /// The price first sat beyond the graduation threshold; the confirmation timer started.
@@ -155,7 +172,7 @@ pub mod Launcher {
             let wallet_bps: u128 = params.creator_wallet_bps.into();
             assert(wallet_bps <= BPS_DENOMINATOR, Errors::WALLET_BPS);
             assert(is_guard_option(params.guard_seconds), Errors::GUARD_OPTION);
-            // Fees are paid to the payout wallet; a zero wallet would make every collect fail.
+            // Creator fees are claimed to the payout wallet; a zero wallet could never claim.
             assert(params.payout_wallet.is_non_zero(), Errors::ZERO_PAYOUT);
             let quote = params.quote_token;
             let config = IQuoteRegistryDispatcher { contract_address: self.quote_registry.read() }
@@ -339,19 +356,12 @@ pub mod Launcher {
                 meme_amount.into(), quote_amount.into(), info.creator_wallet_bps,
             );
 
-            let meme = IERC20Dispatcher { contract_address: token };
+            // The creator parts stay here until `claim`. Pushed to the payout wallet, a wallet
+            // the quote token refuses (a stablecoin blocklist) would stop every collect of
+            // this launch, and with it the burn, the buyback and the protocol share.
+            self.credit(token, token, split.creator_meme);
+            self.credit(token, info.quote_token, split.creator_quote);
             let quote = IERC20Dispatcher { contract_address: info.quote_token };
-            if split.creator_meme > 0 {
-                assert(
-                    meme.transfer(info.payout_wallet, split.creator_meme), Errors::TRANSFER_FAILED,
-                );
-            }
-            if split.creator_quote > 0 {
-                assert(
-                    quote.transfer(info.payout_wallet, split.creator_quote),
-                    Errors::TRANSFER_FAILED,
-                );
-            }
             if split.burn_meme > 0 {
                 ILaunchTokenDispatcher { contract_address: token }.burn(split.burn_meme);
             }
@@ -368,6 +378,50 @@ pub mod Launcher {
 
             self.emit(FeesCollected { token, split });
             split
+        }
+
+        fn claim(ref self: ContractState, token: ContractAddress) {
+            let info = self.info(token);
+            let quote_key = (token, info.quote_token);
+            let meme_key = (token, token);
+            let quote_amount = self.claimable.read(quote_key);
+            let meme_amount = self.claimable.read(meme_key);
+            if quote_amount == 0 && meme_amount == 0 {
+                return;
+            }
+
+            // Zeroed before any transfer.
+            self.claimable.write(quote_key, 0);
+            self.claimable.write(meme_key, 0);
+            // Sent from this contract, so the launch guard never caps the meme.
+            if meme_amount > 0 {
+                assert(
+                    IERC20Dispatcher { contract_address: token }
+                        .transfer(info.payout_wallet, meme_amount),
+                    Errors::TRANSFER_FAILED,
+                );
+            }
+            if quote_amount > 0 {
+                assert(
+                    IERC20Dispatcher { contract_address: info.quote_token }
+                        .transfer(info.payout_wallet, quote_amount),
+                    Errors::TRANSFER_FAILED,
+                );
+            }
+            self
+                .emit(
+                    Claimed {
+                        token,
+                        payout_wallet: info.payout_wallet,
+                        quote: quote_amount,
+                        meme: meme_amount,
+                    },
+                );
+        }
+
+        fn claimable(self: @ContractState, token: ContractAddress) -> (u256, u256) {
+            let info = self.info(token);
+            (self.claimable.read((token, info.quote_token)), self.claimable.read((token, token)))
         }
 
         fn poke_graduation(ref self: ContractState, token: ContractAddress) -> bool {
@@ -401,6 +455,19 @@ pub mod Launcher {
             self.infos.write(token, info);
             self.emit(Graduated { token, at: now });
             true
+        }
+    }
+
+    #[generate_trait]
+    impl InternalImpl of InternalTrait {
+        /// Adds `amount` of `asset` to what the payout wallet of `token` can claim.
+        fn credit(
+            ref self: ContractState, token: ContractAddress, asset: ContractAddress, amount: u256,
+        ) {
+            if amount > 0 {
+                let key = (token, asset);
+                self.claimable.write(key, self.claimable.read(key) + amount);
+            }
         }
     }
 
