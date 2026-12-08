@@ -235,8 +235,10 @@ function latestSwap(column: AnyColumn): SQL {
 /**
  * Rolls `pools` back to the stored events at or below `fork`. A PoolInitialized above the fork
  * is forgotten; a row nothing stored refers to any more (no launch, swap, position or
- * initialisation) is deleted; and a pool whose state an orphaned event set takes it from its
- * latest stored swap, else its initial state. Pools left untouched since the fork keep theirs.
+ * initialisation) is deleted unless its state predates the fork, which only a startup seed of a
+ * pricing pool can be (see `reference-pools.ts`); and a pool whose state an orphaned event set
+ * takes it from its latest stored swap, else its initial state. Pools left untouched since the
+ * fork keep theirs.
  *
  * PoolInitialized has no raw table, so this relies on the poller's contract: `deleteAbove(fork)`
  * has already removed every raw row above `fork` before `rebuild(tx, fork)` runs.
@@ -249,6 +251,7 @@ export async function rebuildPools(tx: DbTx, fork: number): Promise<void> {
   await tx.delete(pools).where(
     and(
       isNull(pools.createdBlock),
+      or(isNull(pools.updatedBlock), gt(pools.updatedBlock, fork)),
       sql`not exists (select 1 from ${tokens} where ${tokens.poolId} = ${pools.poolId})`,
       sql`not exists (select 1 from ${swaps} where ${swaps.poolId} = ${pools.poolId})`,
       sql`not exists (select 1 from ${positionUpdates}
