@@ -2,7 +2,13 @@
  * LP Points: twelve samples an hour of in-range liquidity value in the official entry pool, paid
  * to the NFT's owner at each sample.
  */
-import { RAY, tickToSqrtRatio } from '@starkets/chain';
+import {
+  NETWORK_CONFIGS,
+  type PoolKey,
+  RAY,
+  resolveNetwork,
+  tickToSqrtRatio,
+} from '@starkets/chain';
 import { ZERO_FELT } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
 import { createPointsRollbackHandler, runPointsEpochs } from '../src/points.ts';
@@ -27,6 +33,7 @@ import {
   seededDb,
   storeBlock,
   T0,
+  USDC,
 } from './points-seed.ts';
 
 const ALICE = felt(0xa11ce);
@@ -37,6 +44,13 @@ const L = 10n ** 12n;
 const NARROW = { lower: -1000n, upper: 1000n };
 const WIDE = { lower: -2000n, upper: 2000n };
 
+const ENTRY_KEY_TEMPLATE: PoolKey = {
+  token0: USDC,
+  token1: STOCK,
+  fee: 0n,
+  tickSpacing: 1000n,
+  extension: ZERO_FELT,
+};
 const pq = entryPools(network).get(ENTRY_POOL);
 if (pq === undefined) throw new Error('no entry pool');
 const AT_ZERO: PoolState = { sqrtRatio: Q128, tick: 0n, block: blockAt(T0 - DAY) };
@@ -79,6 +93,61 @@ describe('rangeValueUsdRay', () => {
   it('values both tokens in USD: about $999.75 for this position at tick 0', () => {
     const v = valueAtZero(NARROW);
     expect(v > 999_740n * (RAY / 1000n) && v < 999_760n * (RAY / 1000n)).toBe(true);
+  });
+
+  // Hand-computed: amounts from the X128 formulas at the library's bound sqrt ratios
+  // (tickToSqrtRatio of each tick), each floored, then (stock x $100 + USDC x $1), floored once.
+  // Every range sits off-centre, so one token dominates and a token0/token1 mix-up shows.
+  describe('off-centre ranges, stock as token1 (USDC/stock pool, stock at $100)', () => {
+    const at: PoolState = { sqrtRatio: 10n ** 5n * Q128, tick: 23_025_862n, block: 1 };
+    const value = (lower: bigint, upper: bigint) =>
+      rangeValueUsdRay(pq, 10n ** 15n, lower, upper, at, 100n * RAY);
+
+    it('near the lower bound: mostly USDC', () => {
+      // 459.781984 USDC + 0.292692813560352078 stock.
+      expect(value(23_020_000n, 23_120_000n)).toBe(489_051265356035207800000000000n);
+    });
+
+    it('near the upper bound: mostly stock', () => {
+      // 20.666390 USDC + 4.680063264707219786 stock.
+      expect(value(22_930_000n, 23_030_000n)).toBe(488_672716470721978600000000000n);
+    });
+
+    it('is 0 with the price below or above the range', () => {
+      expect(value(23_100_000n, 23_200_000n)).toBe(0n);
+      expect(value(22_900_000n, 23_000_000n)).toBe(0n);
+    });
+  });
+
+  describe('off-centre ranges, stock as token0 (stock/USDC pool, stock at $100)', () => {
+    const LOW_STOCK = `0x01${'ab'.repeat(31)}`;
+    const key: PoolKey = { ...ENTRY_KEY_TEMPLATE, token0: LOW_STOCK, token1: USDC };
+    const [template] = NETWORK_CONFIGS.mainnet.stocks;
+    if (template === undefined) throw new Error('mainnet lists no stock');
+    const flipped = resolveNetwork(
+      { ...NETWORK_CONFIGS.sepolia, stocks: [{ ...template, address: LOW_STOCK, entryPool: key }] },
+      {},
+    );
+    const [stockFirst] = entryPools(flipped).values();
+    if (stockFirst === undefined || !stockFirst.quoteIsToken0) throw new Error('no token0 stock');
+    const at: PoolState = { sqrtRatio: Q128 / 10n ** 5n, tick: -23_025_863n, block: 1 };
+    const value = (lower: bigint, upper: bigint) =>
+      rangeValueUsdRay(stockFirst, 10n ** 15n, lower, upper, at, 100n * RAY);
+
+    it('near the lower bound: mostly stock', () => {
+      // 4.680063264707234798 stock + 20.666390 USDC.
+      expect(value(-23_030_000n, -22_930_000n)).toBe(488_672716470723479800000000000n);
+    });
+
+    it('near the upper bound: mostly USDC', () => {
+      // 0.292692813560344715 stock + 459.781984 USDC.
+      expect(value(-23_120_000n, -23_020_000n)).toBe(489_051265356034471500000000000n);
+    });
+
+    it('is 0 with the price below or above the range', () => {
+      expect(value(-23_000_000n, -22_900_000n)).toBe(0n);
+      expect(value(-23_200_000n, -23_100_000n)).toBe(0n);
+    });
   });
 
   it('is in range from the lower tick up to, not including, the upper tick', () => {
