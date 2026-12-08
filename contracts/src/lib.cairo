@@ -7,3 +7,4 @@ pub mod math;
 pub mod quote_registry;
 pub mod route;
 pub mod token;
+pub mod trade_router;
