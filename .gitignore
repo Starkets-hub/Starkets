@@ -5,3 +5,4 @@ phase0/lib/
 contracts/target/
 node_modules/
 .snfoundry_cache/
+contracts/deployments/.sepolia-state
