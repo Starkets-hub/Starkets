@@ -1,15 +1,21 @@
 import { eq, getTableName, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  balances,
   type ClosableDb,
+  candles,
   createTestDb,
   type DbTx,
+  graduationEvents,
   pointsLedger,
+  positionUpdates,
   queryRows,
+  quoteConfigs,
   rawEventTables,
   swaps,
   tokens,
   transfers,
+  ZERO_FELT,
 } from '../src/index.ts';
 
 const U256_MAX = 2n ** 256n - 1n;
@@ -29,6 +35,28 @@ async function sqlState(p: Promise<unknown>): Promise<string> {
     return String(cause?.code ?? (e as { code?: unknown }).code);
   }
   throw new Error('expected the query to fail');
+}
+
+/** SQLSTATE and constraint name of a failed query (PGlite reports the name as `constraint`). */
+async function violation(p: Promise<unknown>): Promise<{ code: string; constraint: string }> {
+  try {
+    await p;
+  } catch (e) {
+    const cause = (e as { cause?: { code?: unknown; constraint?: unknown } }).cause;
+    return { code: String(cause?.code), constraint: String(cause?.constraint) };
+  }
+  throw new Error('expected the query to fail');
+}
+
+/** Event columns for a raw row; `n` keeps each row's key distinct. */
+function eventMeta(n: number) {
+  return {
+    txHash: felt(0x5000 + n),
+    eventIndex: 0,
+    txIndex: 0,
+    blockNumber: 200,
+    ts: 1_765_100_000,
+  };
 }
 
 const TABLES = [
@@ -209,6 +237,133 @@ describe('numeric(78,0) as bigint', () => {
     expect(back?.priceUsdRay).toBe(123_456_789n * RAY);
     expect(back?.tickAfter).toBe(-88_722_883n);
     expect(back?.blockNumber).toBe(100);
+  });
+});
+
+describe('negative numeric(78,0)', () => {
+  it('round-trips -1 and -(2^255) exactly', async () => {
+    const deltas = [-1n, -(2n ** 255n)];
+    for (const [i, liquidityDelta] of deltas.entries()) {
+      await db.insert(positionUpdates).values({
+        ...eventMeta(100 + i),
+        positionId: 11418n,
+        poolId: felt(0x9001),
+        lowerTick: -1000n,
+        upperTick: 1000n,
+        liquidityDelta,
+      });
+    }
+    const rows = await db
+      .select({ d: positionUpdates.liquidityDelta })
+      .from(positionUpdates)
+      .orderBy(positionUpdates.txHash);
+    expect(rows.map((r) => r.d)).toEqual(deltas);
+    const text = await queryRows<{ v: string }>(
+      db,
+      sql`select liquidity_delta::text as v from position_updates order by tx_hash`,
+    );
+    expect(text.map((r) => r.v)).toEqual(deltas.map(String));
+  });
+});
+
+describe('CHECK constraints', () => {
+  const balance = { token: felt(1), account: felt(9), amount: 0n };
+
+  it('keep zeroed balances but reject negative amounts and the zero address', async () => {
+    // Delta upserts leave a zeroed row behind; that is allowed.
+    await db.insert(balances).values(balance);
+    expect(
+      await violation(db.insert(balances).values({ ...balance, account: felt(10), amount: -1n })),
+    ).toEqual({
+      code: '23514',
+      constraint: 'balances_amount_nonneg',
+    });
+    expect(
+      await violation(db.insert(balances).values({ ...balance, account: ZERO_FELT, amount: 1n })),
+    ).toEqual({
+      code: '23514',
+      constraint: 'balances_account_nonzero',
+    });
+  });
+
+  it('reject an unknown candle currency or interval', async () => {
+    const candle = {
+      token: felt(1),
+      currency: 'usd' as const,
+      interval: '1h' as const,
+      bucketStart: 1_765_098_000,
+      openRay: 1n,
+      highRay: 1n,
+      lowRay: 1n,
+      closeRay: 1n,
+      volumeRay: 0n,
+      trades: 1,
+    };
+    await db.insert(candles).values(candle);
+    expect(
+      await violation(db.insert(candles).values({ ...candle, currency: 'eur' as 'usd' })),
+    ).toEqual({
+      code: '23514',
+      constraint: 'candles_currency_enum',
+    });
+    expect(
+      await violation(db.insert(candles).values({ ...candle, interval: '2h' as '1h' })),
+    ).toEqual({
+      code: '23514',
+      constraint: 'candles_interval_enum',
+    });
+  });
+
+  it('require `at` on graduation events exactly when the kind is not reset', async () => {
+    const token = felt(1);
+    await db
+      .insert(graduationEvents)
+      .values({ ...eventMeta(1), token, kind: 'armed', at: 1_765_100_000 });
+    await db.insert(graduationEvents).values({ ...eventMeta(2), token, kind: 'reset', at: null });
+    const bad = [
+      { ...eventMeta(3), token, kind: 'armed' as const, at: null },
+      { ...eventMeta(4), token, kind: 'graduated' as const, at: null },
+      { ...eventMeta(5), token, kind: 'reset' as const, at: 1_765_100_000 },
+    ];
+    for (const row of bad) {
+      expect(await violation(db.insert(graduationEvents).values(row))).toEqual({
+        code: '23514',
+        constraint: 'graduation_events_at',
+      });
+    }
+  });
+
+  it('require the full config on executed quote events and only on those', async () => {
+    const token = felt(3);
+    await db.insert(quoteConfigs).values({
+      ...eventMeta(10),
+      token,
+      event: 'executed',
+      startTick: -27_000_000n,
+      isStock: true,
+      enabled: true,
+    });
+    await db
+      .insert(quoteConfigs)
+      .values({ ...eventMeta(11), token, event: 'enabled', enabled: false });
+    const bad = [
+      { ...eventMeta(12), token, event: 'executed' as const, enabled: true },
+      { ...eventMeta(13), token, event: 'executed' as const, startTick: 0n, enabled: true },
+      {
+        ...eventMeta(14),
+        token,
+        event: 'enabled' as const,
+        startTick: 0n,
+        isStock: false,
+        enabled: true,
+      },
+    ];
+    for (const row of bad) {
+      expect(await violation(db.insert(quoteConfigs).values(row))).toEqual({
+        code: '23514',
+        constraint: 'quote_configs_executed_fields',
+      });
+    }
   });
 });
 
