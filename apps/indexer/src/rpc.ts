@@ -1,0 +1,280 @@
+/**
+ * Starknet JSON-RPC client for the methods the poller needs, with retries.
+ *
+ * Transport failures (HTTP 429, HTTP 5xx, network errors, timeouts, unparsable bodies) are
+ * retried forever with capped exponential backoff and jitter: a public RPC that is slow or
+ * down delays indexing but never makes it skip a block. A JSON-RPC error is an answer, not an
+ * outage (invalid params, block not found, page too big), so it is thrown at once as
+ * `RpcError` for the caller to act on. Results are validated and normalised here, so the
+ * poller never sees a malformed felt.
+ */
+import { setTimeout as delay } from 'node:timers/promises';
+import { normalizeAddress } from '@starkets/chain';
+
+/** JSON-RPC error code for a block the node does not have (yet). */
+export const BLOCK_NOT_FOUND = 24;
+
+export interface BlockHeader {
+  number: number;
+  hash: string;
+  parentHash: string;
+  /** Unix seconds. */
+  timestamp: number;
+}
+
+/** An event as `starknet_getEvents` returns it, normalised. */
+export interface ChainEvent {
+  fromAddress: string;
+  keys: readonly string[];
+  data: readonly string[];
+  blockNumber: number;
+  blockHash: string;
+  txHash: string;
+  /** Index of the transaction within its block. */
+  txIndex: number;
+  /** Index of the event within its transaction. */
+  eventIndex: number;
+}
+
+export interface GetEventsRequest {
+  fromBlock: number;
+  toBlock: number;
+  /** Emitters to match; any of them (spec 0.10.1+ accepts a list). */
+  addresses: readonly string[];
+  chunkSize: number;
+  continuationToken?: string;
+}
+
+export interface EventsPage {
+  events: ChainEvent[];
+  /** Null on the last page. */
+  continuationToken: string | null;
+}
+
+export interface Rpc {
+  blockNumber(): Promise<number>;
+  /** Header of an accepted block, via `starknet_getBlockWithTxHashes`. */
+  getBlockHeader(blockNumber: number): Promise<BlockHeader>;
+  getEvents(req: GetEventsRequest): Promise<EventsPage>;
+  /** `sender_address` of the transaction, or null for kinds without one (L1 handlers). */
+  getTransactionSender(txHash: string): Promise<string | null>;
+}
+
+/** A JSON-RPC error answer. Never retried. */
+export class RpcError extends Error {
+  override readonly name = 'RpcError';
+  readonly method: string;
+  readonly code: number;
+  readonly data: unknown;
+
+  constructor(method: string, code: number, message: string, data: unknown) {
+    super(`${method}: JSON-RPC error ${code}: ${message}`);
+    this.method = method;
+    this.code = code;
+    this.data = data;
+  }
+}
+
+/** An HTTP status that retrying cannot fix (4xx other than 429). */
+export class RpcHttpError extends Error {
+  override readonly name = 'RpcHttpError';
+  readonly method: string;
+  readonly status: number;
+
+  constructor(method: string, status: number) {
+    super(`${method}: HTTP ${status}`);
+    this.method = method;
+    this.status = status;
+  }
+}
+
+/** A successful answer whose result does not have the shape the spec defines. */
+export class RpcResponseError extends Error {
+  override readonly name = 'RpcResponseError';
+}
+
+export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface RpcOptions {
+  /** Upper bound of one backoff delay. Default 30 s. */
+  maxBackoffMs?: number;
+  /** Delay before the first retry, before jitter. Default 250 ms. */
+  baseBackoffMs?: number;
+  /** Per-request timeout; a timed-out request is retried. Default 30 s. */
+  timeoutMs?: number;
+  /** Aborts in-flight requests and backoff sleeps. */
+  signal?: AbortSignal;
+  /** Called before each backoff sleep, for logging. */
+  onRetry?: (info: { method: string; attempt: number; delayMs: number; reason: string }) => void;
+  fetch?: FetchFn;
+  /** Injectable for deterministic tests. Must reject when `signal` aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Uniform in [0, 1). Injectable for deterministic tests. */
+  random?: () => number;
+}
+
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  delay(ms, undefined, signal === undefined ? {} : { signal });
+
+/** A transport failure worth retrying. */
+class Transient extends Error {}
+
+export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
+  const maxBackoffMs = opts.maxBackoffMs ?? 30_000;
+  const baseBackoffMs = opts.baseBackoffMs ?? 250;
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const doFetch: FetchFn = opts.fetch ?? ((u, init) => fetch(u, init));
+  const sleep = opts.sleep ?? defaultSleep;
+  const random = opts.random ?? Math.random;
+  const { signal, onRetry } = opts;
+  let nextId = 1;
+
+  async function attempt(method: string, params: unknown): Promise<unknown> {
+    const id = nextId++;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    let res: Response;
+    let body: string;
+    try {
+      res = await doFetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+        signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+      });
+      body = await res.text();
+    } catch (e) {
+      signal?.throwIfAborted();
+      throw new Transient(e instanceof Error ? e.message : String(e));
+    }
+    if (res.status === 429 || res.status >= 500) throw new Transient(`HTTP ${res.status}`);
+    if (!res.ok) throw new RpcHttpError(method, res.status);
+    let msg: unknown;
+    try {
+      msg = JSON.parse(body);
+    } catch {
+      throw new Transient('response body is not JSON');
+    }
+    const m = record(msg, 'response');
+    if (m.error !== undefined) {
+      const err = record(m.error, 'error');
+      const code = typeof err.code === 'number' ? err.code : Number.NaN;
+      throw new RpcError(method, code, String(err.message ?? ''), err.data);
+    }
+    if (!('result' in m)) throw new RpcResponseError(`${method}: response has no result`);
+    return m.result;
+  }
+
+  async function call(method: string, params: unknown): Promise<unknown> {
+    for (let n = 0; ; n++) {
+      signal?.throwIfAborted();
+      try {
+        return await attempt(method, params);
+      } catch (e) {
+        if (!(e instanceof Transient)) throw e;
+        // Equal jitter: at least half the exponential step, so delays still grow.
+        const step = Math.min(maxBackoffMs, baseBackoffMs * 2 ** n);
+        const delayMs = Math.round(step / 2 + (random() * step) / 2);
+        onRetry?.({ method, attempt: n + 1, delayMs, reason: e.message });
+        await sleep(delayMs, signal);
+      }
+    }
+  }
+
+  return {
+    async blockNumber() {
+      return uint(await call('starknet_blockNumber', []), 'block number');
+    },
+
+    async getBlockHeader(blockNumber) {
+      const r = record(
+        await call('starknet_getBlockWithTxHashes', { block_id: { block_number: blockNumber } }),
+        'block',
+      );
+      const header: BlockHeader = {
+        number: uint(r.block_number, 'block_number'),
+        hash: feltOf(r.block_hash, 'block_hash'),
+        parentHash: feltOf(r.parent_hash, 'parent_hash'),
+        timestamp: uint(r.timestamp, 'timestamp'),
+      };
+      if (header.number !== blockNumber) {
+        throw new RpcResponseError(`asked for block ${blockNumber}, got ${header.number}`);
+      }
+      return header;
+    },
+
+    async getEvents(req) {
+      const filter = {
+        from_block: { block_number: req.fromBlock },
+        to_block: { block_number: req.toBlock },
+        address: req.addresses,
+        chunk_size: req.chunkSize,
+        ...(req.continuationToken === undefined
+          ? {}
+          : { continuation_token: req.continuationToken }),
+      };
+      const r = record(await call('starknet_getEvents', { filter }), 'events chunk');
+      if (!Array.isArray(r.events)) throw new RpcResponseError('events chunk has no events');
+      const token = r.continuation_token;
+      if (token !== undefined && token !== null && typeof token !== 'string') {
+        throw new RpcResponseError('continuation_token is not a string');
+      }
+      return {
+        events: r.events.map(chainEvent),
+        continuationToken: typeof token === 'string' && token !== '' ? token : null,
+      };
+    },
+
+    async getTransactionSender(txHash) {
+      const r = record(
+        await call('starknet_getTransactionByHash', { transaction_hash: txHash }),
+        'transaction',
+      );
+      return r.sender_address === undefined ? null : feltOf(r.sender_address, 'sender_address');
+    },
+  };
+}
+
+function record(v: unknown, what: string): Record<string, unknown> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+    throw new RpcResponseError(`${what} is not an object`);
+  }
+  return v as Record<string, unknown>;
+}
+
+function uint(v: unknown, what: string): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+    throw new RpcResponseError(`${what} is not a non-negative integer: ${String(v)}`);
+  }
+  return v;
+}
+
+function feltOf(v: unknown, what: string): string {
+  try {
+    return normalizeAddress(String(v));
+  } catch {
+    throw new RpcResponseError(`${what} is not a felt: ${String(v)}`);
+  }
+}
+
+function feltList(v: unknown, what: string): string[] {
+  if (!Array.isArray(v) || v.some((f) => typeof f !== 'string')) {
+    throw new RpcResponseError(`${what} is not a list of felts`);
+  }
+  return v as string[];
+}
+
+function chainEvent(v: unknown): ChainEvent {
+  const e = record(v, 'event');
+  return {
+    fromAddress: feltOf(e.from_address, 'from_address'),
+    // Keys and data stay as served; the decoders validate every felt they read.
+    keys: feltList(e.keys, 'keys'),
+    data: feltList(e.data, 'data'),
+    // Only accepted blocks are requested, so every event carries its block.
+    blockNumber: uint(e.block_number, 'block_number'),
+    blockHash: feltOf(e.block_hash, 'block_hash'),
+    txHash: feltOf(e.transaction_hash, 'transaction_hash'),
+    txIndex: uint(e.transaction_index, 'transaction_index'),
+    eventIndex: uint(e.event_index, 'event_index'),
+  };
+}
