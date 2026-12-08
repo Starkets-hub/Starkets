@@ -1,5 +1,6 @@
 import { loadNetwork } from '@starkets/chain';
-import type { ClosableDb } from '@starkets/db';
+import { type ClosableDb, queryRows } from '@starkets/db';
+import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPoller } from '../src/poller.ts';
 import { REORG_WINDOW, ReorgTooDeepError } from '../src/reorg.ts';
@@ -13,7 +14,14 @@ import {
   tokenLaunchedEvent,
   transferEvent,
 } from './fake-rpc.ts';
-import { account, indexToHead, RecordingHandler, setupDb, snapshot } from './harness.ts';
+import {
+  account,
+  InjectedFailure,
+  indexToHead,
+  RecordingHandler,
+  setupDb,
+  snapshot,
+} from './harness.ts';
 
 const network = loadNetwork('sepolia', {});
 const D = network.deploymentBlock;
@@ -142,6 +150,23 @@ describe('reorg rollback', () => {
     await indexToHead(poller);
 
     expect(await snapshot(db)).toEqual(await freshIndex(chain));
+  });
+
+  it('leaves every row and the cursor untouched when a rebuild fails', async () => {
+    const chain = chainWithOrphanableTail();
+    const n = chain.head;
+    const db = await freshDb();
+    await indexToHead(pollerFor(db, chain, new RecordingHandler(network)));
+    const blockRows = () => queryRows(db, sql`select number, hash from blocks order by number`);
+    const before = { ...(await snapshot(db)), blocks: await blockRows() };
+
+    chain.fork(n - 3);
+    chain.addEmptyBlocks(4);
+    const failing = new RecordingHandler(network, { failRebuild: true });
+    await expect(pollerFor(db, chain, failing).step()).rejects.toBeInstanceOf(InjectedFailure);
+
+    expect(failing.rebuilds).toEqual([n - 3]);
+    expect({ ...(await snapshot(db)), blocks: await blockRows() }).toEqual(before);
   });
 
   it(`fails loudly, changing nothing, when no stored block within ${REORG_WINDOW} matches`, async () => {

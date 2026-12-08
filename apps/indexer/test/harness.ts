@@ -29,6 +29,8 @@ export class InjectedFailure extends Error {}
 export interface RecordingOptions {
   /** Throw on the call after this many handled events. */
   failAfter?: number;
+  /** Throw from `rebuild`, after its own deletes. */
+  failRebuild?: boolean;
   /** More addresses to fetch, beyond the Starkets contracts and Ekubo Core. */
   extra?: string[];
 }
@@ -110,6 +112,7 @@ export class RecordingHandler implements Handler {
   async rebuild(tx: DbTx, fromBlock: number): Promise<void> {
     this.rebuilds.push(fromBlock);
     await tx.execute(sql`delete from handled_events where block_number > ${fromBlock}`);
+    if (this.#opts.failRebuild === true) throw new InjectedFailure('injected rebuild failure');
   }
 }
 
