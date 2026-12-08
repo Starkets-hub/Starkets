@@ -1,0 +1,38 @@
+{
+  "event": {
+    "block_hash": "0x521139a098d9c54ef14bdb29a5b7597443ea1401952e760f672e49df3e80055",
+    "block_number": 19165296,
+    "data": [
+      "0x0",
+      "0x109f122762538d8f190337265d7598abf755a3547b4ffa805f862b30f1c0bf5",
+      "0x22f8de",
+      "0x0"
+    ],
+    "event_index": 3,
+    "from_address": "0x7b696af58c967c1b14c9dde0ace001720635a660a8e90c565ea459345318b30",
+    "keys": [
+      "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9"
+    ],
+    "transaction_hash": "0x1da0bdbf1f76ef4930b218e3614882d42c6df60a60fa9b4c90d2ca258b308c",
+    "transaction_index": 1
+  },
+  "name": "positions-nft-transfer",
+  "network": "mainnet",
+  "request": {
+    "filter": {
+      "address": "0x07b696af58c967c1b14c9dde0ace001720635a660a8e90c565ea459345318b30",
+      "from_block": {
+        "block_number": 19165270
+      },
+      "keys": [
+        [
+          "0x99cd8bde557814842a3121e8ddfd433a539b8c9f14bf31ebf108d12e6196e9"
+        ]
+      ],
+      "to_block": {
+        "block_number": 19167270
+      }
+    },
+    "method": "starknet_getEvents"
+  }
+}
