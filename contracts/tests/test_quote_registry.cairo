@@ -1,4 +1,8 @@
-use openzeppelin::interfaces::ownable::{IOwnableDispatcher, IOwnableDispatcherTrait};
+use openzeppelin::interfaces::ownable::{
+    IOwnableTwoStepCamelOnlySafeDispatcher, IOwnableTwoStepCamelOnlySafeDispatcherTrait,
+    IOwnableTwoStepDispatcher, IOwnableTwoStepDispatcherTrait, IOwnableTwoStepSafeDispatcher,
+    IOwnableTwoStepSafeDispatcherTrait,
+};
 use snforge_std::{
     ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, declare, spy_events,
     start_cheat_block_timestamp, start_cheat_caller_address,
@@ -304,13 +308,41 @@ fn test_zero_config_quote_is_known_after_execute() {
 }
 
 #[test]
-fn test_owner_and_ownership_transfer() {
-    let (_, address) = deploy();
-    let ownable = IOwnableDispatcher { contract_address: address };
+fn test_ownership_transfer_is_two_step() {
+    let (registry, address) = deploy();
+    let ownable = IOwnableTwoStepDispatcher { contract_address: address };
     assert(ownable.owner() == OWNER(), 'owner');
     start_cheat_caller_address(address, OWNER());
     ownable.transfer_ownership(STRANGER());
+    // Nothing changes until the new owner accepts.
+    assert(ownable.owner() == OWNER(), 'transferred early');
+    assert(ownable.pending_owner() == STRANGER(), 'pending');
+    registry.set_enabled(USDC(), false);
+
+    start_cheat_caller_address(address, STRANGER());
+    ownable.accept_ownership();
     assert(ownable.owner() == STRANGER(), 'transferred');
+    assert(ownable.pending_owner() == 0.try_into().unwrap(), 'pending kept');
+    registry.set_enabled(USDC(), true);
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn test_renounce_ownership_disabled() {
+    let (_, address) = deploy();
+    start_cheat_caller_address(address, OWNER());
+    let result = IOwnableTwoStepSafeDispatcher { contract_address: address }.renounce_ownership();
+    match result {
+        Ok(_) => panic!("renounced"),
+        Err(data) => assert(*data.at(0) == 'RENOUNCE_DISABLED', 'wrong error'),
+    }
+    let result = IOwnableTwoStepCamelOnlySafeDispatcher { contract_address: address }
+        .renounceOwnership();
+    match result {
+        Ok(_) => panic!("renounced"),
+        Err(data) => assert(*data.at(0) == 'RENOUNCE_DISABLED', 'wrong error'),
+    }
+    assert(IOwnableTwoStepDispatcher { contract_address: address }.owner() == OWNER(), 'owner');
 }
 
 #[test]

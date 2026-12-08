@@ -17,7 +17,9 @@
 #[starknet::contract]
 pub mod FeeRouter {
     use core::num::traits::Zero;
+    use core::panic_with_felt252;
     use openzeppelin::access::ownable::OwnableComponent;
+    use openzeppelin::interfaces::ownable::{IOwnableTwoStep, IOwnableTwoStepCamelOnly};
     use openzeppelin::interfaces::token::erc20::{IERC20Dispatcher, IERC20DispatcherTrait};
     use starknet::storage::{
         Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
@@ -37,15 +39,61 @@ pub mod FeeRouter {
 
     component!(path: OwnableComponent, storage: ownable, event: OwnableEvent);
 
-    #[abi(embed_v0)]
-    impl OwnableTwoStepMixinImpl =
-        OwnableComponent::OwnableTwoStepMixinImpl<ContractState>;
+    // Two-step ownership that cannot be renounced: the owner-only functions must stay
+    // reachable for the life of the contract. Everything but `renounce_ownership` delegates
+    // to the OpenZeppelin component.
+    impl OwnableTwoStepInnerImpl = OwnableComponent::OwnableTwoStepImpl<ContractState>;
+    impl OwnableTwoStepCamelInnerImpl =
+        OwnableComponent::OwnableTwoStepCamelOnlyImpl<ContractState>;
     impl OwnableInternalImpl = OwnableComponent::InternalImpl<ContractState>;
+
+    #[abi(embed_v0)]
+    impl OwnableTwoStepImpl of IOwnableTwoStep<ContractState> {
+        fn owner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepInnerImpl::owner(self)
+        }
+
+        fn pending_owner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepInnerImpl::pending_owner(self)
+        }
+
+        fn accept_ownership(ref self: ContractState) {
+            OwnableTwoStepInnerImpl::accept_ownership(ref self)
+        }
+
+        fn transfer_ownership(ref self: ContractState, new_owner: ContractAddress) {
+            OwnableTwoStepInnerImpl::transfer_ownership(ref self, new_owner)
+        }
+
+        fn renounce_ownership(ref self: ContractState) {
+            panic_with_felt252(Errors::RENOUNCE_DISABLED)
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl OwnableTwoStepCamelOnlyImpl of IOwnableTwoStepCamelOnly<ContractState> {
+        fn pendingOwner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepCamelInnerImpl::pendingOwner(self)
+        }
+
+        fn acceptOwnership(ref self: ContractState) {
+            OwnableTwoStepCamelInnerImpl::acceptOwnership(ref self)
+        }
+
+        fn transferOwnership(ref self: ContractState, newOwner: ContractAddress) {
+            OwnableTwoStepCamelInnerImpl::transferOwnership(ref self, newOwner)
+        }
+
+        fn renounceOwnership(ref self: ContractState) {
+            panic_with_felt252(Errors::RENOUNCE_DISABLED)
+        }
+    }
 
     pub mod Errors {
         pub const ZERO_ADDRESS: felt252 = 'ZERO_ADDRESS';
         pub const ALREADY_SET: felt252 = 'ALREADY_SET';
         pub const NO_LAUNCHER: felt252 = 'NO_LAUNCHER';
+        pub const RENOUNCE_DISABLED: felt252 = 'RENOUNCE_DISABLED';
         pub const PLATFORM_IS_USDC: felt252 = 'PLATFORM_IS_USDC';
         pub const ONLY_LAUNCHER: felt252 = 'ONLY_LAUNCHER';
         pub const ONLY_KEEPER: felt252 = 'ONLY_KEEPER';

@@ -3,11 +3,14 @@
 //! Holds the opening price tick and the enabled flag of every quote token a launch may be
 //! paired with. The owner changes a config only through a `QUOTE_TIMELOCK_SECONDS` delay.
 //! `set_enabled` is the one instant lever and can only flip `enabled` on an existing
-//! config. The contract holds no funds and has no upgrade path.
+//! config. Ownership moves in two steps and cannot be renounced. The contract holds no
+//! funds and has no upgrade path.
 
 #[starknet::contract]
 pub mod QuoteRegistry {
+    use core::panic_with_felt252;
     use openzeppelin::access::ownable::OwnableComponent;
+    use openzeppelin::interfaces::ownable::{IOwnableTwoStep, IOwnableTwoStepCamelOnly};
     use starknet::storage::{Map, StorageMapReadAccess, StorageMapWriteAccess};
     use starknet::{ContractAddress, get_block_timestamp};
     use crate::constants::QUOTE_TIMELOCK_SECONDS;
@@ -16,9 +19,55 @@ pub mod QuoteRegistry {
 
     component!(path: OwnableComponent, storage: ownable, event: OwnableEvent);
 
-    #[abi(embed_v0)]
-    impl OwnableMixinImpl = OwnableComponent::OwnableMixinImpl<ContractState>;
+    // Two-step ownership that cannot be renounced: the owner-only functions must stay
+    // reachable for the life of the contract. Everything but `renounce_ownership` delegates
+    // to the OpenZeppelin component.
+    impl OwnableTwoStepInnerImpl = OwnableComponent::OwnableTwoStepImpl<ContractState>;
+    impl OwnableTwoStepCamelInnerImpl =
+        OwnableComponent::OwnableTwoStepCamelOnlyImpl<ContractState>;
     impl OwnableInternalImpl = OwnableComponent::InternalImpl<ContractState>;
+
+    #[abi(embed_v0)]
+    impl OwnableTwoStepImpl of IOwnableTwoStep<ContractState> {
+        fn owner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepInnerImpl::owner(self)
+        }
+
+        fn pending_owner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepInnerImpl::pending_owner(self)
+        }
+
+        fn accept_ownership(ref self: ContractState) {
+            OwnableTwoStepInnerImpl::accept_ownership(ref self)
+        }
+
+        fn transfer_ownership(ref self: ContractState, new_owner: ContractAddress) {
+            OwnableTwoStepInnerImpl::transfer_ownership(ref self, new_owner)
+        }
+
+        fn renounce_ownership(ref self: ContractState) {
+            panic_with_felt252('RENOUNCE_DISABLED')
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl OwnableTwoStepCamelOnlyImpl of IOwnableTwoStepCamelOnly<ContractState> {
+        fn pendingOwner(self: @ContractState) -> ContractAddress {
+            OwnableTwoStepCamelInnerImpl::pendingOwner(self)
+        }
+
+        fn acceptOwnership(ref self: ContractState) {
+            OwnableTwoStepCamelInnerImpl::acceptOwnership(ref self)
+        }
+
+        fn transferOwnership(ref self: ContractState, newOwner: ContractAddress) {
+            OwnableTwoStepCamelInnerImpl::transferOwnership(ref self, newOwner)
+        }
+
+        fn renounceOwnership(ref self: ContractState) {
+            panic_with_felt252('RENOUNCE_DISABLED')
+        }
+    }
 
     #[storage]
     struct Storage {

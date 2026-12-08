@@ -1,3 +1,8 @@
+use openzeppelin::interfaces::ownable::{
+    IOwnableTwoStepCamelOnlySafeDispatcher, IOwnableTwoStepCamelOnlySafeDispatcherTrait,
+    IOwnableTwoStepDispatcher, IOwnableTwoStepDispatcherTrait, IOwnableTwoStepSafeDispatcher,
+    IOwnableTwoStepSafeDispatcherTrait,
+};
 use openzeppelin::interfaces::token::erc20::{IERC20Dispatcher, IERC20DispatcherTrait};
 use snforge_std::{
     ContractClassTrait, DeclareResultTrait, EventSpyAssertionsTrait, EventSpyTrait,
@@ -857,4 +862,40 @@ fn test_platform_token_must_be_a_launch() {
     expect_err(safe(stack.fee_router).set_platform_token(STRK()), 'UNKNOWN_TOKEN');
     stop_cheat_caller_address(stack.fee_router);
     assert(fee_router(stack.fee_router).platform_token() == zero(), 'set unknown token');
+}
+
+// ---------------------------------------------------------------------------------------
+// Ownership.
+
+#[test]
+#[feature("safe_dispatcher")]
+fn test_renounce_ownership_disabled() {
+    let fr = deploy_fee_router();
+    as_owner(fr);
+    let result = IOwnableTwoStepSafeDispatcher { contract_address: fr }.renounce_ownership();
+    match result {
+        Ok(_) => panic!("renounced"),
+        Err(data) => assert(*data.at(0) == 'RENOUNCE_DISABLED', 'wrong error'),
+    }
+    let result = IOwnableTwoStepCamelOnlySafeDispatcher { contract_address: fr }
+        .renounceOwnership();
+    match result {
+        Ok(_) => panic!("renounced"),
+        Err(data) => assert(*data.at(0) == 'RENOUNCE_DISABLED', 'wrong error'),
+    }
+    stop_cheat_caller_address(fr);
+    assert(IOwnableTwoStepDispatcher { contract_address: fr }.owner() == FEE_OWNER(), 'owner');
+}
+
+#[test]
+fn test_ownership_transfer_is_two_step() {
+    let fr = deploy_fee_router();
+    let ownable = IOwnableTwoStepDispatcher { contract_address: fr };
+    as_owner(fr);
+    ownable.transfer_ownership(OTHER());
+    assert(ownable.owner() == FEE_OWNER() && ownable.pending_owner() == OTHER(), 'pending');
+    start_cheat_caller_address(fr, OTHER());
+    ownable.accept_ownership();
+    stop_cheat_caller_address(fr);
+    assert(ownable.owner() == OTHER() && ownable.pending_owner() == zero(), 'accepted');
 }
