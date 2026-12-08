@@ -300,7 +300,7 @@ pub mod FeeRouter {
 
             self.pending_protocol.write(quote, 0);
             let (refund, out) = self.swap(quote, usdc, amount, route, min_usdc_out);
-            self.pending_protocol.write(quote, refund);
+            self.pending_protocol.write(quote, self.pending_protocol.read(quote) + refund);
             self.unsplit_usdc.write(self.unsplit_usdc.read() + out);
 
             self.emit(ProtocolConverted { quote, amount_in: spent(amount, refund), usdc_out: out });
@@ -322,7 +322,9 @@ pub mod FeeRouter {
 
             self.pending_creator_buyback.write(key, 0);
             let (refund, out) = self.swap(quote, meme, amount, route, min_out);
-            self.pending_creator_buyback.write(key, refund);
+            self
+                .pending_creator_buyback
+                .write(key, self.pending_creator_buyback.read(key) + refund);
             self.burn(meme, quote, spent(amount, refund), out);
         }
 
@@ -340,7 +342,9 @@ pub mod FeeRouter {
 
             self.pending_platform_buyback.write(token_in, 0);
             let (refund, out) = self.swap(token_in, platform, amount, route, min_out);
-            self.pending_platform_buyback.write(token_in, refund);
+            self
+                .pending_platform_buyback
+                .write(token_in, self.pending_platform_buyback.read(token_in) + refund);
             self.burn(platform, token_in, spent(amount, refund), out);
         }
 
@@ -400,7 +404,9 @@ pub mod FeeRouter {
         /// Swaps exactly `amount` of `token_in` for `token_out` through the Ekubo Router.
         /// The input goes to the Router, the swap runs along `route`, the output is cleared
         /// to this contract (Ekubo panics `'CLEAR_AT_LEAST_MINIMUM'` below `min_out`) and the
-        /// unspent input is cleared back here. Returns (refund, out).
+        /// unspent input is cleared back here. Returns (refund, out). Callers zero their
+        /// counter before the swap and add the refund to it afterwards, never overwrite it,
+        /// so a credit that lands while the swap runs is kept.
         ///
         /// Each clear sweeps the Router's whole balance of that token, so both values can
         /// include tokens someone else left in the Router. They are real tokens received by
