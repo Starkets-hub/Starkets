@@ -131,6 +131,34 @@ describe('stockReference', () => {
     expect(await stockReference(stockWith('1e3'), fetchFn, fresh())).toBeNull();
   });
 
+  it('matches a feed id configured with 0x or in upper case', async () => {
+    for (const pythFeedId of [`0x${FEED}`, FEED.toUpperCase(), `0X${FEED.toUpperCase()}`]) {
+      const { fetchFn, urls } = hermes(() => json(hermesBody('12345', -2)));
+      expect((await stockReference({ ...AAPL, pythFeedId }, fetchFn, fresh()))?.priceRay).toBe(
+        fromDecimalString('123.45', RAY),
+      );
+      expect(urls).toEqual([URL]);
+    }
+  });
+
+  it('matches an entry whose id Hermes prefixes with 0x', async () => {
+    const { fetchFn } = hermes(() => json(hermesBody('12345', -2, `0x${FEED}`)));
+    expect((await stockReference(AAPL, fetchFn, fresh()))?.priceRay).toBe(
+      fromDecimalString('123.45', RAY),
+    );
+  });
+
+  it('answers null without asking Hermes for a feed id that is not 32 bytes of hex', async () => {
+    const { fetchFn, urls } = hermes(() => json(hermesBody('12345', -2)));
+    expect(await stockReference({ ...AAPL, pythFeedId: 'aapl' }, fetchFn, fresh())).toBeNull();
+    expect(urls).toEqual([]);
+  });
+
+  it.each(['0', '-1', '0.000'])('answers null for the multiplier %s', async (multiplier) => {
+    const { fetchFn } = hermes(() => json(hermesBody('12345', -2)));
+    expect(await stockReference(stockWith(multiplier), fetchFn, fresh())).toBeNull();
+  });
+
   it('serves a cached answer for 15 s, then asks Hermes again', async () => {
     let now = 1_000_000;
     const cache = new StockReferenceCache(() => now);
