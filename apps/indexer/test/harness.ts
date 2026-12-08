@@ -26,6 +26,13 @@ export interface HandledRecord {
 /** Thrown by a `RecordingHandler` told to fail. */
 export class InjectedFailure extends Error {}
 
+export interface RecordingOptions {
+  /** Throw on the call after this many handled events. */
+  failAfter?: number;
+  /** More addresses to fetch, beyond the Starkets contracts and Ekubo Core. */
+  extra?: string[];
+}
+
 /**
  * Records every event it is handed, in memory and in `handled_events`, a derived table its
  * `rebuild` trims. LaunchToken transfers also go to the raw `transfers` table and launches to
@@ -35,22 +42,22 @@ export class RecordingHandler implements Handler {
   readonly log: HandledRecord[] = [];
   readonly rebuilds: number[] = [];
   readonly #network: Network;
-  readonly #failAfter: number | undefined;
+  readonly #opts: RecordingOptions;
 
-  /** With `failAfter`, the handler throws on the call after that many events. */
-  constructor(network: Network, opts: { failAfter?: number } = {}) {
+  constructor(network: Network, opts: RecordingOptions = {}) {
     this.#network = network;
-    this.#failAfter = opts.failAfter;
+    this.#opts = opts;
   }
 
   addresses(): string[] {
     const n = this.#network;
-    return [n.launcher, n.feeRouter, n.tradeRouter, n.ekubo.core];
+    return [n.launcher, n.feeRouter, n.tradeRouter, n.ekubo.core, ...(this.#opts.extra ?? [])];
   }
 
   async handle(tx: DbTx, ev: EmittedEvent, meta: EventMeta): Promise<void> {
-    if (this.#failAfter !== undefined && this.log.length >= this.#failAfter) {
-      throw new InjectedFailure(`injected failure after ${this.#failAfter} events`);
+    const { failAfter } = this.#opts;
+    if (failAfter !== undefined && this.log.length >= failAfter) {
+      throw new InjectedFailure(`injected failure after ${failAfter} events`);
     }
     await tx.execute(sql`
       insert into handled_events

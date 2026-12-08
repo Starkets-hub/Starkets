@@ -305,6 +305,18 @@ describe('poller', () => {
     expect(chain.calls.get('starknet_getTransactionByHash')).toBeUndefined();
   });
 
+  it('handles an event once when the launch re-read overlaps a followed address', async () => {
+    const chain = new FakeChain(D - 1);
+    chain.addBlock(fixtureTx('launch'));
+    const db = await freshDb();
+    // A handler that already follows the token makes the re-read return the same events.
+    const handler = new RecordingHandler(network, { extra: [SMOKE_TOKEN] });
+
+    await indexToHead(pollerFor(db, chain, handler));
+
+    expect(handler.log).toEqual(expectedEvents(chain, network, [SMOKE_TOKEN]));
+  });
+
   it('records head and update time on idle polls, before and after the first range', async () => {
     const chain = new FakeChain(D - 1);
     const db = await freshDb();

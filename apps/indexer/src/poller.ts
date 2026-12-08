@@ -190,6 +190,12 @@ function byChainPosition(a: ChainEvent, b: ChainEvent): number {
   return a.blockNumber - b.blockNumber || a.txIndex - b.txIndex || a.eventIndex - b.eventIndex;
 }
 
+/** `events` in chain order with each chain position once, so no event is handled twice. */
+function uniqueByPosition(events: readonly ChainEvent[]): ChainEvent[] {
+  const sorted = [...events].sort(byChainPosition);
+  return sorted.filter((e, i) => i === 0 || byChainPosition(sorted[i - 1] as ChainEvent, e) !== 0);
+}
+
 interface Decoded {
   ev: EmittedEvent;
   raw: ChainEvent;
@@ -346,7 +352,7 @@ export function createPoller(opts: PollerOptions): Poller {
     if (launched.size > 0) {
       const firstLaunch = Math.min(...launched.values());
       const extra = await fetchEvents(firstLaunch, to, [...launched.keys()].sort());
-      events = [...events, ...extra].sort(byChainPosition);
+      events = uniqueByPosition([...events, ...extra]);
       decoded = decodeAll(events, withLaunched);
     }
 
