@@ -8,3 +8,4 @@ mod test_launch_fork;
 mod test_math;
 mod test_quote_registry;
 mod test_token;
+mod test_trade_router_fork;
