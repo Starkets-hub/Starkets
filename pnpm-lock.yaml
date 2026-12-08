@@ -58,6 +58,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@starkets/chain':
+        specifier: workspace:*
+        version: link:../chain
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.2)(postgres@4.2.0)

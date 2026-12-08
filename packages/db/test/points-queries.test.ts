@@ -1,11 +1,24 @@
 /**
  * Points reads for the API: the leaderboard and one account's totals, as exact decimal strings.
  */
-import { type Db, pointsLedger } from '@starkets/db';
-import { describe, expect, it } from 'vitest';
-import { accountPoints, leaderboard } from '../src/points-read.ts';
-import { felt } from './fake-rpc.ts';
-import { seededDb, T0 } from './points-seed.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { type ClosableDb, createTestDb, type Db, pointsLedger } from '../src/index.ts';
+import { accountPoints, leaderboard } from '../src/queries/points.ts';
+
+/** 2026-01-01T00:00:00Z. */
+const T0 = 1_767_225_600;
+const felt = (n: number): string => `0x${n.toString(16).padStart(64, '0')}`;
+
+const dbs: ClosableDb[] = [];
+afterEach(async () => {
+  await Promise.all(dbs.splice(0).map((db) => db.close()));
+});
+
+async function seededDb(): Promise<ClosableDb> {
+  const db = await createTestDb();
+  dbs.push(db);
+  return db;
+}
 
 const A = felt(1);
 const B = felt(2);

@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./queries": "./src/queries/index.ts"
   },
   "scripts": {
     "generate": "drizzle-kit generate",
@@ -13,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@starkets/chain": "workspace:*",
     "drizzle-orm": "0.45.4",
     "postgres": "4.2.0"
   },

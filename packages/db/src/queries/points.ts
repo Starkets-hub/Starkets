@@ -3,8 +3,9 @@
  * summed exactly in SQL and never passed through a float.
  */
 import { normalizeAddress } from '@starkets/chain';
-import { type Db, microToDecimal, POINTS_KINDS, type PointsKind, pointsLedger } from '@starkets/db';
 import { asc, desc, eq, sql } from 'drizzle-orm';
+import type { Db } from '../client.ts';
+import { microToDecimal, POINTS_KINDS, type PointsKind, pointsLedger } from '../schema.ts';
 
 export const LEADERBOARD_DEFAULT_LIMIT = 100;
 export const LEADERBOARD_MAX_LIMIT = 500;
