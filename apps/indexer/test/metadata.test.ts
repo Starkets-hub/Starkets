@@ -255,6 +255,37 @@ describe('metadata worker', () => {
     expect(await w.runOnce()).toEqual({ stored: [fresh], retrying: [], unavailable: [] });
   });
 
+  it('serves a fresh launch before a backlog of due retries, however old they are', async () => {
+    const db = await testDb();
+    const backlog = [
+      await addToken(db, 'https://down.example.com/1.json', 1),
+      await addToken(db, 'https://down.example.com/2.json', 2),
+      await addToken(db, 'https://down.example.com/3.json', 3),
+    ];
+    const clock = { now: T0 };
+    const w = createMetadataWorker({
+      db,
+      fetchPinned: async (url) =>
+        url.hostname === 'down.example.com'
+          ? new Response('', { status: 503 })
+          : new Response('{}', { status: 200 }),
+      resolveHost: publicDns,
+      gateway: GATEWAY,
+      clock: () => clock.now,
+      batchSize: 1,
+    });
+    for (const token of backlog) {
+      expect(await w.runOnce()).toEqual({ stored: [], retrying: [token], unavailable: [] });
+    }
+
+    // Every retry is due by the time a new token launches; the one-token batch goes to it.
+    const fresh = await addToken(db, 'https://meta.example.com/new.json', 4);
+    clock.now = T0 + METADATA_RETRY_DELAYS_MS[0];
+    expect(await w.runOnce()).toEqual({ stored: [fresh], retrying: [], unavailable: [] });
+    // Then the backlog, oldest first.
+    expect(await w.runOnce()).toEqual({ stored: [], retrying: [backlog[0]], unavailable: [] });
+  });
+
   it('does not let a lookup that hangs delay the next token past its own deadline', async () => {
     const db = await testDb();
     const stuck = await addToken(db, 'https://dead.example.com/a.json', 1);

@@ -100,9 +100,16 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
     isNull(tokens.metadata),
   ];
 
+  /**
+   * Unfetched tokens that are due: never-tried ones first, then retries, each oldest first. A
+   * backlog of failing URIs (an outage, or a creator launching many bad ones) therefore cannot
+   * hold up a fresh launch for longer than one pass.
+   */
   async function candidates(): Promise<Candidate[]> {
     const now = clock();
-    const waiting = [...retries].filter(([, r]) => r.dueAt > now).map(([address]) => address);
+    const waiting: string[] = [];
+    const due: string[] = [];
+    for (const [address, r] of retries) (r.dueAt > now ? waiting : due).push(address);
     return db
       .select({ address: tokens.address, metadataUri: tokens.metadataUri })
       .from(tokens)
@@ -110,13 +117,16 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
         and(
           isNull(tokens.metadata),
           sql`not ('metadata_unavailable'::text = any(${tokens.flags}))`,
-          // One array parameter however many wait; addresses are CHECK-constrained hex.
           waiting.length === 0
             ? undefined
-            : sql`not (${tokens.address} = any(${`{${waiting.join(',')}}`}::text[]))`,
+            : sql`not (${tokens.address} = any(${textArray(waiting)}::text[]))`,
         ),
       )
-      .orderBy(tokens.launchedAt, tokens.address)
+      .orderBy(
+        ...(due.length === 0 ? [] : [sql`${tokens.address} = any(${textArray(due)}::text[])`]),
+        tokens.launchedAt,
+        tokens.address,
+      )
       .limit(batchSize);
   }
 
@@ -180,6 +190,12 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
     },
   };
 }
+
+/**
+ * A Postgres array literal, bound as one parameter however many addresses there are. Safe
+ * unquoted: the addresses come from `tokens.address`, CHECK-constrained to `0x` + hex.
+ */
+const textArray = (addresses: readonly string[]): string => `{${addresses.join(',')}}`;
 
 /** Maps `items` through `f` with at most `limit` calls in flight; stops taking work on error. */
 async function mapConcurrent<T, U>(
