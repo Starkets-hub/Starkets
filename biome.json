@@ -7,7 +7,14 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!!contracts", "!!phase0", "!!docs", "!!**/test/fixtures"]
+    "includes": [
+      "**",
+      "!!contracts",
+      "!!phase0",
+      "!!docs",
+      "!!**/test/fixtures",
+      "!!packages/db/drizzle"
+    ]
   },
   "formatter": {
     "enabled": true,
