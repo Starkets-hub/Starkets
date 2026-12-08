@@ -1,0 +1,7 @@
+# sncast profiles. Use with `sncast --profile sepolia ...`.
+# The deployer account lives in sncast's default accounts file (no path is set here).
+[sncast.sepolia]
+account = "starkets-deployer"
+# Public Starknet Sepolia endpoint, no API key.
+url = "https://starknet-sepolia-rpc.publicnode.com"
+wait-params = { timeout = 300, retry-interval = 5 }
