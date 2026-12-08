@@ -5,7 +5,9 @@
 import type { Handler } from '../poller.ts';
 import type { HandlerDeps } from './deps.ts';
 import { createEkuboHandler } from './ekubo.ts';
+import { createFeeRouterHandler } from './fee-router.ts';
 import { createLauncherHandler } from './launcher.ts';
+import { createQuoteRegistryHandler } from './quote-registry.ts';
 import { createTokenHandler } from './token.ts';
 import { createTradeRouterHandler } from './trade-router.ts';
 
@@ -17,5 +19,7 @@ export function createHandlers(deps: HandlerDeps): Handler[] {
     createTokenHandler(),
     createEkuboHandler(deps),
     createTradeRouterHandler(deps),
+    createFeeRouterHandler(deps),
+    createQuoteRegistryHandler(deps),
   ];
 }

@@ -7,7 +7,9 @@ import {
   balances,
   type ClosableDb,
   candles,
+  claims,
   createTestDb,
+  feeCollections,
   pools,
   positions,
   positionTransfers,
@@ -266,6 +268,33 @@ describe('smoke launch replay', () => {
       [STRK, 1500000000000000n, 89250000000000000000000n],
       // 3 SMOKE at the sell's USD price, which the same transaction set just before.
       [SMOKE_TOKEN, 3n * 10n ** 18n, 3n * 4498633149855858202620n],
+    ]);
+  });
+
+  it('records the collected fee split and the claim of the claimable amounts', async () => {
+    const { chain } = smokeChain(network);
+    const { db } = await indexChain(chain);
+
+    expect(await db.select().from(feeCollections)).toEqual([
+      expect.objectContaining({
+        token: SMOKE_TOKEN,
+        blockNumber: SMOKE_BLOCKS.collect,
+        creatorMeme: 1993999999999999999n,
+        burnMeme: 5982000000000000000n,
+        creatorQuote: 2996999999999999n,
+        creatorBuybackQuote: 2997000000000000n,
+        protocolQuote: 5994000000000000n,
+      }),
+    ]);
+    // `claim` pays exactly what `collect` credited and nothing was claimed before.
+    expect(await db.select().from(claims)).toEqual([
+      expect.objectContaining({
+        token: SMOKE_TOKEN,
+        payoutWallet: DEPLOYER,
+        blockNumber: SMOKE_BLOCKS.claim,
+        quoteAmount: 2996999999999999n,
+        memeAmount: 1993999999999999999n,
+      }),
     ]);
   });
 

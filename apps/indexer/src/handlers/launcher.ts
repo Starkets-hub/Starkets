@@ -1,15 +1,18 @@
 /**
- * Launcher events: each TokenLaunched adds the token and its launch pool, which also makes the
- * poller follow the token's transfers from then on.
+ * Launcher events. Each TokenLaunched adds the token and its launch pool, which also makes the
+ * poller follow the token's transfers from then on. Fee collections, claims and graduation
+ * milestones are stored as raw rows.
  */
 import { type DecodedEvent, type PoolKey, poolId } from '@starkets/chain';
-import { type DbTx, tokens, transfers, ZERO_FELT } from '@starkets/db';
+import { claims, type DbTx, feeCollections, tokens, transfers, ZERO_FELT } from '@starkets/db';
 import { and, eq, sql } from 'drizzle-orm';
 import type { EventMeta, Handler, RangeEvent } from '../poller.ts';
 import type { Rpc } from '../rpc.ts';
 import type { HandlerDeps } from './deps.ts';
+import { recordGraduationEvent } from './graduation.ts';
 import { type LaunchViews, readLaunchViews } from './launch-views.ts';
 import { ensurePool, launchPoolKey } from './pools.ts';
+import { rawColumns } from './raw.ts';
 
 type TokenLaunched = Extract<DecodedEvent, { kind: 'TokenLaunched' }>;
 
@@ -83,7 +86,36 @@ export function createLauncherHandler(deps: HandlerDeps): Handler {
     },
 
     async handle(tx, ev, meta) {
-      if (ev.kind === 'TokenLaunched') await launched(tx, ev, meta);
+      switch (ev.kind) {
+        case 'TokenLaunched':
+          await launched(tx, ev, meta);
+          return;
+        case 'FeesCollected':
+          await tx
+            .insert(feeCollections)
+            .values({ ...rawColumns(meta), token: ev.token, ...ev.split })
+            .onConflictDoNothing();
+          return;
+        case 'Claimed':
+          await tx
+            .insert(claims)
+            .values({
+              ...rawColumns(meta),
+              token: ev.token,
+              payoutWallet: ev.payoutWallet,
+              quoteAmount: ev.quote,
+              memeAmount: ev.meme,
+            })
+            .onConflictDoNothing();
+          return;
+        case 'GradArmed':
+        case 'GradReset':
+        case 'Graduated':
+          await recordGraduationEvent(tx, ev, meta);
+          return;
+        default:
+          return;
+      }
     },
 
     async rebuild() {
