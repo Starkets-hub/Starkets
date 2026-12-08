@@ -1,0 +1,432 @@
+/**
+ * The event poller: reads ranges of blocks with `starknet_getEvents`, decodes them and hands
+ * every event to the handlers inside one database transaction per range, which also advances
+ * the cursor. A crash mid-range therefore leaves no trace, and a restart replays the range from
+ * the committed cursor: every event is handled exactly once.
+ *
+ * Before each range the stored hash of the cursor block is compared with the chain. On a
+ * mismatch the poller walks back to the fork (see `reorg.ts`), deletes everything above it,
+ * lets each handler rebuild its derived state, and resumes from the fork.
+ *
+ * All network I/O (headers, events, transaction senders) happens before the transaction opens,
+ * so a slow RPC never holds database locks.
+ */
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  type DecodedKind,
+  decodeEvent,
+  type EmittedEvent,
+  type Network,
+  normalizeAddress,
+} from '@starkets/chain';
+import { blocks, type Db, type DbTx, indexerState, tokens } from '@starkets/db';
+import { eq, lt, sql } from 'drizzle-orm';
+import { Lru } from './lru.ts';
+import { deleteAbove, findFork, REORG_WINDOW } from './reorg.ts';
+import {
+  BLOCK_NOT_FOUND,
+  type BlockHeader,
+  type ChainEvent,
+  type Rpc,
+  RpcError,
+  RpcResponseError,
+} from './rpc.ts';
+
+/**
+ * Kinds whose trader is the transaction's `sender_address`, fetched before the range commits.
+ * TradeRouterSwapped carries its trader in the event, so it needs no lookup.
+ */
+export const SENDER_KINDS: ReadonlySet<DecodedKind> = new Set<DecodedKind>(['EkuboSwapped']);
+
+/** Postgres channel that announces each committed range or rollback. */
+export const NOTIFY_CHANNEL = 'starkets_events';
+
+/**
+ * Largest NOTIFY payload sent with a token list. Postgres rejects payloads of 8000 bytes or
+ * more; above this size the payload says "many tokens, refetch" instead (see `notifyPayload`).
+ */
+export const NOTIFY_SAFE_BYTES = 7000;
+
+/** Transaction senders cached across ranges; a hash always names the same sender. */
+export const SENDER_CACHE_SIZE = 10_000;
+
+/** Stored block hashes kept below the cursor; the walk-back needs `REORG_WINDOW` of them. */
+export const BLOCK_RETENTION = 128;
+
+/**
+ * Emitters per `starknet_getEvents` filter. Spec 0.10.1+ accepts a list of addresses (the
+ * Sepolia dRPC endpoint serves 0.10.3 and was checked with 301). Each batch is one paginated
+ * stream, so a range costs at least ceil(addresses / 256) requests: about one extra request
+ * per range for every 256 launched tokens.
+ */
+export const MAX_ADDRESSES_PER_FILTER = 256;
+
+/** Where an event sits on the chain. */
+export interface EventMeta {
+  blockNumber: number;
+  blockHash: string;
+  /** Block timestamp, unix seconds. */
+  blockTimestamp: number;
+  txHash: string;
+  /** Index of the transaction within its block. */
+  txIndex: number;
+  /** Index of the event within its transaction (the raw tables' key with `txHash`). */
+  eventIndex: number;
+  /** The transaction's `sender_address` for `SENDER_KINDS` events; null for every other event. */
+  sender: string | null;
+}
+
+/**
+ * A consumer of decoded events. Every handler sees every decoded event of a range, in chain
+ * order, and ignores the kinds it does not own.
+ */
+export interface Handler {
+  /** Contract addresses whose events this handler needs fetched. Launch tokens are implicit. */
+  addresses(): string[];
+  /**
+   * Applies one event inside the range's transaction. Throwing aborts the whole range, which
+   * is retried from the same cursor, so writes need no idempotency of their own.
+   */
+  handle(tx: DbTx, ev: EmittedEvent, meta: EventMeta): Promise<void>;
+  /**
+   * Called after a reorg, inside the rollback transaction, once raw rows, `tokens` rows and
+   * block hashes above `fromBlock` (the fork block, the last one kept) are deleted. Must
+   * rebuild every derived row so it reflects exactly the raw rows at or below `fromBlock`.
+   */
+  rebuild(tx: DbTx, fromBlock: number): Promise<void>;
+}
+
+export interface PollerOptions {
+  rpc: Rpc;
+  db: Db;
+  network: Network;
+  handlers: readonly Handler[];
+  /** `chunk_size` of each `starknet_getEvents` page. Default 1000. */
+  chunkSize?: number;
+  /** Most blocks per range. Default 2000. */
+  maxRange?: number;
+  maxAddressesPerFilter?: number;
+  /** Unix seconds, for `indexer_state.updated_at`. */
+  now?: () => number;
+}
+
+export interface RunPollerOptions extends PollerOptions {
+  /** Pause after an idle or lagging poll. Default 1000 ms. */
+  pollMs?: number;
+  signal?: AbortSignal;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+export type StepResult =
+  /** Blocks `from`..`to` committed; `events` decoded events handled. */
+  | { kind: 'range'; from: number; to: number; events: number }
+  /** Nothing new up to `head`; head and update time recorded. */
+  | { kind: 'idle'; head: number }
+  /**
+   * The node cannot yet serve a consistent view up to `head` (a load-balanced node behind
+   * the reported head, or blocks that changed while being read). Nothing was written.
+   */
+  | { kind: 'behind'; head: number }
+  /** Rolled back to `fork`, the last block kept. */
+  | { kind: 'reorg'; fork: number };
+
+export interface Poller {
+  /** Runs one poll: an idle check, a range, or a rollback. */
+  step(): Promise<StepResult>;
+}
+
+/**
+ * The NOTIFY payload `{"block":n,"tokens":[...]}`: the committed block and the launch tokens
+ * whose data changed, sorted. `tokens: null` means "many or unknown, refetch": sent after a
+ * rollback, and whenever the list would push the payload past `NOTIFY_SAFE_BYTES`.
+ */
+export function notifyPayload(block: number, touched: Iterable<string> | null): string {
+  if (touched !== null) {
+    const payload = JSON.stringify({ block, tokens: [...new Set(touched)].sort() });
+    if (Buffer.byteLength(payload) <= NOTIFY_SAFE_BYTES) return payload;
+  }
+  return JSON.stringify({ block, tokens: null });
+}
+
+/** Token addresses an event concerns; callers keep the launch tokens among them. */
+function eventTokens(ev: EmittedEvent): string[] {
+  switch (ev.kind) {
+    case 'Transfer':
+      return [ev.emitter];
+    case 'Notified':
+      return [ev.meme];
+    case 'TradeRouterSwapped':
+      return [ev.tokenIn, ev.tokenOut];
+    case 'BuybackBurned':
+      return [ev.token, ev.tokenIn];
+    case 'PoolInitialized':
+    case 'PositionUpdated':
+    case 'EkuboSwapped':
+      return [ev.poolKey.token0, ev.poolKey.token1];
+    default:
+      return 'token' in ev ? [ev.token] : [];
+  }
+}
+
+function byChainPosition(a: ChainEvent, b: ChainEvent): number {
+  return a.blockNumber - b.blockNumber || a.txIndex - b.txIndex || a.eventIndex - b.eventIndex;
+}
+
+interface Decoded {
+  ev: EmittedEvent;
+  raw: ChainEvent;
+}
+
+/** Thrown inside a step when the node's view is inconsistent; the step reports `behind`. */
+class NodeBehind extends Error {}
+
+export function createPoller(opts: PollerOptions): Poller {
+  const { rpc, db, network, handlers } = opts;
+  const chunkSize = opts.chunkSize ?? 1000;
+  const maxRange = opts.maxRange ?? 2000;
+  const maxAddresses = opts.maxAddressesPerFilter ?? MAX_ADDRESSES_PER_FILTER;
+  const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  const senders = new Lru<string, string | null>(SENDER_CACHE_SIZE);
+  // Launch tokens committed so far; the `tokens` table is the durable copy.
+  let launchTokens: Set<string> | null = null;
+
+  async function loadLaunchTokens(): Promise<Set<string>> {
+    const rows = await db.select({ address: tokens.address }).from(tokens);
+    launchTokens = new Set(rows.map((r) => r.address));
+    return launchTokens;
+  }
+
+  async function readCursor(): Promise<{ cursor: number; cursorHash: string | null }> {
+    const [row] = await db
+      .select({ cursor: indexerState.cursorBlock, cursorHash: indexerState.cursorHash })
+      .from(indexerState)
+      .where(eq(indexerState.network, network.name));
+    // Before the first commit, start just below the deployment: nothing earlier can matter.
+    return row ?? { cursor: network.deploymentBlock - 1, cursorHash: null };
+  }
+
+  async function writeCursor(tx: DbTx, cursor: number, cursorHash: string, head: number) {
+    const fields = { cursorBlock: cursor, cursorHash, headBlock: head, updatedAt: now() };
+    await tx
+      .insert(indexerState)
+      .values({ network: network.name, ...fields })
+      .onConflictDoUpdate({ target: indexerState.network, set: fields });
+  }
+
+  /** Records the head on an idle poll, so the API can show lag while nothing commits. */
+  async function writeHead(head: number) {
+    const fields = { headBlock: head, updatedAt: now() };
+    await db
+      .insert(indexerState)
+      .values({
+        network: network.name,
+        cursorBlock: network.deploymentBlock - 1,
+        cursorHash: null,
+        ...fields,
+      })
+      .onConflictDoUpdate({ target: indexerState.network, set: fields });
+  }
+
+  async function notify(tx: DbTx, payload: string) {
+    // Delivered on commit only, so listeners never hear of a range that rolled back.
+    await tx.execute(sql`select pg_notify(${NOTIFY_CHANNEL}, ${payload})`);
+  }
+
+  /** Every event from `addresses` in [from, to], in chain order. */
+  async function fetchEvents(from: number, to: number, addresses: readonly string[]) {
+    const out: ChainEvent[] = [];
+    for (let i = 0; i < addresses.length; i += maxAddresses) {
+      const batch = addresses.slice(i, i + maxAddresses);
+      let token: string | null = null;
+      do {
+        const page = await rpc.getEvents({
+          fromBlock: from,
+          toBlock: to,
+          addresses: batch,
+          chunkSize,
+          ...(token === null ? {} : { continuationToken: token }),
+        });
+        out.push(...page.events);
+        token = page.continuationToken;
+      } while (token !== null);
+    }
+    for (const e of out) {
+      if (e.blockNumber < from || e.blockNumber > to) {
+        throw new RpcResponseError(`event from block ${e.blockNumber} outside [${from}, ${to}]`);
+      }
+    }
+    // Batches are separate streams; the merged order comes from the chain positions alone.
+    return out.sort(byChainPosition);
+  }
+
+  function decodeAll(events: readonly ChainEvent[], known: ReadonlySet<string>): Decoded[] {
+    const ctx = { network, isLaunchToken: (a: string) => known.has(a) };
+    const out: Decoded[] = [];
+    for (const raw of events) {
+      const ev = decodeEvent(
+        { from_address: raw.fromAddress, keys: raw.keys, data: raw.data },
+        ctx,
+      );
+      if (ev !== null) out.push({ ev, raw });
+    }
+    return out;
+  }
+
+  async function rollBack(cursor: number, head: number): Promise<StepResult> {
+    const fork = await findFork(db, rpc, cursor);
+    await db.transaction(async (tx) => {
+      await deleteAbove(tx, fork.number);
+      for (const h of handlers) await h.rebuild(tx, fork.number);
+      await writeCursor(tx, fork.number, fork.hash, head);
+      await notify(tx, notifyPayload(fork.number, null));
+    });
+    await loadLaunchTokens();
+    return { kind: 'reorg', fork: fork.number };
+  }
+
+  async function indexRange(
+    cursor: number,
+    cursorHash: string | null,
+    head: number,
+    known: Set<string>,
+  ): Promise<StepResult> {
+    const from = cursor + 1;
+    const to = Math.min(head, cursor + maxRange);
+    const headers = new Map<number, Promise<BlockHeader>>();
+    const header = (n: number): Promise<BlockHeader> => {
+      let h = headers.get(n);
+      if (h === undefined) {
+        h = rpc.getBlockHeader(n);
+        headers.set(n, h);
+      }
+      return h;
+    };
+
+    // Read `to` before the cursor check and the events: any reorg after this point changes
+    // `to`'s hash, which the next step's cursor check then catches.
+    const toHeader = await header(to);
+    if (cursorHash !== null && (await header(cursor)).hash !== cursorHash) {
+      return rollBack(cursor, head);
+    }
+
+    const handlerAddresses = handlers.flatMap((h) => h.addresses().map(normalizeAddress));
+    const filter = [...new Set([...handlerAddresses, ...known])].sort();
+    let events = await fetchEvents(from, to, filter);
+    let decoded = decodeAll(events, known);
+
+    // A token's first events precede its TokenLaunched in the launch transaction, so a range
+    // with a launch is re-read for the new tokens from the earliest launch block.
+    const launched = new Map<string, number>();
+    for (const { ev, raw } of decoded) {
+      if (ev.kind === 'TokenLaunched' && !known.has(ev.token) && !launched.has(ev.token)) {
+        launched.set(ev.token, raw.blockNumber);
+      }
+    }
+    const withLaunched = new Set([...known, ...launched.keys()]);
+    if (launched.size > 0) {
+      const firstLaunch = Math.min(...launched.values());
+      const extra = await fetchEvents(firstLaunch, to, [...launched.keys()].sort());
+      events = [...events, ...extra].sort(byChainPosition);
+      decoded = decodeAll(events, withLaunched);
+    }
+
+    // Hashes to keep: blocks with events give each event its timestamp; `to` becomes the
+    // cursor; blocks within the reorg window of the head keep the walk-back contiguous.
+    const keep = new Set<number>([to]);
+    for (const { raw } of decoded) keep.add(raw.blockNumber);
+    for (let n = Math.max(from, head - REORG_WINDOW); n <= to; n++) keep.add(n);
+    const stored: BlockHeader[] = [];
+    for (const n of [...keep].sort((a, b) => a - b)) stored.push(await header(n));
+    const byNumber = new Map(stored.map((h) => [h.number, h]));
+    for (const { raw } of decoded) {
+      if (byNumber.get(raw.blockNumber)?.hash !== raw.blockHash) {
+        throw new NodeBehind(`block ${raw.blockNumber} changed while the range was read`);
+      }
+    }
+
+    // Held per range too, so a range with more swap transactions than the cache still has
+    // every sender at commit time.
+    const rangeSenders = new Map<string, string | null>();
+    for (const { ev, raw } of decoded) {
+      if (!SENDER_KINDS.has(ev.kind) || rangeSenders.has(raw.txHash)) continue;
+      let sender = senders.get(raw.txHash);
+      if (sender === undefined) {
+        sender = await rpc.getTransactionSender(raw.txHash);
+        senders.set(raw.txHash, sender);
+      }
+      rangeSenders.set(raw.txHash, sender);
+    }
+
+    const touched = new Set<string>();
+    await db.transaction(async (tx) => {
+      if (stored.length > 0) await tx.insert(blocks).values(stored);
+      for (const { ev, raw } of decoded) {
+        const block = byNumber.get(raw.blockNumber) as BlockHeader;
+        const meta: EventMeta = {
+          blockNumber: raw.blockNumber,
+          blockHash: raw.blockHash,
+          blockTimestamp: block.timestamp,
+          txHash: raw.txHash,
+          txIndex: raw.txIndex,
+          eventIndex: raw.eventIndex,
+          sender: SENDER_KINDS.has(ev.kind) ? (rangeSenders.get(raw.txHash) ?? null) : null,
+        };
+        for (const h of handlers) await h.handle(tx, ev, meta);
+        for (const t of eventTokens(ev)) if (withLaunched.has(t)) touched.add(t);
+      }
+      await writeCursor(tx, to, toHeader.hash, head);
+      // Pruned against the cursor, not the head, so catching up never drops the window.
+      await tx.delete(blocks).where(lt(blocks.number, to - BLOCK_RETENTION));
+      await notify(tx, notifyPayload(to, touched));
+    });
+    for (const t of launched.keys()) known.add(t);
+    return { kind: 'range', from, to, events: decoded.length };
+  }
+
+  return {
+    async step() {
+      const known = launchTokens ?? (await loadLaunchTokens());
+      const head = await rpc.blockNumber();
+      const { cursor, cursorHash } = await readCursor();
+      // A head below the cursor is a lagging node or a chain that got shorter; either way,
+      // wait until the chain passes the cursor, where the hash check settles which it was.
+      if (head < cursor) return { kind: 'behind', head };
+      if (head === cursor) {
+        await writeHead(head);
+        return { kind: 'idle', head };
+      }
+      try {
+        return await indexRange(cursor, cursorHash, head, known);
+      } catch (e) {
+        const notFound = e instanceof RpcError && e.code === BLOCK_NOT_FOUND;
+        if (notFound || e instanceof NodeBehind) return { kind: 'behind', head };
+        throw e;
+      }
+    },
+  };
+}
+
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  delay(ms, undefined, signal === undefined ? {} : { signal });
+
+/**
+ * Polls until `signal` aborts, pausing `pollMs` whenever it has caught up or the node lags.
+ * Any other failure (a JSON-RPC error, a decode error, a reorg deeper than the window) is
+ * thrown: the process should exit and restart from the committed cursor.
+ */
+export async function runPoller(opts: RunPollerOptions): Promise<void> {
+  const { pollMs = 1000, signal, sleep = defaultSleep } = opts;
+  const poller = createPoller(opts);
+  // A function, so each check reads the signal afresh after an await.
+  const aborted = () => signal?.aborted === true;
+  while (!aborted()) {
+    const r = await poller.step();
+    if (r.kind !== 'idle' && r.kind !== 'behind') continue;
+    try {
+      await sleep(pollMs, signal);
+    } catch (e) {
+      if (aborted()) return;
+      throw e;
+    }
+  }
+}
