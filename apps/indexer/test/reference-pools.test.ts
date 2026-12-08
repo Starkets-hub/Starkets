@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { rebuildPools } from '../src/handlers/pools.ts';
 import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { poolQuotes, poolQuoteUsdRay } from '../src/pool-quote.ts';
-import { quoteUsdAt } from '../src/quote-usd-at.ts';
+import { createQuoteUsdAt } from '../src/quote-usd-at.ts';
 import { seedPricingPools } from '../src/reference-pools.ts';
 import { createRpc } from '../src/rpc.ts';
 import { i129, u256 } from './events.ts';
@@ -110,7 +110,7 @@ describe('seedPricingPools', () => {
     const book = new PoolPriceBook(network);
     await book.load(db);
     expect(book.latest(REF_ID)).toBe(SQRT);
-    expect(await quoteUsdAt(strkPool.quote, chain.head, db, network)).toEqual({
+    expect(await createQuoteUsdAt(network)(strkPool.quote, chain.head, db)).toEqual({
       priceRay: poolQuoteUsdRay(strkPool, SQRT),
       stale: true,
     });

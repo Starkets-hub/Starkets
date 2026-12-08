@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { poolQuotes, poolQuoteUsdRay } from '../src/pool-quote.ts';
 import { createQuoteUsd } from '../src/prices.ts';
-import { quoteUsdAt } from '../src/quote-usd-at.ts';
+import { createQuoteUsdAt } from '../src/quote-usd-at.ts';
 import { felt } from './fake-rpc.ts';
 
 const sepolia = NETWORK_CONFIGS.sepolia;
@@ -52,6 +52,7 @@ const strk = asset(network, 'STRK');
 const [strkPool] = poolQuotes(network);
 if (strkPool === undefined) throw new Error('STRK is not pool-priced');
 const usdAt = (sqrt: bigint) => poolQuoteUsdRay(strkPool, sqrt);
+const quoteUsdAt = createQuoteUsdAt(network);
 
 const dbs: ClosableDb[] = [];
 afterEach(async () => {
@@ -104,15 +105,16 @@ async function addSwap(db: ClosableDb, blockNumber: number, txIndex: number, sqr
   });
 }
 
-describe('quoteUsdAt', () => {
+describe('createQuoteUsdAt', () => {
   it('prices USDC at one dollar and a fixed quote at its configured value', async () => {
     const db = await freshDb();
     const plain = loadNetwork('sepolia', {});
-    expect(await quoteUsdAt(asset(plain, 'USDC'), 1, db, plain)).toEqual({
+    const plainUsdAt = createQuoteUsdAt(plain);
+    expect(await plainUsdAt(asset(plain, 'USDC'), 1, db)).toEqual({
       priceRay: RAY,
       stale: false,
     });
-    expect(await quoteUsdAt(asset(plain, 'ETH'), 1, db, plain)).toEqual({
+    expect(await plainUsdAt(asset(plain, 'ETH'), 1, db)).toEqual({
       priceRay: fromDecimalString('1469.27', RAY),
       stale: false,
     });
@@ -126,16 +128,16 @@ describe('quoteUsdAt', () => {
     await addSwap(db, 20, 2, Q128 / 4_000_000n);
     await addSwap(db, 30, 0, Q128 / 3n);
 
-    expect(await quoteUsdAt(strk, 15, db, network)).toEqual({
+    expect(await quoteUsdAt(strk, 15, db)).toEqual({
       priceRay: usdAt(Q128 / 1_000_000n),
       stale: false,
     });
     // Two swaps in block 20: the later transaction's state is the block's.
-    expect(await quoteUsdAt(strk, 20, db, network)).toEqual({
+    expect(await quoteUsdAt(strk, 20, db)).toEqual({
       priceRay: usdAt(Q128 / 2_000_000n),
       stale: false,
     });
-    expect(await quoteUsdAt(strk, 29, db, network)).toEqual({
+    expect(await quoteUsdAt(strk, 29, db)).toEqual({
       priceRay: usdAt(Q128 / 2_000_000n),
       stale: false,
     });
@@ -145,7 +147,7 @@ describe('quoteUsdAt', () => {
     const db = await freshDb();
     // Seeded from the chain at block 5, before any swap was indexed.
     await addPool(db, { sqrtRatio: Q128 / 5_000_000n, tick: -32_000_000n, updatedBlock: 5 });
-    expect(await quoteUsdAt(strk, 9, db, network)).toEqual({
+    expect(await quoteUsdAt(strk, 9, db)).toEqual({
       priceRay: usdAt(Q128 / 5_000_000n),
       stale: true,
     });
@@ -163,18 +165,36 @@ describe('quoteUsdAt', () => {
     });
     await addSwap(db, 12, 0, Q128 / 7_000_000n);
     // Before the first swap: the initial state, stale; before the initialisation: nothing.
-    expect(await quoteUsdAt(strk, 11, db, network)).toEqual({
+    expect(await quoteUsdAt(strk, 11, db)).toEqual({
       priceRay: usdAt(Q128 / 6_000_000n),
       stale: true,
     });
-    expect(await quoteUsdAt(strk, 3, db, network)).toBeNull();
+    expect(await quoteUsdAt(strk, 3, db)).toBeNull();
   });
 
   it('returns null when nothing is known about the pool', async () => {
     const db = await freshDb();
-    expect(await quoteUsdAt(strk, 100, db, network)).toBeNull();
+    expect(await quoteUsdAt(strk, 100, db)).toBeNull();
     await addPool(db);
-    expect(await quoteUsdAt(strk, 100, db, network)).toBeNull();
+    expect(await quoteUsdAt(strk, 100, db)).toBeNull();
+  });
+
+  it('rejects a misconfigured pool when it is built, not when it is asked', () => {
+    // ETH priced against STRK, itself pool-priced: no static USD price to anchor it.
+    const ETH = '0x049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
+    const chained = resolveNetwork(
+      {
+        ...sepolia,
+        quotes: sepolia.quotes.map((q): QuoteConfig => {
+          if (q.symbol === 'STRK') return { ...q, usd: { source: 'pool', poolKey: REF_KEY } };
+          if (q.symbol !== 'ETH') return q;
+          const key = { ...REF_KEY, token0: ETH, token1: STRK };
+          return { ...q, usd: { source: 'pool', poolKey: key } };
+        }),
+      },
+      {},
+    );
+    expect(() => createQuoteUsdAt(chained)).toThrow(/ETH.*STRK/);
   });
 
   it('agrees with the handlers’ source on the same stored state', async () => {
@@ -183,7 +203,7 @@ describe('quoteUsdAt', () => {
     await addSwap(db, 50, 1, Q128 / 9_000_000n);
     const book = new PoolPriceBook(network);
     await book.load(db);
-    const answer = await quoteUsdAt(strk, 50, db, network);
+    const answer = await quoteUsdAt(strk, 50, db);
     expect(answer?.priceRay).toBe(createQuoteUsd(network, book)(STRK, 51));
   });
 });
