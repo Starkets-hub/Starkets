@@ -121,6 +121,9 @@ export type PointsKind = (typeof POINTS_KINDS)[number];
 // Constraint helpers
 // ---------------------------------------------------------------------------------------
 
+/** The zero address in normalised form. */
+export const ZERO_FELT = `0x${'0'.repeat(64)}`;
+
 /** CHECK that each column holds a normalised felt (or NULL, for nullable columns). */
 function hex(table: string, ...cols: AnyPgColumn[]) {
   return cols.map((c) => check(`${table}_${c.name}_hex`, sql`${c} ~ '^0x[0-9a-f]{64}$'`));
@@ -272,6 +275,8 @@ export const tokens = pgTable(
     index('tokens_creator_idx').on(t.creator),
     // Markets `new` sort, keyset-paginated on (launched_at, address).
     index('tokens_launched_at_idx').on(t.launchedAt, t.address),
+    // Reorg rollback: `DELETE FROM tokens WHERE launch_block > $fork`.
+    index('tokens_launch_block_idx').on(t.launchBlock),
     // Markets `graduated` filter, newest first; most tokens never graduate.
     index('tokens_graduated_at_idx').on(t.graduatedAt).where(sql`${t.graduatedAt} is not null`),
     ...hex('tokens', t.address, t.creator, t.quote, t.payoutWallet, t.poolId),
@@ -343,7 +348,9 @@ export const swaps = pgTable(
     index('swaps_token_idx').on(t.token, t.blockNumber, t.txIndex, t.eventIndex),
     // Latest swap of a pool at or before a block or time (quote USD prices, LP samples, rebuilds).
     index('swaps_pool_idx').on(t.poolId, t.blockNumber, t.txIndex, t.eventIndex),
-    // Time windows across all tokens: 24 h volume and trending sorts, hourly Points epochs.
+    // Short time windows across all tokens: hourly Points epochs, and the still-open hour that
+    // 24 h volume and trending add on top of the closed 1h `usd` candles (see `candles`). Full
+    // 24 h aggregates over raw swaps are not an intended access path.
     index('swaps_ts_idx').on(t.ts),
     oneOf('swaps', t.side, SWAP_SIDES),
     ...hex('swaps', t.poolId, t.token, t.trader),
@@ -368,7 +375,12 @@ export const transfers = pgTable(
   ],
 );
 
-/** Derived from `transfers`. 0x0 is never an account: burns go to `tokens.burned`. */
+/**
+ * Derived from `transfers` by signed delta upserts, so a row whose balance returns to zero is
+ * kept at `amount = 0`. Holder lists and holder counts must filter `amount > 0` (which also lets
+ * them use the partial `balances_token_amount_idx`). Mints and burns never write a 0x0 row: the
+ * zero address is excluded by CHECK, and burns go to `tokens.burned`.
+ */
 export const balances = pgTable(
   'balances',
   {
@@ -378,12 +390,13 @@ export const balances = pgTable(
   },
   (t) => [
     primaryKey({ name: 'balances_pkey', columns: [t.token, t.account] }),
-    // Holders of a token by amount, largest first.
-    index('balances_token_amount_idx').on(t.token, t.amount.desc()),
+    // Holders of a token by amount, largest first; partial, so zeroed rows cost nothing.
+    index('balances_token_amount_idx').on(t.token, t.amount.desc()).where(sql`${t.amount} > 0`),
     // Holdings of an account.
     index('balances_account_idx').on(t.account),
     ...hex('balances', t.token, t.account),
     nonNegative('balances', t.amount),
+    check('balances_account_nonzero', sql`${t.account} <> ${sql.raw(`'${ZERO_FELT}'`)}`),
   ],
 );
 
@@ -392,7 +405,12 @@ export const balances = pgTable(
  * `price_quote_ray` (currency `quote`) or `price_usd_ray` (`usd`). `volume_ray` is the bucket's
  * volume in whole units of that currency, RAY-scaled: Σ `volume_usd_ray` for `usd`, and
  * Σ `quote_amount × 10^(27 − quote decimals)` for `quote` (exact for decimals ≤ 27).
- * The primary key serves the chart range query `(token, currency, interval, bucket_start)`.
+ *
+ * Access paths:
+ * - The primary key serves the chart range query `(token, currency, interval, bucket_start)`.
+ * - Markets 24 h volume and trending read the closed 1h `usd` candles of the window (at most
+ *   24 rows per token) through `candles_window_idx`, and add the still-open hour from `swaps`
+ *   (`swaps_ts_idx`).
  */
 export const candles = pgTable(
   'candles',
@@ -413,6 +431,8 @@ export const candles = pgTable(
       name: 'candles_pkey',
       columns: [t.token, t.currency, t.interval, t.bucketStart],
     }),
+    // All tokens' buckets of one interval and currency in a time window (24 h volume, trending).
+    index('candles_window_idx').on(t.interval, t.currency, t.bucketStart),
     oneOf('candles', t.currency, CANDLE_CURRENCIES),
     oneOf('candles', t.interval, CANDLE_INTERVALS),
     ...hex('candles', t.token),

@@ -8,6 +8,13 @@
       "when": 1796707839015,
       "tag": "0000_indexer_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796708238478,
+      "tag": "0001_holders_and_window_indexes",
+      "breakpoints": true
     }
   ]
 }
