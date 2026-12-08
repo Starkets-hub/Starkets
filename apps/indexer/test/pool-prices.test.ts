@@ -19,8 +19,9 @@ import { createPoller, type Handler } from '../src/poller.ts';
 import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { poolQuotes, poolQuoteUsdRay } from '../src/pool-quote.ts';
 import { createQuoteUsd, UnpricedQuoteError } from '../src/prices.ts';
+import { seedPricingPools } from '../src/reference-pools.ts';
 import { createRpc } from '../src/rpc.ts';
-import { ekuboSwapped, poolInitialized, tokenLaunched } from './events.ts';
+import { ekuboSwapped, i129, poolInitialized, tokenLaunched, u256 } from './events.ts';
 import { FakeChain, type TxInput } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
 import { LaunchViews, poolFee } from './launches.ts';
@@ -138,7 +139,12 @@ async function startIndexer(
   chain: FakeChain,
   maxRange = 2000,
   extra: Handler[] = [],
+  seedAt: number | null = null,
 ) {
+  if (seedAt !== null) {
+    const rpc = createRpc('http://rpc.test', { fetch: chain.fetch, sleep: async () => {} });
+    await seedPricingPools(db, rpc, network, seedAt);
+  }
   const book = new PoolPriceBook(network);
   await book.load(db);
   const quoteUsdRay = createQuoteUsd(network, book);
@@ -213,6 +219,61 @@ describe('pool-priced quotes in the handlers', () => {
     forked.addBlock(launchSwap(4n));
     forked.addEmptyBlocks(2);
     expect(await dumpTables(db)).toEqual(await dumpTables(await indexed(forked)));
+  });
+
+  describe('a reference pool initialised before indexing', () => {
+    // Ekubo Core reports this state for the reference pool at every block: $0.08 per STRK.
+    const S0 = Q128 / 3_535_534n;
+
+    /** The launch, then reference swap S2 at seed + 5 and a launch swap after it. */
+    function seededChain(): FakeChain {
+      const chain = new FakeChain(network.deploymentBlock - 1);
+      chain.onCall(network.ekubo.core, 'get_pool_price', () => [
+        ...u256(S0),
+        ...i129(-30_000_000n),
+      ]);
+      new LaunchViews(chain, network).add({
+        spec: LAUNCH,
+        name: 'Meme',
+        symbol: 'MEME',
+        metadataUri: '',
+        payoutWallet: DEPLOYER,
+        poolKey: LAUNCH_KEY,
+        bounds: { lower: 0n, upper: 88722000n },
+      });
+      chain.addBlock({
+        events: [poolInitialized(network, LAUNCH_KEY, 0n, Q128), tokenLaunched(network, LAUNCH)],
+      });
+      chain.addEmptyBlocks(3);
+      chain.addBlock(refSwap(S2));
+      chain.addBlock(launchSwap(1n));
+      return chain;
+    }
+    /** `chain` forked at seed + 2, with a launch swap at seed + 3, outgrowing the old head. */
+    function refork(chain: FakeChain, seed: number): FakeChain {
+      chain.fork(seed + 2);
+      chain.addBlock(launchSwap(4n));
+      chain.addEmptyBlocks(4);
+      return chain;
+    }
+
+    it('keeps the seed when a reorg drops the first swap after it', async () => {
+      const chain = seededChain();
+      const seed = network.deploymentBlock - 1;
+      const db = await freshDb();
+      // One block per range, so S2 is committed in the book before the reorg drops it.
+      const poller = await startIndexer(db, chain, 1, [], seed);
+      await indexToHead(poller);
+      expect(await launchPricesUsd(db)).toEqual(new Map([[1n, memeUsd(S2)]]));
+
+      refork(chain, seed);
+      await indexToHead(poller);
+      expect(await launchPricesUsd(db)).toEqual(new Map([[4n, memeUsd(S0)]]));
+
+      const straight = await freshDb();
+      await indexToHead(await startIndexer(straight, refork(seededChain(), seed), 2000, [], seed));
+      expect(await dumpTables(db)).toEqual(await dumpTables(straight));
+    });
   });
 
   it('forgets the reference swaps of a failed attempt when the range is retried', async () => {

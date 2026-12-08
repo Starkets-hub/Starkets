@@ -300,7 +300,10 @@ export const pools = pgTable(
     tickSpacing: tick('tick_spacing').notNull(),
     extension: text('extension').notNull(),
     kind: text('kind', { enum: POOL_KINDS }).notNull(),
-    /** From PoolInitialized; NULL for configured pools initialised before indexing began. */
+    /**
+     * From PoolInitialized, or for a pricing pool initialised before indexing began, from its
+     * startup seed at the indexed cursor; NULL for any other pool initialised before indexing.
+     */
     initialSqrtRatio: numeric78('initial_sqrt_ratio'),
     initialTick: tick('initial_tick'),
     createdBlock: int8('created_block'),

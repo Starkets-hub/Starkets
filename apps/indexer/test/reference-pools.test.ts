@@ -47,7 +47,6 @@ if (strkPool === undefined) throw new Error('STRK is not pool-priced');
 
 const SQRT = 2n ** 128n / 4_000_000n;
 const TICK = -30_403_000n;
-const LIQUIDITY = 123_456_789_000_000_000_000n;
 const KEY_FELTS = [STRK, USDC, felt(REF_KEY.fee), felt(1000), ZERO_FELT];
 
 const dbs: ClosableDb[] = [];
@@ -66,10 +65,6 @@ function chainServing(sqrt: bigint) {
     asked.push({ entrypoint: 'get_pool_price', calldata: calldata.map(asFelt), block });
     return [...u256(sqrt), ...i129(sqrt === 0n ? 0n : TICK)];
   });
-  chain.onCall(network.ekubo.core, 'get_pool_liquidity', (calldata, block) => {
-    asked.push({ entrypoint: 'get_pool_liquidity', calldata: calldata.map(asFelt), block });
-    return [felt(sqrt === 0n ? 0n : LIQUIDITY)];
-  });
   const rpc = createRpc('http://rpc.test', { fetch: chain.fetch, sleep: async () => {} });
   return { chain, rpc, asked };
 }
@@ -84,27 +79,26 @@ const poolRow = async (db: ClosableDb) =>
   (await db.select().from(pools).where(eq(pools.poolId, REF_ID)))[0];
 
 describe('seedPricingPools', () => {
-  it('stores the current price, tick and liquidity of a pool with no state', async () => {
+  it('records the current price of a pool with no state as its initialisation', async () => {
     const { chain, rpc, asked } = chainServing(SQRT);
     const db = await freshDb();
     const at = chain.head - 1;
 
     expect(await seedPricingPools(db, rpc, network, at)).toEqual([REF_ID]);
-    expect(asked).toEqual([
-      { entrypoint: 'get_pool_price', calldata: KEY_FELTS, block: at },
-      { entrypoint: 'get_pool_liquidity', calldata: KEY_FELTS, block: at },
-    ]);
+    expect(asked).toEqual([{ entrypoint: 'get_pool_price', calldata: KEY_FELTS, block: at }]);
     expect(await poolRow(db)).toMatchObject({
       kind: 'reference',
       token0: STRK,
       token1: USDC,
       sqrtRatio: SQRT,
       tick: TICK,
-      liquidity: LIQUIDITY,
+      // Only a swap reports active liquidity, as after a PoolInitialized.
+      liquidity: null,
       updatedBlock: at,
-      // Not seen initialised: the seed is the only state, and no swap backs it yet.
-      initialSqrtRatio: null,
-      createdBlock: null,
+      // Recorded as an initialisation at the seed block, so rollbacks keep it like one.
+      initialSqrtRatio: SQRT,
+      initialTick: TICK,
+      createdBlock: at,
     });
   });
 
