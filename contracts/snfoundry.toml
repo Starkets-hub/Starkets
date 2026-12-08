@@ -2,6 +2,7 @@
 # The deployer account lives in sncast's default accounts file (no path is set here).
 [sncast.sepolia]
 account = "starkets-deployer"
-# Public Starknet Sepolia endpoint, no API key.
-url = "https://starknet-sepolia-rpc.publicnode.com"
+# Public Starknet Sepolia endpoint, no API key. It must accept the Sierra version scarb
+# emits; publicnode rejected Sierra 1.10.0 at declare time (2026-12-08).
+url = "https://starknet-sepolia.drpc.org"
 wait-params = { timeout = 300, retry-interval = 5 }
