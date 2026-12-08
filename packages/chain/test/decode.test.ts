@@ -311,16 +311,18 @@ describe('decodeEvent dispatch', () => {
   it('throws DecodeError on a truncated Ekubo Swapped (20 felts)', () => {
     const truncated = { ...swap, data: swap.data.slice(0, 20) };
     expect(() => decodeEvent(truncated, ctx)).toThrow(DecodeError);
-    try {
-      decodeEvent(truncated, ctx);
-    } catch (e) {
-      expect(e).toMatchObject({ kind: 'EkuboSwapped', section: 'data', expected: 21, actual: 20 });
-    }
+    expect(() => decodeEvent(truncated, ctx)).toThrow(
+      expect.objectContaining({ kind: 'EkuboSwapped', section: 'data', expected: 21, actual: 20 }),
+    );
   });
 
   it('throws DecodeError on leftover felts and on extra keys', () => {
-    expect(() => decodeEvent({ ...swap, data: [...swap.data, '0x0'] }, ctx)).toThrow(DecodeError);
-    expect(() => decodeEvent({ ...swap, keys: [...swap.keys, '0x0'] }, ctx)).toThrow(DecodeError);
+    expect(() => decodeEvent({ ...swap, data: [...swap.data, '0x0'] }, ctx)).toThrow(
+      expect.objectContaining({ kind: 'EkuboSwapped', section: 'data', expected: 21, actual: 22 }),
+    );
+    expect(() => decodeEvent({ ...swap, keys: [...swap.keys, '0x0'] }, ctx)).toThrow(
+      expect.objectContaining({ kind: 'EkuboSwapped', section: 'keys', expected: 0, actual: 1 }),
+    );
   });
 
   it('returns null for an unrelated selector', () => {
