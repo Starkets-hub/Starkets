@@ -10,11 +10,11 @@ import {
   type MarketSort,
   marketPage,
 } from '@starkets/db/queries';
-import { type ApiContext, isStockPaired, nowSec } from '../context.ts';
+import { type ApiContext, nowSec } from '../context.ts';
 import { decodeCursor, encodeCursor, KEY, type KeyPart } from '../cursor.ts';
 import { ApiError } from '../errors.ts';
 import { geoOf } from '../geo.ts';
-import { read } from '../read.ts';
+import { isStockPaired, read } from '../read.ts';
 import { router } from '../router.ts';
 import {
   cursorQuery,
@@ -72,24 +72,19 @@ const route = createRoute({
 });
 
 /**
- * Quote tokens a pair and a list keep (null keeps all), and those they leave out. With the stock
- * tier closed, stock-paired markets are left out inside the query, never after it: a page is
- * then as full as the list allows, and its cursor never steps past a market a later page needs.
+ * Quote tokens a pair and a list keep (null keeps all), and those they leave out, from the
+ * request's stock quotes. With the stock tier closed, every stock quote is left out inside the
+ * query, never after it: a page is then as full as the list allows, and its cursor never steps
+ * past a market a later page needs; `pair=stocks` and `filter=stock` come out empty.
  */
 function quotesFor(
   ctx: ApiContext,
   pair: Pair,
   sort: MarketSort,
+  stockQuotes: ReadonlySet<string>,
   stocksAllowed: boolean,
 ): Pick<MarketPageQuery, 'quotes' | 'excludeQuotes'> {
-  const quotes = listedQuotes(ctx, pair, sort);
-  if (stocksAllowed) return { quotes };
-  if (quotes === null) return { quotes, excludeQuotes: ctx.stockQuotes };
-  return { quotes: quotes.filter((q) => !isStockPaired(ctx, q)) };
-}
-
-function listedQuotes(ctx: ApiContext, pair: Pair, sort: MarketSort): readonly string[] | null {
-  const stocks = ctx.stockQuotes;
+  const stocks = [...stockQuotes];
   let quotes: readonly string[] | null;
   if (pair === 'all') quotes = null;
   else if (pair === 'stocks') quotes = stocks;
@@ -97,8 +92,10 @@ function listedQuotes(ctx: ApiContext, pair: Pair, sort: MarketSort): readonly s
     quotes = ctx.network.quotes
       .filter((q) => q.kind === 'crypto' && q.symbol === pair)
       .map((q) => q.address);
-  if (sort !== 'stock') return quotes;
-  return quotes === null ? stocks : quotes.filter((q) => stocks.includes(q));
+  if (sort === 'stock') {
+    quotes = quotes === null ? stocks : quotes.filter((q) => isStockPaired(stockQuotes, q));
+  }
+  return stocksAllowed ? { quotes } : { quotes, excludeQuotes: stocks };
 }
 
 /** How long a `top` or `trending` walk may page from its first page's ranking time. */
@@ -153,10 +150,11 @@ export function marketsRoutes(ctx: ApiContext) {
     const after = cursor === undefined ? null : decodeAfter(cursor, filter, now);
     // `top` and `trending` rank, and show 24 h figures, as of the walk's first page.
     const rankedAt = after?.snapshot ?? now;
+    const stocksAllowed = geoOf(c).stocks;
     const body = await read(ctx, async (scope) => {
       const rows = await marketPage(scope.tx, {
         sort: filter,
-        ...quotesFor(ctx, pair, filter, geoOf(c).stocks),
+        ...quotesFor(ctx, pair, filter, await scope.stockQuotes(), stocksAllowed),
         after: after === null ? null : after.key,
         limit: limit + 1,
         nowSec: rankedAt,

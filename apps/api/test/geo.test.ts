@@ -4,6 +4,7 @@
  * get 451 on stocks and stock-paired tokens and lists without stock-paired markets. Every
  * answer depends on the region, so none may be cached across visitors.
  */
+import { NETWORK_CONFIGS, resolveNetwork } from '@starkets/chain';
 import { createTestDb, feeCollections, pointsLedger } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
 import { parseGeoPolicy } from '../src/config.ts';
@@ -11,6 +12,7 @@ import { geoTier } from '../src/geo.ts';
 import { buildOpenApiDocument } from '../src/openapi.ts';
 import {
   addBalance,
+  addQuoteConfig,
   addSwap,
   addToken,
   appFor,
@@ -293,6 +295,110 @@ describe('stock tier', () => {
     expect(token.body.data).toHaveProperty('stock.ticker', 'AAPL');
     for (const path of [...tokenPaths(PAIRED), '/v1/stocks', '/v1/stocks/AAPL/lp-leaderboard']) {
       expect([path, (await get(app, path, sg)).status]).toEqual([path, 200]);
+    }
+  });
+});
+
+describe('stock quotes the QuoteRegistry marked', () => {
+  // As on Sepolia today: no stock is enrolled in the network config, so only the QuoteRegistry
+  // events say which quotes are stocks.
+  const bare = resolveNetwork(NETWORK_CONFIGS.sepolia, {});
+  const LISTED = felt(0x5701);
+  const DISABLED = felt(0x5702);
+  const RECONFIGURED = felt(0x5703);
+  const CRYPTO_QUOTE = felt(0x5704);
+  const ON_LISTED = meme(11);
+  const ON_DISABLED = meme(12);
+  const ON_RECONFIGURED = meme(13);
+  const ON_CRYPTO = meme(14);
+
+  async function registry() {
+    const db = await freshDb();
+    await addQuoteConfig(db, LISTED, { event: 'executed', isStock: true, enabled: true, block: 1 });
+    // Disabled later, by the switch: still a stock.
+    await addQuoteConfig(db, DISABLED, {
+      event: 'executed',
+      isStock: true,
+      enabled: true,
+      block: 2,
+    });
+    await addQuoteConfig(db, DISABLED, { event: 'enabled', enabled: false, block: 3 });
+    // Re-executed later as a crypto quote: once a stock, always a stock.
+    await addQuoteConfig(db, RECONFIGURED, {
+      event: 'executed',
+      isStock: true,
+      enabled: true,
+      block: 4,
+    });
+    await addQuoteConfig(db, RECONFIGURED, {
+      event: 'executed',
+      isStock: false,
+      enabled: true,
+      block: 5,
+    });
+    await addQuoteConfig(db, CRYPTO_QUOTE, {
+      event: 'executed',
+      isStock: false,
+      enabled: true,
+      block: 6,
+    });
+    for (const [token, quote, at] of [
+      [ON_LISTED, LISTED, NOW - 40],
+      [ON_DISABLED, DISABLED, NOW - 30],
+      [ON_RECONFIGURED, RECONFIGURED, NOW - 20],
+      [ON_CRYPTO, CRYPTO_QUOTE, NOW - 10],
+    ] as const) {
+      await addToken(db, { address: token, quote, launchedAt: at, creator: ME, payoutWallet: ME });
+      await addBalance(db, token, ME, 10n ** 18n);
+    }
+    return appFor(db, { network: bare });
+  }
+
+  const PAIRED_ONLY_ON_CHAIN = [ON_LISTED, ON_DISABLED, ON_RECONFIGURED];
+
+  it('closes tokens on a quote any executed config marked as a stock', async () => {
+    const app = await registry();
+    expect(bare.stocks).toEqual([]);
+    for (const headers of [from('US'), from('DE'), NO_HEADER]) {
+      for (const token of PAIRED_ONLY_ON_CHAIN) {
+        for (const path of tokenPaths(token)) {
+          const { status, body } = await get(app, path, headers);
+          expect({ path, status, body }).toEqual({ path, status: 451, body: STOCKS_UNAVAILABLE });
+        }
+      }
+      for (const path of tokenPaths(ON_CRYPTO)) {
+        expect([path, (await get(app, path, headers)).status]).toEqual([path, 200]);
+      }
+      for (const list of ['new', 'stock']) {
+        const { body } = await get(app, `/v1/markets?filter=${list}`, headers);
+        expect([list, tokensOf(body)]).toEqual([list, list === 'new' ? [ON_CRYPTO] : []]);
+      }
+      expect(tokensOf((await get(app, '/v1/markets?pair=stocks', headers)).body)).toEqual([]);
+      const account = (await get(app, `/v1/accounts/${ME}`, headers)).body.data as {
+        holdings: Item[];
+        created: Item[];
+      };
+      expect(account.holdings.map((h) => h.token)).toEqual([ON_CRYPTO]);
+      expect(account.created.map((c) => c.token)).toEqual([ON_CRYPTO]);
+    }
+  });
+
+  it('lists them as stock-paired where stocks are open', async () => {
+    const app = await registry();
+    const sg = from('SG');
+    const stock = await get(app, '/v1/markets?filter=stock', sg);
+    expect(tokensOf(stock.body)).toEqual([ON_RECONFIGURED, ON_DISABLED, ON_LISTED]);
+    expect(tokensOf((await get(app, '/v1/markets?pair=stocks', sg)).body)).toEqual([
+      ON_RECONFIGURED,
+      ON_DISABLED,
+      ON_LISTED,
+    ]);
+    expect(tokensOf((await get(app, '/v1/markets', sg)).body)).toEqual([
+      ON_CRYPTO,
+      ...[ON_RECONFIGURED, ON_DISABLED, ON_LISTED],
+    ]);
+    for (const token of [...PAIRED_ONLY_ON_CHAIN, ON_CRYPTO]) {
+      expect([token, (await get(app, `/v1/tokens/${token}`, sg)).status]).toEqual([token, 200]);
     }
   });
 });

@@ -6,7 +6,7 @@
  */
 import type { QuoteAsset } from '@starkets/chain';
 import type { DbTx } from '@starkets/db';
-import { type IndexerProgress, indexerProgress } from '@starkets/db/queries';
+import { type IndexerProgress, indexerProgress, stockQuoteTokens } from '@starkets/db/queries';
 import { sql } from 'drizzle-orm';
 import { type ApiContext, nowSec } from './context.ts';
 import { ApiError, databaseUnavailable, notIndexed, toApiError } from './errors.ts';
@@ -27,7 +27,21 @@ export interface ReadScope {
    */
   quoteUsd(quote: string): Promise<bigint | null>;
   quote(address: string): QuoteAsset | undefined;
+  /**
+   * The stock quotes as of this snapshot: the enrolled stocks of the network config, and every
+   * quote an executed QuoteRegistry config ever marked as a stock (a stock quote can go live
+   * on-chain before any config release names it). Read once per request, never cached across
+   * requests.
+   */
+  stockQuotes(): Promise<ReadonlySet<string>>;
 }
+
+/**
+ * Whether a token quoted in `quote` is stock-paired, against a request's `stockQuotes()`: the
+ * one definition behind `pair=stocks`, `filter=stock` and the stock tier of the geo edge.
+ */
+export const isStockPaired = (stockQuotes: ReadonlySet<string>, quote: string): boolean =>
+  stockQuotes.has(quote);
 
 export function metaOf(ctx: ApiContext, progress: IndexerProgress): Meta {
   return {
@@ -83,12 +97,20 @@ function transaction<T>(
         }
         return price;
       };
+      let stocks: Promise<ReadonlySet<string>> | undefined;
+      const stockQuotes = () => {
+        stocks ??= stockQuoteTokens(tx).then(
+          (onChain) => new Set([...ctx.network.stocks.map((s) => s.address), ...onChain]),
+        );
+        return stocks;
+      };
       return fn({
         tx,
         progress,
         meta: metaOf(ctx, progress),
         quoteUsd,
         quote: (address) => ctx.quotes.get(address),
+        stockQuotes,
       });
     },
     // Repeatable read: every statement of the request sees the snapshot of its first, so no

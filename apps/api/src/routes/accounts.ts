@@ -60,8 +60,9 @@ export function accountsRoutes(ctx: ApiContext) {
   return router().openapi(route, async (c) => {
     const account = normalizeAddress(c.req.valid('param').address);
     const now = nowSec(ctx);
-    const lists = geoOf(c).stocks ? {} : { excludeQuotes: ctx.stockQuotes };
+    const stocksAllowed = geoOf(c).stocks;
     const body = await read(ctx, async (scope) => {
+      const lists = stocksAllowed ? {} : { excludeQuotes: [...(await scope.stockQuotes())] };
       const held = await holdings(scope.tx, account, ACCOUNT_LIST_LIMIT, lists);
       const rows = new Map(
         (

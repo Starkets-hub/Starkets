@@ -356,6 +356,32 @@ export async function addEntryPool(db: Db, sqrtRatio: bigint, enabled: boolean):
   });
 }
 
+/** A QuoteRegistry event for `token`: an executed config, or the enable switch alone. */
+export async function addQuoteConfig(
+  db: Db,
+  token: string,
+  c:
+    | { event: 'executed'; isStock: boolean; enabled: boolean; block: number }
+    | {
+        event: 'enabled';
+        enabled: boolean;
+        block: number;
+      },
+): Promise<void> {
+  await db.insert(quoteConfigs).values({
+    txHash: nextTx(),
+    eventIndex: 0,
+    txIndex: 0,
+    blockNumber: c.block,
+    ts: NOW - 30 * DAY + c.block,
+    token,
+    event: c.event,
+    startTick: c.event === 'executed' ? 0n : null,
+    isStock: c.event === 'executed' ? c.isStock : null,
+    enabled: c.enabled,
+  });
+}
+
 /** A minted position in the entry pool holding `liquidity` over `[lower, upper)`. */
 export async function addPosition(
   db: Db,
