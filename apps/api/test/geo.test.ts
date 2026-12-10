@@ -179,6 +179,36 @@ describe('site tier', () => {
     expect(await post.json()).toEqual(REGION_UNAVAILABLE);
     expect((await get(app, '/v1/geo', from('IR'))).status).toBe(200);
   });
+
+  it('exempts only GET of the exact geo path, whatever the method or spelling', async () => {
+    const app = appFor(await seeded());
+    const cases: [string, string][] = [
+      ['HEAD', '/v1/geo'],
+      ['HEAD', '/v1/markets'],
+      ['OPTIONS', '/v1/geo'],
+      ['OPTIONS', '/v1/markets'],
+      ['GET', '/v1//geo'],
+      ['GET', '/V1/GEO'],
+      ['GET', '/v1/geox'],
+      ['GET', '/v1/geo/x'],
+    ];
+    for (const [method, path] of cases) {
+      const res = await app.request(path, { method, headers: from('IR') });
+      expect({ method, path, status: res.status }).toEqual({ method, path, status: 451 });
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+    }
+    // A percent-encoded spelling is the same path, to the edge and to the router alike.
+    const encoded = await get(app, '/v1/%67eo', from('IR'));
+    expect({ status: encoded.status, body: encoded.body }).toEqual({
+      status: 200,
+      body: { data: { country: 'IR', site_allowed: false, stocks_allowed: false } },
+    });
+    const encodedRoute = await get(app, '/v1/%6Darkets', from('IR'));
+    expect({ status: encodedRoute.status, body: encodedRoute.body }).toEqual({
+      status: 451,
+      body: REGION_UNAVAILABLE,
+    });
+  });
 });
 
 describe('stock tier', () => {
@@ -232,6 +262,23 @@ describe('stock tier', () => {
       }
     });
   }
+
+  it('closes a stock-paired token whatever the spelling of its address', async () => {
+    const app = appFor(await seeded());
+    const digits = PAIRED.slice(2);
+    for (const spelling of [
+      `0x${digits.toUpperCase()}`,
+      `0x${BigInt(PAIRED).toString(16)}`,
+      `0x${BigInt(PAIRED).toString(16).toUpperCase()}`,
+      `0x${BigInt(PAIRED).toString(16).replace('ff', 'Ff')}`,
+    ]) {
+      expect(spelling).not.toBe(PAIRED);
+      for (const path of tokenPaths(spelling)) {
+        const { status, body } = await get(app, path, from('US'));
+        expect({ path, status, body }).toEqual({ path, status: 451, body: STOCKS_UNAVAILABLE });
+      }
+    }
+  });
 
   it('keeps 404 for an unknown token and an unknown route', async () => {
     const app = appFor(await seeded());
@@ -481,6 +528,9 @@ describe('cache safety', () => {
   it('marks every answer private and varying by country, errors and 451s included', async () => {
     const app = appFor(await seeded());
     const untrusting = appFor(await seeded(), { geo: parseGeoPolicy({}) });
+    const closedDb = await createTestDb();
+    await closedDb.close();
+    const unreachable = appFor(closedDb);
     const cases: [typeof app, string, Record<string, string>, number][] = [
       [app, '/v1/geo', from('SG'), 200],
       [app, '/v1/geo', from('IR'), 200],
@@ -499,6 +549,8 @@ describe('cache safety', () => {
       [app, '/v1/nothing-here', from('SG'), 404],
       [app, '/v1/markets?filter=hot', from('SG'), 400],
       [untrusting, '/v1/markets', from('SG'), 200],
+      [unreachable, '/v1/markets', from('SG'), 503],
+      [unreachable, `/v1/tokens/${PAIRED}`, from('US'), 503],
     ];
     for (const [target, path, headers, expected] of cases) {
       const { status, headers: got } = await get(target, path, headers);
