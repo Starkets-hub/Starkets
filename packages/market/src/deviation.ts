@@ -9,16 +9,23 @@ export const DEVIATION_WARN_PCT = 5;
 const PCT_SCALE = 1_000_000n;
 
 /**
- * `(pool − reference) / reference × 100`, truncated towards zero at six decimal places. The
- * difference and the scaling are exact bigint arithmetic on the RAY values, so huge and tiny
- * prices lose nothing; only the final quotient becomes a `number`, which is display-only.
- * Null when the reference is not positive: there is nothing to deviate from, and a display path
- * should show no figure rather than fail.
+ * `(pool - reference) / reference * 100` in millionths of a percentage point, truncated
+ * towards zero: exact bigint arithmetic on the RAY values, so huge and tiny prices lose
+ * nothing. Null when the reference is not positive: there is nothing to deviate from, and a
+ * display path should show no figure rather than fail.
+ */
+export function deviationMicroPct(poolPriceRay: bigint, referenceRay: bigint): bigint | null {
+  if (referenceRay <= 0n) return null;
+  return ((poolPriceRay - referenceRay) * 100n * PCT_SCALE) / referenceRay;
+}
+
+/**
+ * `deviationMicroPct` as a percentage `number`, which is display-only: only the final quotient
+ * leaves bigint arithmetic.
  */
 export function deviationPct(poolPriceRay: bigint, referenceRay: bigint): number | null {
-  if (referenceRay <= 0n) return null;
-  const scaled = ((poolPriceRay - referenceRay) * 100n * PCT_SCALE) / referenceRay;
-  return Number(scaled) / Number(PCT_SCALE);
+  const micro = deviationMicroPct(poolPriceRay, referenceRay);
+  return micro === null ? null : Number(micro) / Number(PCT_SCALE);
 }
 
 /** Whether a deviation is large enough to warn about. */

@@ -1,6 +1,11 @@
 import { fromDecimalString, RAY } from '@starkets/chain';
 import { describe, expect, it } from 'vitest';
-import { DEVIATION_WARN_PCT, deviationPct, deviationWarns } from '../src/deviation.ts';
+import {
+  DEVIATION_WARN_PCT,
+  deviationMicroPct,
+  deviationPct,
+  deviationWarns,
+} from '../src/deviation.ts';
 
 const usd = (v: string) => fromDecimalString(v, RAY);
 
@@ -36,5 +41,14 @@ describe('deviationPct', () => {
   it('has no deviation, rather than an error, against a reference that is not positive', () => {
     expect(deviationPct(usd('1'), 0n)).toBeNull();
     expect(deviationPct(usd('1'), -1n)).toBeNull();
+  });
+});
+
+describe('deviationMicroPct', () => {
+  it('gives the deviation in millionths of a percentage point, exactly', () => {
+    expect(deviationMicroPct(usd('104.99'), usd('100'))).toBe(4_990_000n);
+    expect(deviationMicroPct(10n ** 40n + 10n ** 32n, 10n ** 40n)).toBe(1n);
+    expect(deviationMicroPct(usd('95'), usd('100'))).toBe(-5_000_000n);
+    expect(deviationMicroPct(usd('1'), 0n)).toBeNull();
   });
 });
