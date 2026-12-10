@@ -12,7 +12,7 @@ import { sql } from 'drizzle-orm';
 import { afterEach } from 'vitest';
 import WebSocket from 'ws';
 import type { ApiDeps } from '../src/app.ts';
-import type { StreamTimers } from '../src/stream.ts';
+import type { StreamDeps, StreamTimers } from '../src/stream.ts';
 import { appFor, freshDb, OPEN_COUNTRY } from './support.ts';
 
 /** Timers that only fire when a test advances the clock. */
@@ -201,13 +201,18 @@ afterEach(async () => {
 
 /** A started app with a live stream, serving on an ephemeral localhost port. */
 export async function liveStream(
-  options: { db?: ClosableDb; deps?: Partial<ApiDeps>; timers?: ManualTimers } = {},
+  options: {
+    db?: ClosableDb;
+    deps?: Partial<ApiDeps>;
+    timers?: ManualTimers;
+    stream?: Partial<StreamDeps>;
+  } = {},
 ) {
   const db = options.db ?? (await freshDb());
   const pglite = (db as unknown as { $client: PGlite }).$client;
   const notifier = pgliteNotifier(pglite);
   const timers = options.timers ?? new ManualTimers();
-  const app = appFor(db, { ...options.deps, stream: { notifier, timers } });
+  const app = appFor(db, { ...options.deps, stream: { notifier, timers, ...options.stream } });
   const stream = app.stream;
   if (stream === null) throw new Error('the app was built without its stream');
   await stream.start();

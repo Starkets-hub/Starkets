@@ -44,6 +44,7 @@ import {
   tradesAfter,
 } from '@starkets/db/queries';
 import type { MiddlewareHandler } from 'hono';
+import { DEFAULT_STREAM_MAX_CONNECTIONS, DEFAULT_STREAM_SEED_CONCURRENCY } from './config.ts';
 import { type ApiContext, nowSec } from './context.ts';
 import { ApiError, type ErrorCode, errorBody, stocksUnavailable, toApiError } from './errors.ts';
 import { type GeoTier, geoOf } from './geo.ts';
@@ -86,6 +87,7 @@ const CLOSE_GOING_AWAY = 1001;
 const CLOSE_TRY_AGAIN_LATER = 1013;
 const SHUTDOWN_REASON = 'The server is shutting down; reconnect in a few seconds.';
 const SLOW_REASON = 'The client is not reading fast enough; reconnect and subscribe again.';
+const FULL_REASON = 'The server is at its connection limit; reconnect in a few seconds.';
 
 const PING = JSON.stringify({ op: 'ping' });
 
@@ -115,6 +117,10 @@ export interface StreamDeps {
   /** `LISTEN` on a connection of its own. */
   notifier: Notifier;
   timers?: StreamTimers;
+  /** Sockets served at once; `DEFAULT_STREAM_MAX_CONNECTIONS` when absent. */
+  maxConnections?: number;
+  /** Subscription reads run at once; `DEFAULT_STREAM_SEED_CONCURRENCY` when absent. */
+  seedConcurrency?: number;
 }
 
 /** One socket's side of the stream: the transport feeds it messages and its close. */
@@ -138,6 +144,8 @@ export interface Stream {
   /** Starts listening for the indexer's notifications. */
   start(): Promise<void>;
   connect(socket: StreamSocket, tier: GeoTier): StreamConnection;
+  /** Whether another socket may connect. */
+  hasRoom(): boolean;
   /** Resolves once no refresh is running or waiting. */
   idle(): Promise<void>;
   /** Closes every socket with 1001, then stops listening. */
@@ -192,6 +200,14 @@ const channelUnavailable = () =>
   streamError(
     'channel_unavailable',
     `Updates for this channel failed ${MAX_CHANNEL_FAILURES} times in a row; fetch its REST data and subscribe again in a minute.`,
+  );
+
+/** An upgrade past the connection limit. */
+const connectionLimit = () =>
+  new ApiError(
+    503,
+    'connection_limit',
+    'The live stream is at its connection limit; reconnect in a few seconds.',
   );
 
 /** The answer to any request on the stream path that is not a WebSocket upgrade. */
@@ -277,6 +293,17 @@ function parseFrame(data: unknown): { op: 'subscribe' | 'unsubscribe'; channel: 
     );
   }
   return { op, channel };
+}
+
+interface Request {
+  op: 'subscribe' | 'unsubscribe';
+  spec: ChannelSpec;
+}
+
+/** A message read whole: the operation and its channel, or the error that answers it. */
+function parseRequest(data: unknown): Request {
+  const frame = parseFrame(data);
+  return { op: frame.op, spec: parseChannel(frame.channel) };
 }
 
 /** Chain order of two trade positions. */
@@ -394,6 +421,11 @@ const AFTER_ALL_BUCKETS = Number.MAX_SAFE_INTEGER;
 
 export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   const timers = deps.timers ?? systemTimers;
+  const maxConnections = deps.maxConnections ?? DEFAULT_STREAM_MAX_CONNECTIONS;
+  const seedConcurrency = deps.seedConcurrency ?? DEFAULT_STREAM_SEED_CONCURRENCY;
+  /** Subscription reads running, and those waiting for a slot. */
+  let seedsRunning = 0;
+  const seedQueue: (() => void)[] = [];
   const connections = new Set<Connection>();
   const channels = new Map<string, Channel>();
   /** Channel names of each token. */
@@ -528,8 +560,37 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
    * The subscription's read: the token, the region decision on a fresh stock set, the seed.
    * `watch` collects the notifications heard from before the read until the join.
    */
-  function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed> {
-    watches.add(watch);
+  async function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed> {
+    await acquireSeed();
+    try {
+      // Watched from before the read: anything heard after it began may be missing from it.
+      watches.add(watch);
+      return await seedRead(conn, spec);
+    } finally {
+      releaseSeed();
+    }
+  }
+
+  async function acquireSeed(): Promise<void> {
+    if (seedsRunning < seedConcurrency) {
+      seedsRunning++;
+      return;
+    }
+    // The slot is handed over by `releaseSeed`, still counted as running.
+    await new Promise<void>((resolve) => seedQueue.push(resolve));
+    if (closed) {
+      releaseSeed();
+      throw new ApiError(503, 'database_unavailable', SHUTDOWN_REASON);
+    }
+  }
+
+  function releaseSeed(): void {
+    const next = seedQueue.shift();
+    if (next === undefined) seedsRunning--;
+    else next();
+  }
+
+  function seedRead(conn: Connection, spec: ChannelSpec): Promise<Seed> {
     return read(ctx, async (scope) => {
       let quote: string | null = null;
       if (spec.kind !== 'markets') {
@@ -899,17 +960,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
 
   // -- requests ---------------------------------------------------------------------------
 
-  async function handle(conn: Connection, data: unknown): Promise<void> {
-    let op: 'subscribe' | 'unsubscribe';
-    let spec: ChannelSpec;
-    try {
-      const frame = parseFrame(data);
-      op = frame.op;
-      spec = parseChannel(frame.channel);
-    } catch (err) {
-      replyError(conn, err);
-      return;
-    }
+  async function handle(conn: Connection, { op, spec }: Request): Promise<void> {
     if (op === 'unsubscribe') {
       leave(conn, spec.name);
       reply(conn, { channel: spec.name, op: 'unsubscribed' });
@@ -978,8 +1029,12 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         open: !closed,
         ping: null,
       };
-      if (closed) {
-        socket.close(CLOSE_GOING_AWAY, SHUTDOWN_REASON);
+      if (closed || connections.size >= maxConnections) {
+        conn.open = false;
+        socket.close(
+          closed ? CLOSE_GOING_AWAY : CLOSE_TRY_AGAIN_LATER,
+          closed ? SHUTDOWN_REASON : FULL_REASON,
+        );
         return { receive() {}, closed() {} };
       }
       connections.add(conn);
@@ -987,14 +1042,23 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
       return {
         receive(data) {
           if (!conn.open) return;
+          // Read and checked before queueing: only small, well-formed requests wait, and a
+          // malformed message is answered at once.
+          let request: Request;
+          try {
+            request = parseRequest(data);
+          } catch (err) {
+            replyError(conn, err);
+            return;
+          }
           if (conn.pending >= MAX_PENDING_MESSAGES) {
             replyError(conn, rateLimited());
             return;
           }
           conn.pending++;
-          // One message at a time per socket: replies come in request order.
+          // One request at a time per socket: their replies come in request order.
           conn.queue = conn.queue
-            .then(() => handle(conn, data))
+            .then(() => handle(conn, request))
             .catch((err: unknown) => replyError(conn, err))
             .finally(() => {
               conn.pending--;
@@ -1004,6 +1068,10 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
           release(conn);
         },
       };
+    },
+
+    hasRoom() {
+      return !closed && connections.size < maxConnections;
     },
 
     idle() {
@@ -1018,6 +1086,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
       retry = null;
       for (const conn of [...connections]) drop(conn, CLOSE_GOING_AWAY, SHUTDOWN_REASON);
       marks.clear();
+      // Waiting subscription reads give up instead of reading.
+      for (const wake of seedQueue.splice(0)) wake();
       await running;
       await starting?.catch(() => {});
       const stop = unlisten;
@@ -1079,7 +1149,11 @@ export function liveStream(
   });
   return {
     stream: Object.assign(stream, { injectWebSocket: ws.injectWebSocket }),
-    upgrade,
+    upgrade: async (c, next) => {
+      // Refused before the handshake: the client sees the 503 of a failed upgrade.
+      if (!stream.hasRoom()) throw connectionLimit();
+      return upgrade(c, next);
+    },
   };
 }
 
@@ -1144,6 +1218,7 @@ const route = createRoute({
     101: { description: 'Switching to the WebSocket protocol.' },
     ...internalErrorResponse,
     426: errorResponse('The request is not a WebSocket upgrade.'),
+    503: errorResponse('`connection_limit`: the server serves as many sockets as it may.'),
     451: errorResponse('`region_unavailable`: the upgrade comes from a sanctioned country.'),
   },
 });

@@ -25,7 +25,7 @@ const app = createApp({
   hermesFetch: (url, init) => fetch(url, init),
   ipfsGateway: config.ipfsGateway,
   geo: config.geo,
-  stream: { notifier },
+  stream: { notifier, ...config.stream },
 });
 if (app.stream === null) throw new Error('the app was built without its stream');
 const stream = app.stream;

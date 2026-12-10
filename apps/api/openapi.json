@@ -372,7 +372,8 @@
                   "invalid_channel",
                   "subscription_limit",
                   "rate_limited",
-                  "channel_unavailable"
+                  "channel_unavailable",
+                  "connection_limit"
                 ],
                 "type": "string"
               },
@@ -1978,6 +1979,16 @@
               }
             },
             "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`connection_limit`: the server serves as many sockets as it may."
           }
         },
         "summary": "Live updates (WebSocket)",

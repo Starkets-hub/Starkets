@@ -8,7 +8,12 @@ import { NOTIFY_CHANNEL, notifyPayload } from '@starkets/indexer/testing';
 import { eq, gt, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { createContext } from '../src/context.ts';
-import { createStream, STREAM_NOTIFY_CHANNEL, type StreamSocket } from '../src/stream.ts';
+import {
+  createStream,
+  STREAM_NOTIFY_CHANNEL,
+  type StreamDeps,
+  type StreamSocket,
+} from '../src/stream.ts';
 import {
   connect,
   type Live,
@@ -593,6 +598,73 @@ describe('connection lifecycle', () => {
   });
 });
 
+describe('capacity', () => {
+  it('refuses upgrades past the connection limit with 503, and closes extras with 1013', async () => {
+    const live = await liveStream({ db: await seeded(), stream: { maxConnections: 2 } });
+    await live.open();
+    await live.open();
+    expect(await connect(live.url)).toEqual({ status: 503 });
+    expect(live.stream.stats.sockets).toBe(2);
+
+    // A socket that got past the upgrade check while others opened is closed at once.
+    const extra = stub(0);
+    live.stream.connect(extra, OPEN_TIER);
+    expect(extra.closes).toEqual([[1013, expect.stringMatching(/connection limit/)]]);
+    expect(live.stream.stats.sockets).toBe(2);
+  });
+
+  it('runs at most the configured number of subscription reads at once', async () => {
+    const g = gated(await seeded());
+    const { stream } = await directStream(g.db, { seedConcurrency: 2 });
+    const release = g.holdEvery();
+    const sockets = [stub(0), stub(0), stub(0), stub(0)];
+    for (const [i, socket] of sockets.entries()) {
+      stream
+        .connect(socket, OPEN_TIER)
+        .receive(JSON.stringify({ op: 'subscribe', channel: tradesOf([A, B, D, E][i] ?? A) }));
+    }
+    await vi.waitFor(() => expect(g.counts.inFlight).toBe(2));
+    // Two more are waiting for a slot, not reading.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(g.counts.inFlight).toBe(2);
+
+    release();
+    await vi.waitFor(() => {
+      for (const socket of sockets) expect(socket.sent).toHaveLength(1);
+    });
+    expect(g.counts.maxInFlight).toBe(2);
+    expect(sockets.map((s) => JSON.parse(s.sent[0] ?? '{}').op)).toEqual(
+      Array(4).fill('subscribed'),
+    );
+    await stream.close();
+  });
+
+  it('answers malformed messages before queueing them, and refuses past 64 waiting', async () => {
+    const g = gated(await seeded());
+    const { stream } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    const hold = g.hold();
+    connection.receive(JSON.stringify({ op: 'subscribe', channel: tradesOf(A) }));
+    await hold.reached;
+    for (let i = 1; i < 64; i++) {
+      connection.receive(JSON.stringify({ op: 'unsubscribe', channel: tradesOf(B) }));
+    }
+    // 64 requests wait. A malformed one is still read and answered, without joining the queue.
+    connection.receive('x'.repeat(5000));
+    connection.receive('{"op":');
+    connection.receive(JSON.stringify({ op: 'subscribe', channel: 'markets' }));
+    const codes = () =>
+      socket.sent.map((m) => (JSON.parse(m) as { error?: { code: string } }).error?.code);
+    expect(codes()).toEqual(['invalid_message', 'invalid_message', 'rate_limited']);
+
+    hold.release();
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3 + 64));
+    expect(JSON.parse(socket.sent[3] ?? '{}')).toEqual({ channel: tradesOf(A), op: 'subscribed' });
+    await stream.close();
+  });
+});
+
 describe('failures', () => {
   it('keeps healthy channels flowing past a failing one, whose subscribers are told after 3', async () => {
     const timers = new ManualTimers();
@@ -764,7 +836,7 @@ function gated(db: ClosableDb) {
 }
 
 /** A stream with no server: the test plays the sockets. */
-async function directStream(db: Db) {
+async function directStream(db: Db, options: Partial<StreamDeps> = {}) {
   const timers = new ManualTimers();
   const notifier = pgliteNotifier((db as unknown as { $client: PGlite }).$client);
   const ctx = createContext({
@@ -775,7 +847,7 @@ async function directStream(db: Db) {
     ipfsGateway: IPFS_GATEWAY,
     geo: TRUSTED_GEO,
   });
-  const stream = createStream(ctx, { notifier, timers });
+  const stream = createStream(ctx, { notifier, timers, ...options });
   await stream.start();
   return { stream, timers, notifier };
 }

@@ -80,7 +80,7 @@ describe('openapi.json', () => {
       };
     };
     const stream = doc.paths['/v1/stream']?.get;
-    expect(Object.keys(stream?.responses ?? {})).toEqual(['101', '426', '451', '500']);
+    expect(Object.keys(stream?.responses ?? {})).toEqual(['101', '426', '451', '500', '503']);
     const text = stream?.description ?? '';
     for (const phrase of [
       'upgrade-only',

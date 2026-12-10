@@ -14,6 +14,8 @@ export interface ApiConfig {
   ipfsGateway: string;
   /** How long opening a database connection may take before a request answers 503. */
   connectTimeoutSeconds: number;
+  /** Limits of the live stream. */
+  stream: { maxConnections: number; seedConcurrency: number };
   geo: GeoPolicy;
 }
 
@@ -131,6 +133,22 @@ export const DEFAULT_IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
 // indexer, which retries on its own, keeps the default.
 export const DEFAULT_CONNECT_TIMEOUT_SECONDS = 5;
 const MAX_CONNECT_TIMEOUT_SECONDS = 60;
+/** Stream sockets one process serves at once. */
+export const DEFAULT_STREAM_MAX_CONNECTIONS = 10_000;
+const MAX_STREAM_MAX_CONNECTIONS = 1_000_000;
+/** Stream subscription reads run at once: the rest of the query pool (10) stays for REST. */
+export const DEFAULT_STREAM_SEED_CONCURRENCY = 4;
+const MAX_STREAM_SEED_CONCURRENCY = 64;
+
+/** A whole number from 1 to `max` in `key`, or `fallback` when unset; anything else throws. */
+function wholeNumber(env: Env, key: string, fallback: number, max: number): number {
+  const text = value(env, key) ?? String(fallback);
+  const n = Number(text);
+  if (!/^\d{1,7}$/.test(text) || n < 1 || n > max) {
+    throw new Error(`${key} must be a whole number from 1 to ${max}; got ${JSON.stringify(text)}.`);
+  }
+  return n;
+}
 
 const value = (env: Env, key: string): string | undefined => {
   const v = env[key];
@@ -182,6 +200,20 @@ export function parseApiConfig(env: Env): ApiConfig {
     port,
     ipfsGateway,
     connectTimeoutSeconds,
+    stream: {
+      maxConnections: wholeNumber(
+        env,
+        'STREAM_MAX_CONNECTIONS',
+        DEFAULT_STREAM_MAX_CONNECTIONS,
+        MAX_STREAM_MAX_CONNECTIONS,
+      ),
+      seedConcurrency: wholeNumber(
+        env,
+        'STREAM_SEED_CONCURRENCY',
+        DEFAULT_STREAM_SEED_CONCURRENCY,
+        MAX_STREAM_SEED_CONCURRENCY,
+      ),
+    },
     geo: parseGeoPolicy(env),
   };
 }

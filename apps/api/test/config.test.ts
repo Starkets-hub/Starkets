@@ -5,6 +5,8 @@ import {
   DEFAULT_GEO_STOCKS_BLOCKED,
   DEFAULT_IPFS_GATEWAY,
   DEFAULT_PORT,
+  DEFAULT_STREAM_MAX_CONNECTIONS,
+  DEFAULT_STREAM_SEED_CONCURRENCY,
   geoStartupWarning,
   ISO_COUNTRIES,
   parseApiConfig,
@@ -21,6 +23,10 @@ describe('parseApiConfig', () => {
       port: DEFAULT_PORT,
       ipfsGateway: DEFAULT_IPFS_GATEWAY,
       connectTimeoutSeconds: DEFAULT_CONNECT_TIMEOUT_SECONDS,
+      stream: {
+        maxConnections: DEFAULT_STREAM_MAX_CONNECTIONS,
+        seedConcurrency: DEFAULT_STREAM_SEED_CONCURRENCY,
+      },
       geo: {
         trustCfHeader: false,
         siteBlocked: new Set(DEFAULT_GEO_SITE_BLOCKED),
@@ -34,13 +40,18 @@ describe('parseApiConfig', () => {
         PORT: '8080',
         IPFS_GATEWAY: 'https://gw.example/ipfs/',
         DATABASE_CONNECT_TIMEOUT_SECONDS: '2',
+        STREAM_MAX_CONNECTIONS: '500',
+        STREAM_SEED_CONCURRENCY: '2',
       }),
     ).toMatchObject({
       network: 'mainnet',
       port: 8080,
       ipfsGateway: 'https://gw.example/ipfs/',
       connectTimeoutSeconds: 2,
+      stream: { maxConnections: 500, seedConcurrency: 2 },
     });
+    expect(DEFAULT_STREAM_MAX_CONNECTIONS).toBe(10_000);
+    expect(DEFAULT_STREAM_SEED_CONCURRENCY).toBe(4);
   });
 
   it('refuses a missing database, an unknown network, a bad port or gateway at startup', () => {
@@ -57,6 +68,16 @@ describe('parseApiConfig', () => {
     for (const DATABASE_CONNECT_TIMEOUT_SECONDS of ['0', '61', '1.5', 'soon']) {
       expect(() => parseApiConfig({ DATABASE_URL: DB, DATABASE_CONNECT_TIMEOUT_SECONDS })).toThrow(
         /DATABASE_CONNECT_TIMEOUT_SECONDS/,
+      );
+    }
+    for (const STREAM_MAX_CONNECTIONS of ['0', '1000001', '1e3', 'many']) {
+      expect(() => parseApiConfig({ DATABASE_URL: DB, STREAM_MAX_CONNECTIONS })).toThrow(
+        /^STREAM_MAX_CONNECTIONS must be a whole number from 1 to 1000000; .+\.$/,
+      );
+    }
+    for (const STREAM_SEED_CONCURRENCY of ['0', '65', '2.5', 'all']) {
+      expect(() => parseApiConfig({ DATABASE_URL: DB, STREAM_SEED_CONCURRENCY })).toThrow(
+        /^STREAM_SEED_CONCURRENCY must be a whole number from 1 to 64; .+\.$/,
       );
     }
   });
