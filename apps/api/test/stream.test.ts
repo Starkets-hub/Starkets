@@ -863,6 +863,7 @@ describe('failures', () => {
     const live = await liveStream({ db, timers });
     const c = await live.open();
     await c.subscribe(tradesOf(A));
+    await c.subscribe(tradesOf(D));
     await c.subscribe('markets');
     // B's launch pool holds a price no market item can be built from.
     await db
@@ -882,8 +883,14 @@ describe('failures', () => {
     }
     await settle(live, c);
     expect(c.on('markets')).toEqual([]);
-    // Retried on the clock, backing off: 2 s, then 4 s.
-    for (const wait of [2_000, 4_000]) {
+    // Retried on the clock, backing off: 2 s, then 4 s, while the other channels keep updating.
+    for (const [wait, block] of [
+      [2_000, 1005],
+      [4_000, 1006],
+    ] as const) {
+      const trade = await addSwap(db, { token: A, ts: NOW - 1010 + block, block });
+      await commit(live, block, [A, B, D]);
+      expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: trade }]);
       await vi.waitFor(() => expect(timers.active).toBe(2));
       timers.advance(wait - 1);
       await live.stream.idle();
@@ -898,14 +905,14 @@ describe('failures', () => {
       },
     });
     await live.stream.idle();
-    expect(live.stream.stats.channels).toBe(1);
+    expect(live.stream.stats.channels).toBe(2);
     expect(timers.active).toBe(1);
     // One report for the run of failures, not one per attempt.
     expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
 
-    const later = await addSwap(db, { token: A, ts: NOW - 2, block: 1005 });
-    await commit(live, 1005, [A, B]);
+    const later = await addSwap(db, { token: A, ts: NOW - 2, block: 1007 });
+    await commit(live, 1007, [A, B]);
     expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
   });
 
@@ -947,6 +954,99 @@ describe('failures', () => {
     );
     expect(socket.sent.some((m) => m.includes('channel_unavailable'))).toBe(false);
     warn.mockRestore();
+    await stream.close();
+  });
+
+  it('never gives a channel up for an error every channel gets, and resumes on recovery', async () => {
+    const g = gated(await seeded());
+    const { stream, timers } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(quiet(socket), OPEN_TIER);
+    for (const channel of [tradesOf(A), tradesOf(B), 'markets']) {
+      connection.receive(JSON.stringify({ op: 'subscribe', channel }));
+    }
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // Every read fails after its statements ran, as a server out of memory fails them.
+    g.control.failAfter = Object.assign(new Error('out of memory'), { code: '53200' });
+    await notifyRaw(g.db, 1001, [A, B]);
+    for (const wait of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000]) {
+      await vi.waitFor(() => expect(timers.active).toBe(4));
+      await stream.idle();
+      timers.advance(wait);
+    }
+    await vi.waitFor(() => expect(timers.active).toBe(4));
+    await stream.idle();
+    expect(socket.sent.slice(3).every((m) => m === '{"op":"ping"}')).toBe(true);
+    expect(stream.stats.channels).toBe(3);
+
+    g.control.failAfter = null;
+    const trade = await addSwap(g.db, { token: A, ts: NOW - 5, block: 1001 });
+    await setIndexed(g.db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    timers.advance(30_000);
+    await vi.waitFor(() =>
+      expect(socket.sent.map((m) => JSON.parse(m))).toContainEqual({
+        channel: tradesOf(A),
+        data: [expect.objectContaining({ tx_hash: trade })],
+      }),
+    );
+    expect(socket.sent.some((m) => m.includes('channel_unavailable'))).toBe(false);
+    error.mockRestore();
+    await stream.close();
+  });
+
+  it('never gives up the only subscribed channel, retrying at most every 30 s', async () => {
+    const g = gated(await seeded());
+    const { stream, timers } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(quiet(socket), OPEN_TIER);
+    connection.receive(JSON.stringify({ op: 'subscribe', channel: tradesOf(A) }));
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    g.control.failAfter = Object.assign(new Error('out of memory'), { code: '53200' });
+    await notifyRaw(g.db, 1001, [A]);
+    await vi.waitFor(() => expect(g.counts.failed).toBe(1));
+    for (const wait of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000]) {
+      const failed = g.counts.failed;
+      await stream.idle();
+      timers.advance(wait - 1);
+      await stream.idle();
+      expect(g.counts.failed).toBe(failed);
+      timers.advance(1);
+      await vi.waitFor(() => expect(g.counts.failed).toBe(failed + 1));
+    }
+    await stream.idle();
+    expect(socket.sent.slice(1).every((m) => m === '{"op":"ping"}')).toBe(true);
+    expect(stream.stats.channels).toBe(1);
+    error.mockRestore();
+    await stream.close();
+  });
+
+  it('retries channels whose back-offs end together in one pass', async () => {
+    const g = gated(await seeded());
+    const { stream, timers } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(quiet(socket), OPEN_TIER);
+    for (const channel of [tradesOf(A), tradesOf(B), 'markets']) {
+      connection.receive(JSON.stringify({ op: 'subscribe', channel }));
+    }
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    g.control.failAfter = Object.assign(new Error('out of memory'), { code: '53200' });
+    await notifyRaw(g.db, 1001, [A, B]);
+    await vi.waitFor(() => expect(timers.active).toBe(4));
+    await stream.idle();
+    g.control.failAfter = null;
+    const before = g.counts.total;
+    timers.advance(2_000);
+    await vi.waitFor(() => expect(timers.active).toBe(1));
+    await stream.idle();
+    // One read for the three channels.
+    expect(g.counts.total - before).toBe(1);
+    error.mockRestore();
     await stream.close();
   });
 
@@ -1067,7 +1167,7 @@ function gated(db: ClosableDb) {
   let holdNext: { reached: () => void; wait: Promise<void> } | null = null;
   let holdAll: Promise<void> | null = null;
   const counts = { inFlight: 0, maxInFlight: 0, total: 0, failed: 0 };
-  const control = { failWith: null as unknown };
+  const control = { failWith: null as unknown, failAfter: null as unknown };
   const proxy = new Proxy(db, {
     get(target, property) {
       if (property === 'transaction') {
@@ -1082,7 +1182,19 @@ function gated(db: ClosableDb) {
           counts.inFlight++;
           counts.maxInFlight = Math.max(counts.maxInFlight, counts.inFlight);
           try {
-            const result = await target.transaction(...args);
+            const [run, ...rest] = args;
+            const failure = control.failAfter;
+            const result = await target.transaction(
+              async (tx) => {
+                const value = await run(tx);
+                if (failure !== null) {
+                  counts.failed++;
+                  throw failure;
+                }
+                return value;
+              },
+              ...rest,
+            );
             if (gate !== null) {
               gate.reached();
               await gate.wait;
@@ -1101,7 +1213,10 @@ function gated(db: ClosableDb) {
   return {
     db: proxy,
     counts,
-    /** While not null, every transaction fails with it before it starts. */
+    /**
+     * While `failWith` is not null, every transaction fails with it before it starts; while
+     * `failAfter` is not null, after its statements ran, so the transaction rolls back.
+     */
     control,
     /** Holds the next transaction once it committed. */
     hold() {
@@ -1148,6 +1263,17 @@ async function directStream(db: Db, options: Partial<StreamDeps> = {}, listen = 
 }
 
 /** A socket whose unsent bytes grow by `buffered` with each message and never drain. */
+/** `socket` without protocol pings, so a test can run the clock for minutes without pongs. */
+function quiet(socket: StreamSocket): StreamSocket {
+  return {
+    send: (text) => socket.send(text),
+    close: (code, reason) => socket.close(code, reason),
+    get bufferedAmount() {
+      return socket.bufferedAmount;
+    },
+  };
+}
+
 function stub(buffered: number) {
   const socket = {
     sent: [] as string[],

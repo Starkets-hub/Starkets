@@ -82,9 +82,12 @@ const RETRY_MS = 2_000;
 const MAX_RETRY_MS = 30_000;
 /**
  * Failed refreshes in a row after which a channel is given up: its subscribers get
- * `channel_unavailable` and are unsubscribed. Only failures that are the channel's own count:
- * another channel of the same pass succeeded, or the channel was refreshed alone. A failure of
- * a kind every channel shares (`SHARED_FAILURES`) never counts, however long it lasts.
+ * `channel_unavailable` and are unsubscribed. A failure counts only when it is the channel's
+ * own: some other channel refreshed successfully since this channel's previous failure (for the
+ * first of a streak, during the pass it failed in). A fault every channel shares (a database
+ * out of memory, a broken view they all read) therefore gives up nothing, and the only
+ * subscribed channel is never given up: it keeps retrying at most every `MAX_RETRY_MS`, logged
+ * at the usual rate. Failures of a `SHARED_FAILURES` kind never count.
  */
 export const MAX_CHANNEL_FAILURES = 3;
 /** Failures of the database, not of a channel's data: retried, never counted. */
@@ -102,6 +105,8 @@ const PING = JSON.stringify({ op: 'ping' });
 
 /** The clock the stream schedules on; injected so tests drive it. */
 export interface StreamTimers {
+  /** The clock the timers run on, in milliseconds. */
+  now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
   setInterval(fn: () => void, ms: number): unknown;
@@ -109,6 +114,7 @@ export interface StreamTimers {
 }
 
 export const systemTimers: StreamTimers = {
+  now: () => performance.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   setInterval: (fn, ms) => setInterval(fn, ms),
@@ -466,10 +472,18 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   let heard: number | null = null;
   let heardAt: number | null = null;
   let running: Promise<void> | null = null;
-  /** Channels whose refresh failed: held out of passes until `timer` fires; `ms` backs off. */
-  const backoff = new Map<string, { ms: number; timer: unknown }>();
-  /** Failed refreshes in a row of each channel, counted as `MAX_CHANNEL_FAILURES` says. */
-  const failures = new Map<string, number>();
+  /**
+   * Channels whose refresh failed: held out of passes until `due` (on the timers' clock), when
+   * `timer` fires; `ms` backs off.
+   */
+  const backoff = new Map<string, { ms: number; due: number; timer: unknown }>();
+  /** Successful channel refreshes so far: what tells a channel's own failure from a shared one. */
+  let successes = 0;
+  /**
+   * Each failing channel's streak: its failures counted as `MAX_CHANNEL_FAILURES` says, and
+   * `successes` at its last failure.
+   */
+  const failures = new Map<string, { count: number; seen: number }>();
   let lastReportAt = Number.NEGATIVE_INFINITY;
   let unreported = 0;
   let closed = false;
@@ -520,8 +534,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   }
 
   /**
-   * Forgets the socket: its heartbeat and its subscriptions. `close` sends it a close frame; `terminate` then tears it down at once,
-   * for a peer that is gone or does not read (its close frame would wait behind unread bytes).
+   * Forgets the socket: its heartbeat and its subscriptions. `close` sends it a close frame;
+   * `terminate` then tears it down at once, for a peer that is gone or does not read (its close
+   * frame would wait behind unread bytes).
    */
   function release(
     conn: Connection,
@@ -898,63 +913,85 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
    * Refreshes `batch` in one read. When that fails, each channel is refreshed in a read of its
    * own, so one channel that cannot be read (a row no item can be built from) never silences
    * the others; when the database is unreachable, there is no point and the whole batch waits.
+   * The failures are weighed once the pass is over, against every success in it.
    */
   async function pass(batch: Map<string, Mark>): Promise<void> {
+    const before = successes;
+    let failedOnes: [string, unknown][] = [];
     try {
       await refresh(batch);
       for (const name of batch.keys()) succeeded(name);
-      return;
     } catch (err) {
       if (batch.size === 1 || toApiError(err).code === 'database_unavailable') {
-        for (const name of batch.keys()) failed(batch, name, err, batch.size === 1);
-        return;
-      }
-      const failedOnes: [string, unknown][] = [];
-      let someSucceeded = false;
-      for (const [name, m] of batch) {
-        if (closed || !channels.has(name)) continue;
-        try {
-          await refresh(new Map([[name, m]]));
-          succeeded(name);
-          someSucceeded = true;
-        } catch (alone) {
-          failedOnes.push([name, alone]);
+        failedOnes = [...batch.keys()].map((name) => [name, err]);
+      } else {
+        for (const [name, m] of batch) {
+          if (closed || !channels.has(name)) continue;
+          try {
+            await refresh(new Map([[name, m]]));
+            succeeded(name);
+          } catch (alone) {
+            failedOnes.push([name, alone]);
+          }
         }
       }
-      for (const [name, alone] of failedOnes) failed(batch, name, alone, someSucceeded);
     }
+    const now = timers.now();
+    for (const [name, err] of failedOnes) failed(batch, name, err, before, now);
   }
 
   function succeeded(name: string): void {
+    successes++;
     failures.delete(name);
     backoff.delete(name);
   }
 
   /**
-   * Counts a channel's failure when it is its own (`own`, and not a `SHARED_FAILURES` kind), then
-   * gives the channel up or holds it out of passes for its back-off, its mark kept.
+   * Counts a channel's failure when it is its own (see `MAX_CHANNEL_FAILURES`; `before` is
+   * `successes` when the pass began), then gives the channel up or holds it out of passes for
+   * its back-off, its mark kept.
    */
-  function failed(batch: Map<string, Mark>, name: string, err: unknown, own: boolean): void {
+  function failed(
+    batch: Map<string, Mark>,
+    name: string,
+    err: unknown,
+    before: number,
+    now: number,
+  ): void {
     const apiError = toApiError(err);
     report(apiError, err);
     const m = batch.get(name);
     if (m === undefined || !channels.has(name) || closed) return;
-    const count = (failures.get(name) ?? 0) + (own && !SHARED_FAILURES.has(apiError.code) ? 1 : 0);
+    const streak = failures.get(name);
+    const own = !SHARED_FAILURES.has(apiError.code) && successes > (streak?.seen ?? before);
+    const count = (streak?.count ?? 0) + (own ? 1 : 0);
     if (count >= MAX_CHANNEL_FAILURES) {
       giveUp(name);
       return;
     }
-    failures.set(name, count);
+    failures.set(name, { count, seen: successes });
     // Nothing of the failed read was applied: cursors are unchanged, and the retry pushes
     // everything since.
     mark(name, m.resyncFrom, m.tokens);
     const ms = Math.min((backoff.get(name)?.ms ?? RETRY_MS / 2) * 2, MAX_RETRY_MS);
-    const entry = { ms, timer: null as unknown };
+    const entry = { ms, due: now + ms, timer: null as unknown };
     entry.timer = timers.setTimeout(() => {
       entry.timer = null;
+      releaseDue();
       schedule();
     }, ms);
     backoff.set(name, entry);
+  }
+
+  /** Ends every back-off that is due, so channels failing together retry in one pass. */
+  function releaseDue(): void {
+    const now = timers.now();
+    for (const entry of backoff.values()) {
+      if (entry.timer !== null && entry.due <= now) {
+        timers.clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+    }
   }
 
   /** Tells the channel's subscribers it stopped, and unsubscribes them. */
@@ -1298,7 +1335,8 @@ const DESCRIPTION = [
   '- `{"channel":C,"error":...}` unprompted: the server unsubscribed the connection from C.',
   '  `stocks_unavailable`: the quote of the token became a stock, and stocks are restricted in',
   `  the connection's region. \`channel_unavailable\`: updates of C failed ${MAX_CHANNEL_FAILURES} times`,
-  '  in a row; fetch the REST data and subscribe again later.',
+  '  in a row while other channels updated; fetch the REST data and subscribe again later. A',
+  '  failure every channel shares gives up no channel: their updates resume once it ends.',
   '',
   'To follow a channel: subscribe, wait for `subscribed`, then fetch the REST data. Pushed trades',
   "whose `block_number` is at or below that response's `meta.indexed_block` are already in it.",

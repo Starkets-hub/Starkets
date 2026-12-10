@@ -17,17 +17,21 @@ import { appFor, freshDb, OPEN_COUNTRY } from './support.ts';
 
 /** Timers that only fire when a test advances the clock. */
 export class ManualTimers implements StreamTimers {
-  private now = 0;
+  private clock = 0;
+
+  now(): number {
+    return this.clock;
+  }
   private seq = 0;
   private readonly tasks = new Map<number, { at: number; every: number | null; fn: () => void }>();
 
   setTimeout(fn: () => void, ms: number): unknown {
-    this.tasks.set(++this.seq, { at: this.now + ms, every: null, fn });
+    this.tasks.set(++this.seq, { at: this.clock + ms, every: null, fn });
     return this.seq;
   }
 
   setInterval(fn: () => void, ms: number): unknown {
-    this.tasks.set(++this.seq, { at: this.now + ms, every: ms, fn });
+    this.tasks.set(++this.seq, { at: this.clock + ms, every: ms, fn });
     return this.seq;
   }
 
@@ -46,7 +50,7 @@ export class ManualTimers implements StreamTimers {
 
   /** Moves the clock on by `ms`, firing every timer due on the way, in time order. */
   advance(ms: number): void {
-    const end = this.now + ms;
+    const end = this.clock + ms;
     for (;;) {
       let due: [number, { at: number; every: number | null; fn: () => void }] | undefined;
       for (const entry of this.tasks) {
@@ -54,12 +58,12 @@ export class ManualTimers implements StreamTimers {
       }
       if (due === undefined) break;
       const [id, task] = due;
-      this.now = task.at;
+      this.clock = task.at;
       if (task.every === null) this.tasks.delete(id);
       else task.at += task.every;
       task.fn();
     }
-    this.now = end;
+    this.clock = end;
   }
 }
 
