@@ -151,6 +151,8 @@ export interface StreamStats {
   heard: number | null;
   /** When the last notification arrived (milliseconds since the epoch), null before one. */
   heardAt: number | null;
+  /** Subscription reads holding a slot. */
+  seedReads: number;
 }
 
 export interface Stream {
@@ -613,11 +615,14 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
 
   /**
    * The subscription's read: the token, the region decision on a fresh stock set, the seed.
-   * `watch` collects the notifications heard from before the read until the join.
+   * `watch` collects the notifications heard from before the read until the join. Null, without
+   * a read, when the socket closed before its turn.
    */
-  async function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed> {
+  async function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed | null> {
     await acquireSeed();
     try {
+      // The socket closed while the read waited for its slot: the slot goes to the next one.
+      if (!conn.open || closed) return null;
       // Watched from before the read: anything heard after it began may be missing from it.
       watches.add(watch);
       return await seedRead(conn, spec);
@@ -1039,6 +1044,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   // -- requests ---------------------------------------------------------------------------
 
   async function handle(conn: Connection, { op, spec }: Request): Promise<void> {
+    // Queued by a socket that has closed since: dropped unread, so a socket that queues and
+    // closes costs no read and holds no slot once it no longer counts against the cap.
+    if (!conn.open || closed) return;
     if (op === 'unsubscribe') {
       leave(conn, spec.name);
       reply(conn, { channel: spec.name, op: 'unsubscribed' });
@@ -1056,7 +1064,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         tokens: new Set(),
         lost: false,
       };
-      let seeded: Seed;
+      let seeded: Seed | null;
       try {
         seeded = await seed(conn, spec, watch);
       } catch (err) {
@@ -1065,7 +1073,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         return;
       }
       watches.delete(watch);
-      if (!conn.open) return;
+      if (seeded === null || !conn.open) return;
       join(conn, spec, seeded);
       // Heard while the seed was read: the channel may not have existed to be marked.
       if (watch.lost) mark(spec.name, Number.NEGATIVE_INFINITY, null);
@@ -1147,6 +1155,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
           conn.awaitingPong = false;
         },
         closed() {
+          // Its queued requests are dropped as they come up (`handle` finds the socket closed).
           release(conn);
         },
       };
@@ -1179,7 +1188,14 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     },
 
     get stats() {
-      return { sockets: connections.size, channels: channels.size, refreshes, heard, heardAt };
+      return {
+        sockets: connections.size,
+        channels: channels.size,
+        refreshes,
+        heard,
+        heardAt,
+        seedReads: seedsRunning,
+      };
     },
   };
 }

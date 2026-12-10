@@ -776,6 +776,37 @@ describe('capacity', () => {
     await stream.close();
   });
 
+  it('drops the queued requests of a closed socket, so its reads never take a slot', async () => {
+    const g = gated(await seeded());
+    const { stream } = await directStream(g.db, { seedConcurrency: 1 });
+    const release = g.holdEvery();
+    const subscribe = (channel: string) => JSON.stringify({ op: 'subscribe', channel });
+    // The first socket's read holds the only slot; two more of its requests wait behind it.
+    const first = stream.connect(stub(0), OPEN_TIER);
+    first.receive(subscribe(tradesOf(A)));
+    await vi.waitFor(() => expect(g.counts.inFlight).toBe(1));
+    first.receive(subscribe(tradesOf(B)));
+    first.receive(subscribe(tradesOf(D)));
+    // Another socket's read waits for the slot.
+    const waiting = stream.connect(stub(0), OPEN_TIER);
+    waiting.receive(subscribe(tradesOf(E)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    first.closed();
+    waiting.closed();
+
+    const live = stub(0);
+    stream.connect(live, OPEN_TIER).receive(subscribe(tradesOf(B)));
+    release();
+    await vi.waitFor(() => expect(live.sent).toHaveLength(1));
+    expect(JSON.parse(live.sent[0] ?? '{}')).toEqual({ channel: tradesOf(B), op: 'subscribed' });
+    await stream.idle();
+    // The read in flight at the close, then the live socket's: nothing for the closed ones.
+    expect(g.counts.total).toBe(2);
+    expect(stream.stats.seedReads).toBe(0);
+    expect(stream.stats.channels).toBe(1);
+    await stream.close();
+  });
+
   it('answers malformed messages before queueing them, and refuses past 64 waiting', async () => {
     const g = gated(await seeded());
     const { stream } = await directStream(g.db);
@@ -1056,7 +1087,7 @@ function gated(db: ClosableDb) {
 }
 
 /** A stream with no server: the test plays the sockets. */
-async function directStream(db: Db, options: Partial<StreamDeps> = {}) {
+async function directStream(db: Db, options: Partial<StreamDeps> = {}, listen = true) {
   const timers = new ManualTimers();
   const notifier = pgliteNotifier((db as unknown as { $client: PGlite }).$client);
   const ctx = createContext({
@@ -1068,7 +1099,7 @@ async function directStream(db: Db, options: Partial<StreamDeps> = {}) {
     geo: TRUSTED_GEO,
   });
   const stream = createStream(ctx, { notifier, timers, ...options });
-  await stream.start();
+  if (listen) await stream.start();
   return { stream, timers, notifier };
 }
 
