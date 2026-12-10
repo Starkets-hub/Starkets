@@ -44,11 +44,19 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL('../drizzle', import.meta.ur
 export interface CreateDbOptions {
   /** Maximum pool connections. Default 10. */
   max?: number;
+  /** Seconds to wait for a new connection; the postgres.js default (30) when absent. */
+  connectTimeoutSeconds?: number;
 }
 
 /** Connects to PostgreSQL at `url` with postgres.js. Does not run migrations. */
 export function createDb(url: string, options: CreateDbOptions = {}): ClosableDb {
-  const client = postgres(url, { max: options.max ?? 10, onnotice: () => {} });
+  const client = postgres(url, {
+    max: options.max ?? 10,
+    onnotice: () => {},
+    ...(options.connectTimeoutSeconds === undefined
+      ? {}
+      : { connect_timeout: options.connectTimeoutSeconds }),
+  });
   const db = drizzle(client, { schema });
   return Object.assign(db, { close: () => client.end() });
 }

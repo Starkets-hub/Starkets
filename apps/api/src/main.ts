@@ -9,7 +9,7 @@ import { createApp } from './app.ts';
 import { parseApiConfig } from './config.ts';
 
 const config = parseApiConfig(process.env);
-const db = createDb(config.databaseUrl);
+const db = createDb(config.databaseUrl, { connectTimeoutSeconds: config.connectTimeoutSeconds });
 const app = createApp({
   db,
   network: loadNetwork(config.network, process.env),

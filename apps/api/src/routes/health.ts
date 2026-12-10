@@ -1,12 +1,11 @@
 /**
- * `GET /v1/health`: how far behind the chain the indexer is. Any database failure is a 503, so
- * a load balancer can take an instance without a database out of rotation.
+ * `GET /v1/health`: how far behind the chain the indexer is. It reads like every route, in a
+ * time-limited transaction, so an unreachable or stalled database is a 503 and a load balancer
+ * can take the instance out of rotation.
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import { indexerProgress } from '@starkets/db/queries';
 import type { ApiContext } from '../context.ts';
-import { databaseUnavailable, notIndexed } from '../errors.ts';
-import { metaOf } from '../read.ts';
+import { read } from '../read.ts';
 import { router } from '../router.ts';
 import { envelope, errorResponses, ok } from '../schemas.ts';
 
@@ -35,14 +34,7 @@ const route = createRoute({
 
 export function healthRoutes(ctx: ApiContext) {
   return router().openapi(route, async (c) => {
-    let progress: Awaited<ReturnType<typeof indexerProgress>>;
-    try {
-      progress = await indexerProgress(ctx.db, ctx.network.name);
-    } catch {
-      throw databaseUnavailable();
-    }
-    if (progress === null) throw notIndexed();
-    const meta = metaOf(ctx, progress);
+    const { progress, meta } = await read(ctx, async ({ progress, meta }) => ({ progress, meta }));
     return c.json(
       {
         data: {

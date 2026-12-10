@@ -8,7 +8,7 @@ import type { DbTx } from '@starkets/db';
 import { type IndexerProgress, indexerProgress } from '@starkets/db/queries';
 import { sql } from 'drizzle-orm';
 import { type ApiContext, nowSec } from './context.ts';
-import { notIndexed } from './errors.ts';
+import { ApiError, databaseUnavailable, notIndexed, toApiError } from './errors.ts';
 
 export interface Meta {
   network: ApiContext['network']['name'];
@@ -36,13 +36,35 @@ export function metaOf(ctx: ApiContext, progress: IndexerProgress): Meta {
   };
 }
 
-/** Runs `fn` in a read-only, time-limited transaction; 503 before anything is indexed. */
+/**
+ * Runs `fn` in a read-only, time-limited transaction; 503 before anything is indexed. A failure
+ * before the transaction's first statement answers is the database being unreachable, whatever
+ * the driver calls it (a closed pool, a refused or timed-out connection).
+ */
 export async function read<T>(ctx: ApiContext, fn: (scope: ReadScope) => Promise<T>): Promise<T> {
+  let begun = false;
+  try {
+    return await transaction(ctx, fn, () => {
+      begun = true;
+    });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    const mapped = toApiError(err);
+    throw mapped.code === 'internal_error' && !begun ? databaseUnavailable() : mapped;
+  }
+}
+
+function transaction<T>(
+  ctx: ApiContext,
+  fn: (scope: ReadScope) => Promise<T>,
+  onBegun: () => void,
+): Promise<T> {
   const timeout = Math.trunc(ctx.statementTimeoutMs);
   return ctx.db.transaction(
     async (tx) => {
       // SET takes no bind parameters; the value is an integer from config.
       await tx.execute(sql.raw(`set local statement_timeout = ${timeout}`));
+      onBegun();
       const progress = await indexerProgress(tx, ctx.network.name);
       if (progress === null) throw notIndexed();
       const prices = new Map<string, Promise<bigint | null>>();

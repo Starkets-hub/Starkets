@@ -55,9 +55,23 @@ const internalError = () =>
   new ApiError(500, 'internal_error', 'The server failed to answer; retry in a few seconds.');
 
 // SQLSTATE classes 08 (connection exception) and 57P (operator intervention, such as a server
-// shutdown), and the socket errors Node reports for an unreachable server.
+// shutdown); the socket and DNS errors Node reports for an unreachable server; and the codes
+// postgres.js gives its own connection failures.
 const CONNECTION_SQLSTATE = /^(08|57P)/;
-const CONNECTION_ERRNO = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE']);
+const CONNECTION_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'CONNECT_TIMEOUT',
+  'CONNECTION_CLOSED',
+  'CONNECTION_ENDED',
+  'CONNECTION_DESTROYED',
+]);
 const STATEMENT_TIMEOUT = '57014';
 
 /** The `code` of `err` or of any error in its `cause` chain, outermost first. */
@@ -76,7 +90,7 @@ export function toApiError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
   const found = codes(err);
   if (found.includes(STATEMENT_TIMEOUT)) return queryTimeout();
-  if (found.some((c) => CONNECTION_SQLSTATE.test(c) || CONNECTION_ERRNO.has(c))) {
+  if (found.some((c) => CONNECTION_SQLSTATE.test(c) || CONNECTION_CODES.has(c))) {
     return databaseUnavailable();
   }
   return internalError();

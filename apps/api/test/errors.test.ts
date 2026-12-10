@@ -2,7 +2,9 @@
  * Every failure answers `{ error: { code, message } }`, the message one sentence naming the
  * cause and the fix, with no internals.
  */
+import { createTestDb, type Db } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
+import { toApiError } from '../src/errors.ts';
 import { appFor, freshDb, get, NOW } from './support.ts';
 
 /** One sentence: a cause, a semicolon, a fix, a full stop. */
@@ -102,5 +104,68 @@ describe('errors', () => {
         error: { code: 'invalid_cursor', message: expect.stringMatching(SENTENCE) },
       });
     }
+  });
+
+  it('answers 503 database_unavailable on every route when the database is unreachable', async () => {
+    const db = await createTestDb();
+    await db.close();
+    const app = appFor(db);
+    const token = `0x0${'7'.repeat(63)}`;
+    for (const path of [
+      '/v1/health',
+      '/v1/markets',
+      `/v1/tokens/${token}`,
+      `/v1/tokens/${token}/ohlc`,
+      '/v1/stocks',
+      '/v1/points/leaderboard',
+      `/v1/accounts/${token}`,
+      '/v1/protocol',
+    ]) {
+      const { status, body } = await get(app, path);
+      expect({ path, status }).toEqual({ path, status: 503 });
+      expect(body).toEqual({
+        error: { code: 'database_unavailable', message: expect.stringMatching(SENTENCE) },
+      });
+    }
+  });
+
+  it('answers 503 query_timeout when a query runs past the statement timeout', async () => {
+    // PGlite does not enforce statement_timeout, so the driver's error is stubbed.
+    const timedOut = Object.assign(new Error('canceling statement due to statement timeout'), {
+      code: '57014',
+    });
+    const db = { transaction: () => Promise.reject(timedOut) } as unknown as Db;
+    const { status, body } = await get(appFor(db), '/v1/markets');
+    expect(status).toBe(503);
+    expect(body).toEqual({
+      error: { code: 'query_timeout', message: expect.stringMatching(SENTENCE) },
+    });
+  });
+
+  it('maps every driver connection failure to database_unavailable', () => {
+    const withCode = (code: string) => Object.assign(new Error('driver detail'), { code });
+    for (const code of [
+      'CONNECT_TIMEOUT',
+      'CONNECTION_CLOSED',
+      'CONNECTION_ENDED',
+      'CONNECTION_DESTROYED',
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'ENOTFOUND',
+      'EAI_AGAIN',
+      'EHOSTUNREACH',
+      'ENETUNREACH',
+      'EPIPE',
+      '08006',
+      '57P01',
+    ]) {
+      expect([code, toApiError(withCode(code)).code]).toEqual([code, 'database_unavailable']);
+    }
+    expect(toApiError(new Error('wrapped', { cause: withCode('CONNECT_TIMEOUT') })).code).toBe(
+      'database_unavailable',
+    );
+    expect(toApiError(withCode('57014')).code).toBe('query_timeout');
+    expect(toApiError(withCode('42P01')).code).toBe('internal_error');
   });
 });
