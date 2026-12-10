@@ -214,6 +214,32 @@ describe('candles', () => {
     expect(await c.push(channel)).toEqual({ channel, data: [(await rest())[1]] });
   });
 
+  it('sends resync when the latest candle moves back a bucket or the series vanishes', async () => {
+    const live = await liveStream({ db: await seeded() });
+    await addCandle(live.db, { token: A, bucketStart: TM, close: usd('1') });
+    await addCandle(live.db, { token: A, bucketStart: T0, close: usd('2') });
+    const c = await live.open();
+    await c.subscribe(channel);
+    await c.subscribe(tradesOf(A));
+    const { candles } = await import('@starkets/db');
+    const { and, eq } = await import('drizzle-orm');
+
+    await live.db.delete(candles).where(and(eq(candles.token, A), eq(candles.bucketStart, T0)));
+    await commit(live, 1001, [A]);
+    expect(await c.push(channel)).toEqual({ channel, op: 'resync' });
+
+    await live.db.delete(candles).where(eq(candles.token, A));
+    await commit(live, 1002, [A]);
+    expect(await c.push(channel)).toEqual({ channel, op: 'resync' });
+
+    // Still empty: nothing more to say.
+    await addSwap(live.db, { token: A, ts: NOW - 5, block: 1003 });
+    await commit(live, 1003, [A]);
+    await c.push(tradesOf(A));
+    await settle(live, c);
+    expect(c.on(channel)).toEqual([]);
+  });
+
   it('validates interval and currency as the chart endpoint does', async () => {
     const live = await liveStream({ db: await seeded() });
     const c = await live.open();

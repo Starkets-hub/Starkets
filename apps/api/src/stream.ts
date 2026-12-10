@@ -673,10 +673,11 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     const latestRow = await candleBefore(scope.tx, spec, AFTER_ALL_BUCKETS);
     const last = channel.last;
     if (latestRow === null) {
-      // The series vanished: only a rollback removes candles.
+      // The series vanished: only a rollback removes candles. Said once: from then on there is
+      // nothing pushed to take back.
       return last === null
         ? { kind: 'none' }
-        : { kind: 'resync', position: { cursor: null, last } };
+        : { kind: 'resync', position: { cursor: null, last: null } };
     }
     const latest = candleJson(latestRow);
     const now: LastCandle = { t: latestRow.bucketStart, json: latest.json };
