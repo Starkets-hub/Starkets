@@ -319,6 +319,9 @@ export const tokens = pgTable(
     index('tokens_launch_block_idx').on(t.launchBlock),
     // Markets `graduated` filter, newest first; most tokens never graduate.
     index('tokens_graduated_at_idx').on(t.graduatedAt).where(sql`${t.graduatedAt} is not null`),
+    // Claimable creator fees of an account (`/v1/accounts`), which go to the payout wallet;
+    // without it the profile scans every token.
+    index('tokens_payout_wallet_idx').on(t.payoutWallet),
     ...hex('tokens', t.address, t.creator, t.quote, t.payoutWallet, t.poolId),
     nonNegative('tokens', t.burned),
   ],
@@ -663,6 +666,9 @@ export const positionUpdates = pgTable(
     ...eventKeys('position_updates', t),
     // Liquidity history of a position (rebuilds, LP samples).
     index('position_updates_position_idx').on(t.positionId),
+    // Entry pool depth and LP leaderboard: a pool's positions and their ranges, read per
+    // request by `/v1/stocks`; without it they scan every position update of every pool.
+    index('position_updates_pool_position_idx').on(t.poolId, t.positionId),
     ...hex('position_updates', t.poolId),
   ],
 );

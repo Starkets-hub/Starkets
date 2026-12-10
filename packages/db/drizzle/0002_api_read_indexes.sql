@@ -1,0 +1,2 @@
+CREATE INDEX "position_updates_pool_position_idx" ON "position_updates" USING btree ("pool_id","position_id");--> statement-breakpoint
+CREATE INDEX "tokens_payout_wallet_idx" ON "tokens" USING btree ("payout_wallet");

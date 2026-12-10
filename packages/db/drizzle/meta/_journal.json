@@ -15,6 +15,13 @@
       "when": 1796708238478,
       "tag": "0001_holders_and_window_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796913533735,
+      "tag": "0002_api_read_indexes",
+      "breakpoints": true
     }
   ]
 }
