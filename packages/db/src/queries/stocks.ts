@@ -2,12 +2,21 @@
  * Stock entry pool reads: the liquidity ranges that make up its depth, whether the
  * QuoteRegistry has the stock enabled, and the LP leaderboard.
  */
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db, DbTx } from '../client.ts';
 import { queryRows } from '../client.ts';
-import { microToDecimal, ZERO_FELT } from '../schema.ts';
+import { microToDecimal, pools, ZERO_FELT } from '../schema.ts';
 
 type Reader = Db | DbTx;
+
+/** The pool's current sqrt price, null until its first price is indexed. */
+export async function poolSqrtRatio(db: Reader, poolId: string): Promise<bigint | null> {
+  const [row] = await db
+    .select({ sqrtRatio: pools.sqrtRatio })
+    .from(pools)
+    .where(eq(pools.poolId, poolId));
+  return row?.sqrtRatio ?? null;
+}
 
 export interface LiquidityRange {
   lowerTick: bigint;

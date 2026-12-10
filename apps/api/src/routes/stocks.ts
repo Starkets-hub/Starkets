@@ -4,10 +4,13 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import type { StockAsset } from '@starkets/chain';
-import { pools } from '@starkets/db';
-import { lpLeaderboard, poolLiquidityRanges, quoteEnabled } from '@starkets/db/queries';
+import {
+  lpLeaderboard,
+  poolLiquidityRanges,
+  poolSqrtRatio,
+  quoteEnabled,
+} from '@starkets/db/queries';
 import { entryDepth, poolQuotes } from '@starkets/market';
-import { eq } from 'drizzle-orm';
 import type { ApiContext } from '../context.ts';
 import { ApiError } from '../errors.ts';
 import { type ReadScope, read } from '../read.ts';
@@ -108,17 +111,11 @@ async function stockState(
   stock: StockAsset,
 ): Promise<StockState> {
   const pq = poolQuotes(ctx.network).find((p) => p.quote.address === stock.address);
-  const [pool] =
-    pq === undefined
-      ? []
-      : await scope.tx
-          .select({ sqrtRatio: pools.sqrtRatio })
-          .from(pools)
-          .where(eq(pools.poolId, pq.poolId));
+  const sqrtRatio = pq === undefined ? null : await poolSqrtRatio(scope.tx, pq.poolId);
   const depth =
-    pq === undefined || pool?.sqrtRatio == null
+    pq === undefined || sqrtRatio === null
       ? { depthUsdRay: 0n, stockInventory: 0n }
-      : entryDepth(pq, pool.sqrtRatio, await poolLiquidityRanges(scope.tx, pq.poolId));
+      : entryDepth(pq, sqrtRatio, await poolLiquidityRanges(scope.tx, pq.poolId));
   return {
     stock,
     priceUsdRay: await scope.quoteUsd(stock.address),
