@@ -110,6 +110,17 @@ function decodeAfter(cursor: string, filter: MarketSort, now: number): After {
   return { key: [k1, k2], snapshot };
 }
 
+/**
+ * The next page's cursor key: the last row's key in the canonical form decoding gives, so the
+ * cursor round-trips unchanged, plus the ranking time for `top` and `trending`.
+ */
+function cursorKey(filter: MarketSort, key: readonly [string, string], rankedAt: number): string[] {
+  const primary = PRIMARY[filter](key[0]);
+  // A sort key the database produced is always in range; failing here is a defect, not input.
+  if (primary === null) throw new Error(`unencodable ${filter} sort key ${key[0]}`);
+  return SNAPSHOT_SORTS.has(filter) ? [primary, key[1], String(rankedAt)] : [primary, key[1]];
+}
+
 export function marketsRoutes(ctx: ApiContext) {
   return router().openapi(route, async (c) => {
     const { filter, pair, cursor, limit } = c.req.valid('query');
@@ -133,8 +144,7 @@ export function marketsRoutes(ctx: ApiContext) {
         rankedAt,
         ctx.ipfsGateway,
       );
-      const nextKey =
-        last === undefined ? null : SNAPSHOT_SORTS.has(filter) ? [...last.key, rankedAt] : last.key;
+      const nextKey = last === undefined ? null : cursorKey(filter, last.key, rankedAt);
       return {
         data: items,
         meta: {

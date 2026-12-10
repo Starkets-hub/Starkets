@@ -86,6 +86,13 @@ describe('errors', () => {
       ['/v1/markets?filter=graduating', encode('graduating', ['-9999999999999999999', FELT])],
       // A float8 overflow, a negative score and a negative volume.
       ['/v1/markets?filter=trending', encode('trending', ['1e+999', FELT, AT])],
+      // Float8 underflow and subnormals, which Postgres refuses to cast.
+      ['/v1/markets?filter=trending', encode('trending', ['1e-999', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['1e-400', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['4.9e-325', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['-0', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['NaN', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['Infinity', FELT, AT])],
       ['/v1/markets?filter=trending', encode('trending', ['-1', FELT, AT])],
       ['/v1/markets?filter=top', encode('top', ['-5', FELT, AT])],
       // A ranking time that is no number of seconds, and one missing.
@@ -167,5 +174,14 @@ describe('errors', () => {
     );
     expect(toApiError(withCode('57014')).code).toBe('query_timeout');
     expect(toApiError(withCode('42P01')).code).toBe('internal_error');
+  });
+
+  it('pages from a tiny but valid trending score without failing', async () => {
+    const app = appFor(await freshDb());
+    const k = ['1e-200', `0x${'1'.repeat(64)}`, String(NOW)];
+    const cursor = Buffer.from(JSON.stringify({ f: 'trending', k })).toString('base64url');
+    const { status, body } = await get(app, `/v1/markets?filter=trending&cursor=${cursor}`);
+    expect(status).toBe(200);
+    expect(body.data).toEqual([]);
   });
 });
