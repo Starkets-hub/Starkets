@@ -55,7 +55,11 @@ import { type Candle, candleItem } from './views/candle.ts';
 import { type TokenItem, tokenItems } from './views/token-item.ts';
 import { type Trade, tradeItem } from './views/trade.ts';
 
-/** The channel the indexer notifies on (its `NOTIFY_CHANNEL`). */
+/**
+ * The channel the indexer notifies on (its `NOTIFY_CHANNEL`). Its poller is the only sender, and
+ * the blocks it announces only rise except on a rollback, whose block is the fork: a notification
+ * at or below the last block heard is therefore read as a rollback to it.
+ */
 export const STREAM_NOTIFY_CHANNEL = 'starkets_events';
 
 export const STREAM_PATH = '/v1/stream';
