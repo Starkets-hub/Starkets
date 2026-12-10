@@ -807,6 +807,29 @@ describe('capacity', () => {
     await stream.close();
   });
 
+  it('frees every read slot at shutdown, waiting reads included', async () => {
+    const g = gated(await seeded());
+    const { stream } = await directStream(g.db, { seedConcurrency: 1 });
+    const release = g.holdEvery();
+    stream
+      .connect(stub(0), OPEN_TIER)
+      .receive(JSON.stringify({ op: 'subscribe', channel: 'markets' }));
+    await vi.waitFor(() => expect(g.counts.inFlight).toBe(1));
+    stream
+      .connect(stub(0), OPEN_TIER)
+      .receive(JSON.stringify({ op: 'subscribe', channel: tradesOf(A) }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stream.stats.seedReads).toBe(1);
+
+    const closing = stream.close();
+    release();
+    await closing;
+    await vi.waitFor(() => expect(g.counts.inFlight).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stream.stats.seedReads).toBe(0);
+    expect(g.counts.total).toBe(1);
+  });
+
   it('answers malformed messages before queueing them, and refuses past 64 waiting', async () => {
     const g = gated(await seeded());
     const { stream } = await directStream(g.db);

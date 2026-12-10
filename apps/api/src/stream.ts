@@ -449,7 +449,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   const seedConcurrency = deps.seedConcurrency ?? DEFAULT_STREAM_SEED_CONCURRENCY;
   /** Subscription reads running, and those waiting for a slot. */
   let seedsRunning = 0;
-  const seedQueue: (() => void)[] = [];
+  const seedQueue: ((granted: boolean) => void)[] = [];
   const connections = new Set<Connection>();
   const channels = new Map<string, Channel>();
   /** Channel names of each token. */
@@ -619,7 +619,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
    * a read, when the socket closed before its turn.
    */
   async function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed | null> {
-    await acquireSeed();
+    // Woken by `close()` without a slot: nothing to read, nothing to release.
+    if (!(await acquireSeed())) return null;
     try {
       // The socket closed while the read waited for its slot: the slot goes to the next one.
       if (!conn.open || closed) return null;
@@ -631,23 +632,21 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     }
   }
 
-  async function acquireSeed(): Promise<void> {
+  /** Takes a read slot, waiting for one; false, holding none, when the stream closed first. */
+  async function acquireSeed(): Promise<boolean> {
     if (seedsRunning < seedConcurrency) {
       seedsRunning++;
-      return;
+      return true;
     }
-    // The slot is handed over by `releaseSeed`, still counted as running.
-    await new Promise<void>((resolve) => seedQueue.push(resolve));
-    if (closed) {
-      releaseSeed();
-      throw new ApiError(503, 'database_unavailable', SHUTDOWN_REASON);
-    }
+    // A slot is handed over by `releaseSeed`, still counted as running; `close()` wakes the
+    // rest without one.
+    return new Promise<boolean>((resolve) => seedQueue.push(resolve));
   }
 
   function releaseSeed(): void {
     const next = seedQueue.shift();
     if (next === undefined) seedsRunning--;
-    else next();
+    else next(true);
   }
 
   function seedRead(conn: Connection, spec: ChannelSpec): Promise<Seed> {
@@ -1178,7 +1177,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
       for (const conn of [...connections]) drop(conn, CLOSE_GOING_AWAY, SHUTDOWN_REASON);
       marks.clear();
       // Waiting subscription reads give up instead of reading.
-      for (const wake of seedQueue.splice(0)) wake();
+      for (const wake of seedQueue.splice(0)) wake(false);
       await running;
       await starting?.catch(() => {});
       const stop = unlisten;
