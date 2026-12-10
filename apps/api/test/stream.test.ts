@@ -820,10 +820,21 @@ describe('failures', () => {
     await addSwap(db, { token: A, ts: NOW - 9, block: 1001 });
     await commit(live, 1001, [A, B]);
     expect((await c.push(tradesOf(A))).data).toHaveLength(1);
+    // Notifications during the back-off refresh the healthy channel, not the failing one.
+    for (const block of [1002, 1003, 1004]) {
+      const trade = await addSwap(db, { token: A, ts: NOW - 1010 + block, block });
+      await commit(live, block, [A, B]);
+      expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: trade }]);
+    }
+    await settle(live, c);
+    expect(c.on('markets')).toEqual([]);
     // Retried on the clock, backing off: 2 s, then 4 s.
     for (const wait of [2_000, 4_000]) {
       await vi.waitFor(() => expect(timers.active).toBe(2));
-      timers.advance(wait);
+      timers.advance(wait - 1);
+      await live.stream.idle();
+      expect(c.on('markets')).toEqual([]);
+      timers.advance(1);
     }
     expect(await c.next((m) => m.channel === 'markets')).toEqual({
       channel: 'markets',
@@ -839,9 +850,72 @@ describe('failures', () => {
     expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
 
-    const later = await addSwap(db, { token: A, ts: NOW - 8, block: 1002 });
-    await commit(live, 1002, [A, B]);
+    const later = await addSwap(db, { token: A, ts: NOW - 2, block: 1005 });
+    await commit(live, 1005, [A, B]);
     expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
+  });
+
+  it('never gives a channel up for a failure every channel shares', async () => {
+    const g = gated(await seeded());
+    const { stream, timers } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    for (const channel of [tradesOf(A), tradesOf(B), 'markets']) {
+      connection.receive(JSON.stringify({ op: 'subscribe', channel }));
+    }
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // Every read runs past the statement timeout, pass after pass.
+    g.control.failWith = Object.assign(new Error('canceling statement'), { code: '57014' });
+    await notifyRaw(g.db, 1001, [A, B]);
+    for (let wait = 2_000; wait <= 32_000; wait *= 2) {
+      await vi.waitFor(() => expect(timers.active).toBe(4));
+      timers.advance(Math.min(wait, 30_000));
+      connection.pong();
+    }
+    await stream.idle();
+    // Pings only: no channel was given up, none pushed.
+    expect(socket.sent.slice(3).every((m) => m === '{"op":"ping"}')).toBe(true);
+    expect(stream.stats.channels).toBe(3);
+
+    // The database recovers: the next retry pushes.
+    g.control.failWith = null;
+    const trade = await addSwap(g.db, { token: A, ts: NOW - 5, block: 1001 });
+    await setIndexed(g.db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    await vi.waitFor(() => expect(timers.active).toBe(4));
+    timers.advance(30_000);
+    await vi.waitFor(() =>
+      expect(socket.sent.map((m) => JSON.parse(m))).toContainEqual({
+        channel: tradesOf(A),
+        data: [expect.objectContaining({ tx_hash: trade })],
+      }),
+    );
+    expect(socket.sent.some((m) => m.includes('channel_unavailable'))).toBe(false);
+    warn.mockRestore();
+    await stream.close();
+  });
+
+  it('retries a pass the database could not be reached for, without a read per channel', async () => {
+    const g = gated(await seeded());
+    const { stream, timers } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    for (const channel of [tradesOf(A), tradesOf(B), 'markets']) {
+      connection.receive(JSON.stringify({ op: 'subscribe', channel }));
+    }
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    g.control.failWith = Object.assign(new Error('down'), { code: 'ECONNREFUSED' });
+    const before = g.counts.failed;
+    await notifyRaw(g.db, 1001, [A, B]);
+    await vi.waitFor(() => expect(g.counts.failed - before).toBe(1));
+    await stream.idle();
+    expect(g.counts.failed - before).toBe(1);
+    expect(timers.active).toBe(4);
+    warn.mockRestore();
+    await stream.close();
   });
 });
 
@@ -911,16 +985,23 @@ async function notifyRaw(db: Db, block: number, tokens: string[] | null) {
 
 /**
  * `db` whose transactions can be held after they commit, so a test acts while a read's result
- * is on its way. Counts the transactions in flight, held ones included.
+ * is on its way, or made to fail. Counts the transactions run, and those in flight (held ones
+ * included).
  */
 function gated(db: ClosableDb) {
   let holdNext: { reached: () => void; wait: Promise<void> } | null = null;
   let holdAll: Promise<void> | null = null;
-  const counts = { inFlight: 0, maxInFlight: 0 };
+  const counts = { inFlight: 0, maxInFlight: 0, total: 0, failed: 0 };
+  const control = { failWith: null as unknown };
   const proxy = new Proxy(db, {
     get(target, property) {
       if (property === 'transaction') {
         return async (...args: Parameters<Db['transaction']>) => {
+          counts.total++;
+          if (control.failWith !== null) {
+            counts.failed++;
+            throw control.failWith;
+          }
           const gate = holdNext;
           holdNext = null;
           counts.inFlight++;
@@ -945,6 +1026,8 @@ function gated(db: ClosableDb) {
   return {
     db: proxy,
     counts,
+    /** While not null, every transaction fails with it before it starts. */
+    control,
     /** Holds the next transaction once it committed. */
     hold() {
       let reached = () => {};

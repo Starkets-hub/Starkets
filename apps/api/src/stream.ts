@@ -80,10 +80,13 @@ const RETRY_MS = 2_000;
 const MAX_RETRY_MS = 30_000;
 /**
  * Failed refreshes in a row after which a channel is given up: its subscribers get
- * `channel_unavailable` and are unsubscribed. Only failures of the channel alone count (another
- * channel refreshed in the same pass, or the error was not an unreachable database).
+ * `channel_unavailable` and are unsubscribed. Only failures that are the channel's own count:
+ * another channel of the same pass succeeded, or the channel was refreshed alone. A failure of
+ * a kind every channel shares (`SHARED_FAILURES`) never counts, however long it lasts.
  */
 export const MAX_CHANNEL_FAILURES = 3;
+/** Failures of the database, not of a channel's data: retried, never counted. */
+const SHARED_FAILURES: ReadonlySet<ErrorCode> = new Set(['database_unavailable', 'query_timeout']);
 /** At most one failure report per this long; the ones in between are counted in the next. */
 const FAILURE_LOG_MS = 60_000;
 
@@ -459,8 +462,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   let heard: number | null = null;
   let heardAt: number | null = null;
   let running: Promise<void> | null = null;
-  let retry: unknown = null;
-  let retryMs = RETRY_MS;
+  /** Channels whose refresh failed: held out of passes until `timer` fires; `ms` backs off. */
+  const backoff = new Map<string, { ms: number; timer: unknown }>();
   /** Failed refreshes in a row of each channel, counted as `MAX_CHANNEL_FAILURES` says. */
   const failures = new Map<string, number>();
   let lastReportAt = Number.NEGATIVE_INFINITY;
@@ -500,6 +503,11 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     channels.delete(name);
     marks.delete(name);
     failures.delete(name);
+    const held = backoff.get(name);
+    if (held !== undefined) {
+      if (held.timer !== null) timers.clearTimeout(held.timer);
+      backoff.delete(name);
+    }
     if (channel.spec.kind !== 'markets') {
       const names = byToken.get(channel.spec.token);
       names?.delete(name);
@@ -849,86 +857,99 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     else for (const t of tokens) current.tokens.add(t);
   }
 
-  /** Runs refreshes until no channel is marked; one at a time, so bursts coalesce. */
+  /** The marks a pass may take now: those of channels not waiting out a back-off. */
+  function runnable(): Map<string, Mark> {
+    const out = new Map<string, Mark>();
+    for (const [name, m] of marks) {
+      const held = backoff.get(name);
+      if (held === undefined || held.timer === null) out.set(name, m);
+    }
+    return out;
+  }
+
+  /**
+   * Runs refreshes until no channel is marked but those backing off; one at a time, so bursts
+   * coalesce. A held channel keeps its mark, merged with later notifications, until its timer.
+   */
   function schedule(): void {
-    if (running !== null || closed || marks.size === 0) return;
+    if (running !== null || closed) return;
+    let batch = runnable();
+    if (batch.size === 0) return;
     running = (async () => {
       try {
-        while (marks.size > 0 && !closed) {
-          const batch = new Map(marks);
-          marks.clear();
-          if (await pass(batch)) {
-            retryMs = RETRY_MS;
-            continue;
-          }
-          if (retry === null && !closed && marks.size > 0) {
-            retry = timers.setTimeout(() => {
-              retry = null;
-              schedule();
-            }, retryMs);
-            retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
-          }
-          return;
+        while (batch.size > 0 && !closed) {
+          for (const name of batch.keys()) marks.delete(name);
+          await pass(batch);
+          batch = runnable();
         }
       } finally {
         running = null;
-        if (marks.size === 0 || closed) for (const resolve of idlers.splice(0)) resolve();
+        if (closed || runnable().size === 0) for (const resolve of idlers.splice(0)) resolve();
       }
     })();
   }
 
   /**
    * Refreshes `batch` in one read. When that fails, each channel is refreshed in a read of its
-   * own, so one channel that cannot be read (a statement timeout, a row no item can be built
-   * from) never silences the others. False when some channel failed and is marked for a retry.
+   * own, so one channel that cannot be read (a row no item can be built from) never silences
+   * the others; when the database is unreachable, there is no point and the whole batch waits.
    */
-  async function pass(batch: Map<string, Mark>): Promise<boolean> {
+  async function pass(batch: Map<string, Mark>): Promise<void> {
     try {
       await refresh(batch);
-      for (const name of batch.keys()) failures.delete(name);
-      return true;
+      for (const name of batch.keys()) succeeded(name);
+      return;
     } catch (err) {
-      if (batch.size === 1) return failed(batch, [[...batch.keys()][0] ?? '', err], false);
+      if (batch.size === 1 || toApiError(err).code === 'database_unavailable') {
+        for (const name of batch.keys()) failed(batch, name, err, batch.size === 1);
+        return;
+      }
       const failedOnes: [string, unknown][] = [];
       let someSucceeded = false;
       for (const [name, m] of batch) {
         if (closed || !channels.has(name)) continue;
         try {
           await refresh(new Map([[name, m]]));
-          failures.delete(name);
+          succeeded(name);
           someSucceeded = true;
         } catch (alone) {
           failedOnes.push([name, alone]);
         }
       }
-      let ok = true;
-      for (const failure of failedOnes) if (!failed(batch, failure, someSucceeded)) ok = false;
-      return ok;
+      for (const [name, alone] of failedOnes) failed(batch, name, alone, someSucceeded);
     }
   }
 
-  /** Counts a channel's failure; marks it for a retry, or gives it up. False when retrying. */
-  function failed(
-    batch: Map<string, Mark>,
-    [name, err]: [string, unknown],
-    othersSucceeded: boolean,
-  ): boolean {
+  function succeeded(name: string): void {
+    failures.delete(name);
+    backoff.delete(name);
+  }
+
+  /**
+   * Counts a channel's failure when it is its own (`own`, and not a `SHARED_FAILURES` kind), then
+   * gives the channel up or holds it out of passes for its back-off, its mark kept.
+   */
+  function failed(batch: Map<string, Mark>, name: string, err: unknown, own: boolean): void {
     const apiError = toApiError(err);
     report(apiError, err);
     const m = batch.get(name);
-    if (m === undefined || !channels.has(name)) return true;
-    // An unreachable database fails every channel alike: retry without counting it.
-    const alone = othersSucceeded || apiError.code !== 'database_unavailable';
-    const count = (failures.get(name) ?? 0) + (alone ? 1 : 0);
+    if (m === undefined || !channels.has(name) || closed) return;
+    const count = (failures.get(name) ?? 0) + (own && !SHARED_FAILURES.has(apiError.code) ? 1 : 0);
     if (count >= MAX_CHANNEL_FAILURES) {
       giveUp(name);
-      return true;
+      return;
     }
     failures.set(name, count);
     // Nothing of the failed read was applied: cursors are unchanged, and the retry pushes
     // everything since.
     mark(name, m.resyncFrom, m.tokens);
-    return false;
+    const ms = Math.min((backoff.get(name)?.ms ?? RETRY_MS / 2) * 2, MAX_RETRY_MS);
+    const entry = { ms, timer: null as unknown };
+    entry.timer = timers.setTimeout(() => {
+      entry.timer = null;
+      schedule();
+    }, ms);
+    backoff.set(name, entry);
   }
 
   /** Tells the channel's subscribers it stopped, and unsubscribes them. */
@@ -1136,15 +1157,15 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     },
 
     idle() {
-      if (running === null && marks.size === 0) return Promise.resolve();
+      if (running === null && runnable().size === 0) return Promise.resolve();
       return new Promise((resolve) => idlers.push(resolve));
     },
 
     async close() {
       if (closed) return;
       closed = true;
-      if (retry !== null) timers.clearTimeout(retry);
-      retry = null;
+      for (const { timer } of backoff.values()) if (timer !== null) timers.clearTimeout(timer);
+      backoff.clear();
       for (const conn of [...connections]) drop(conn, CLOSE_GOING_AWAY, SHUTDOWN_REASON);
       marks.clear();
       // Waiting subscription reads give up instead of reading.
