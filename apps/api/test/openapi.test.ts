@@ -70,4 +70,45 @@ describe('openapi.json', () => {
     expect(doc.info.description).toContain('QuoteRegistry');
     expect(doc.info.description).toContain('Cache-Control: private, no-store');
   });
+
+  it('documents the stream: upgrade-only, its channels, messages, limits and regions', () => {
+    type Operation = { responses: Record<string, unknown>; description?: string };
+    const doc = JSON.parse(renderOpenApi()) as {
+      paths: Record<string, Record<string, Operation>>;
+      components: {
+        schemas: { Error: { properties: { error: { properties: { code: { enum: string[] } } } } } };
+      };
+    };
+    const stream = doc.paths['/v1/stream']?.get;
+    expect(Object.keys(stream?.responses ?? {})).toEqual(['101', '426', '451', '500']);
+    const text = stream?.description ?? '';
+    for (const phrase of [
+      'upgrade-only',
+      '`markets`',
+      '`trades:<token>`',
+      '`candles:<token>:<interval>:<currency>`',
+      '"op":"subscribed"',
+      '"op":"resync"',
+      '"op":"ping"',
+      '25 s',
+      '4096 bytes',
+      '50 subscriptions',
+      '1013',
+      '1001',
+      '`region_unavailable`',
+      '`stocks_unavailable`',
+      'meta.indexed_block',
+    ]) {
+      expect([phrase, text.includes(phrase)]).toEqual([phrase, true]);
+    }
+    expect(doc.components.schemas.Error.properties.error.properties.code.enum).toEqual(
+      expect.arrayContaining([
+        'upgrade_required',
+        'invalid_message',
+        'invalid_channel',
+        'subscription_limit',
+        'rate_limited',
+      ]),
+    );
+  });
 });

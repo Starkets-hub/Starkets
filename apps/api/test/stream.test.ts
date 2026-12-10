@@ -1,0 +1,585 @@
+/**
+ * `GET /v1/stream`: a real WebSocket server on an ephemeral localhost port over PGlite, notified
+ * with real `NOTIFY` exactly as the indexer commits. The heartbeat runs on a manual clock.
+ */
+import type { PGlite } from '@electric-sql/pglite';
+import { type Db, swaps } from '@starkets/db';
+import { NOTIFY_CHANNEL, notifyPayload } from '@starkets/indexer/testing';
+import { gt, sql } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
+import { createContext } from '../src/context.ts';
+import { createStream, STREAM_NOTIFY_CHANNEL, type StreamSocket } from '../src/stream.ts';
+import {
+  connect,
+  type Live,
+  liveStream,
+  ManualTimers,
+  pgliteNotifier,
+  settle,
+} from './stream-support.ts';
+import {
+  addCandle,
+  addReferencePool,
+  addSwap,
+  addToken,
+  appFor,
+  felt,
+  freshDb,
+  get,
+  HOUR,
+  hermes,
+  IPFS_GATEWAY,
+  meme,
+  moderate,
+  NOW,
+  network,
+  Q128,
+  STOCK,
+  setIndexed,
+  TRUSTED_GEO,
+  usd,
+} from './support.ts';
+
+const A = meme(1);
+const B = meme(2);
+const D = meme(4);
+const E = meme(5);
+/** Stock-paired: quoted in the enrolled stock. */
+const S = meme(9);
+
+const STOCKS_NOTICE = 'Stock-paired markets are not available in your region.';
+
+async function seeded() {
+  const db = await freshDb();
+  for (const address of [A, B, D, E]) await addToken(db, { address, sqrtRatio: Q128 });
+  await addToken(db, { address: S, quote: STOCK, sqrtRatio: Q128 });
+  return db;
+}
+
+/** Indexes `block` as the indexer does: rows written, cursor moved, then one notification. */
+async function commit(live: Live, block: number, tokens: string[] | null) {
+  await setIndexed(live.db, { cursorBlock: block, headBlock: block, updatedAt: NOW - 5 });
+  await live.notify({ block, tokens });
+}
+
+const tradesOf = (token: string) => `trades:${token}`;
+
+describe('GET /v1/stream', () => {
+  it('listens on the channel the indexer notifies', () => {
+    expect(STREAM_NOTIFY_CHANNEL).toBe(NOTIFY_CHANNEL);
+  });
+
+  it('answers 426 to a request that is not a WebSocket upgrade', async () => {
+    const app = appFor(await freshDb());
+    const res = await app.request('/v1/stream', { headers: { 'CF-IPCountry': 'SG' } });
+    expect(res.status).toBe(426);
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'upgrade_required',
+        message: expect.stringMatching(/^This endpoint .*WebSocket.*\.$/),
+      },
+    });
+  });
+
+  it('refuses the upgrade from a sanctioned country with 451 before any socket opens', async () => {
+    const live = await liveStream({ db: await seeded() });
+    expect(await connect(live.url, 'IR')).toEqual({ status: 451 });
+    expect(await connect(live.url, 'KP')).toEqual({ status: 451 });
+    expect(live.stream.stats.sockets).toBe(0);
+  });
+});
+
+describe('trades', () => {
+  it('pushes a new trade within 2000 ms of the notify, as the trades list shows it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    await addSwap(live.db, { token: A, ts: NOW - 100, block: 950 });
+    const c = await live.open();
+    expect(await c.subscribe(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'subscribed' });
+
+    await addSwap(live.db, { token: A, ts: NOW - 10, block: 1001, side: 'sell' });
+    await setIndexed(live.db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    const sent = performance.now();
+    await live.notify({ block: 1001, tokens: [A] });
+    const push = await c.push(tradesOf(A), 2000);
+    expect(performance.now() - sent).toBeLessThan(2000);
+
+    // Only the trade after the subscription: no backfill, and the REST item exactly.
+    const rest = await get(live.app, `/v1/tokens/${A}/trades`);
+    const [newest] = rest.body.data as unknown[];
+    expect(push).toEqual({ channel: tradesOf(A), data: [newest] });
+  });
+
+  it('pushes trades after the last pushed one in chain order, never reference swaps', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+
+    const ref = felt(0x5eed);
+    await addReferencePool(live.db, ref, A);
+    const second = await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001, txIndex: 1 });
+    await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001, txIndex: 2, pool: ref });
+    const first = await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001, txIndex: 0 });
+    const third = await addSwap(live.db, { token: A, ts: NOW - 8, block: 1002, txIndex: 0 });
+    await commit(live, 1002, [A]);
+    const push = await c.push(tradesOf(A));
+    expect((push.data as { tx_hash: string }[]).map((t) => t.tx_hash)).toEqual([
+      first,
+      second,
+      third,
+    ]);
+
+    const fourth = await addSwap(live.db, { token: A, ts: NOW - 7, block: 1003 });
+    await commit(live, 1003, [A]);
+    const next = await c.push(tradesOf(A));
+    expect((next.data as { tx_hash: string }[]).map((t) => t.tx_hash)).toEqual([fourth]);
+  });
+
+  it('sends nothing on a channel the client unsubscribed from', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe(tradesOf(B));
+    expect(await c.unsubscribe(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'unsubscribed' });
+    // Never subscribed: a no-op, not an error.
+    expect(await c.unsubscribe(tradesOf(D))).toEqual({ channel: tradesOf(D), op: 'unsubscribed' });
+
+    await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001 });
+    await addSwap(live.db, { token: B, ts: NOW - 9, block: 1001 });
+    await commit(live, 1001, [A, B]);
+    await c.push(tradesOf(B));
+    await settle(live, c);
+    expect(c.on(tradesOf(A))).toEqual([]);
+  });
+});
+
+describe('candles', () => {
+  const T0 = NOW - (NOW % HOUR);
+  const TM = T0 - HOUR;
+  const channel = `candles:${A}:1h:usd`;
+
+  it('pushes the latest candle when it changes, and the previous one once it closed', async () => {
+    const live = await liveStream({ db: await seeded() });
+    await addCandle(live.db, { token: A, bucketStart: TM, close: usd('1') });
+    const c = await live.open();
+    expect(await c.subscribe(channel)).toEqual({ channel, op: 'subscribed' });
+    await c.subscribe(tradesOf(A));
+
+    const rest = async () =>
+      (await get(live.app, `/v1/tokens/${A}/ohlc?interval=1h&from=${TM}&to=${T0}`)).body.data as {
+        t: number;
+        close: string;
+      }[];
+    const { candles } = await import('@starkets/db');
+    const { and, eq } = await import('drizzle-orm');
+    const setClose = (bucket: number, close: bigint) =>
+      live.db
+        .update(candles)
+        .set({ closeRay: close, highRay: close })
+        .where(and(eq(candles.token, A), eq(candles.bucketStart, bucket)));
+
+    // The candle at subscription is not pushed; its change is, exactly as REST shows it.
+    await setClose(TM, usd('2'));
+    await commit(live, 1001, [A]);
+    const first = await c.push(channel);
+    expect(first).toEqual({ channel, data: [(await rest())[0]] });
+    expect(first.data).toMatchObject([{ t: TM, close: '2' }]);
+
+    // Unchanged: nothing, though the trade of the same fan-out arrives.
+    await addSwap(live.db, { token: A, ts: NOW - 5, block: 1002 });
+    await commit(live, 1002, [A]);
+    await c.push(tradesOf(A));
+    await settle(live, c);
+    expect(c.on(channel)).toEqual([]);
+
+    // A new bucket: the previous one, closed with its last change, then the new one.
+    await setClose(TM, usd('3'));
+    await addCandle(live.db, { token: A, bucketStart: T0, close: usd('4') });
+    await commit(live, 1003, [A]);
+    const rolled = await c.push(channel);
+    expect(rolled).toEqual({ channel, data: await rest() });
+    expect(rolled.data).toMatchObject([
+      { t: TM, close: '3' },
+      { t: T0, close: '4' },
+    ]);
+
+    // Only the open candle changed.
+    await setClose(T0, usd('5'));
+    await commit(live, 1004, [A]);
+    expect(await c.push(channel)).toEqual({ channel, data: [(await rest())[1]] });
+  });
+
+  it('validates interval and currency as the chart endpoint does', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    const ohlc = async (query: string) =>
+      ((await get(live.app, `/v1/tokens/${A}/ohlc?${query}`)).body.error as { message: string })
+        .message;
+
+    expect(await c.subscribe(`candles:${A}:2h:usd`)).toEqual({
+      error: { code: 'invalid_parameter', message: await ohlc('interval=2h') },
+    });
+    expect(await c.subscribe(`candles:${A}:1h:eur`)).toEqual({
+      error: { code: 'invalid_parameter', message: await ohlc('currency=eur') },
+    });
+  });
+});
+
+describe('markets', () => {
+  it('pushes the updated market item, as the market list shows it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    expect(await c.subscribe('markets')).toEqual({ channel: 'markets', op: 'subscribed' });
+
+    await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001, volumeUsdRay: usd('12.5') });
+    await commit(live, 1001, [A]);
+    const push = await c.push('markets');
+    const list = (await get(live.app, '/v1/markets?limit=100')).body.data as { token: string }[];
+    expect(push).toEqual({ channel: 'markets', data: [list.find((i) => i.token === A)] });
+    expect(push.data).toMatchObject([{ token: A, volume_24h_usd: '12.5', trades_24h: 1 }]);
+  });
+
+  it('leaves hidden tokens out and shows flagged ones with their flags', async () => {
+    const db = await seeded();
+    await moderate(db, A, 'hidden');
+    await moderate(db, B, 'flagged');
+    const live = await liveStream({ db });
+    const c = await live.open();
+    await c.subscribe('markets');
+
+    await commit(live, 1001, [A, B, D]);
+    const push = await c.push('markets');
+    expect((push.data as { token: string }[]).map((i) => i.token)).toEqual([B, D]);
+    expect(push.data).toMatchObject([{ token: B, status: 'flagged', flags: [] }, { token: D }]);
+  });
+
+  it('leaves stock-paired items out for a client where stocks are restricted', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const open = await live.open('SG');
+    const us = await live.open('US');
+    await open.subscribe('markets');
+    await us.subscribe('markets');
+
+    await commit(live, 1001, [A, S]);
+    expect((await open.push('markets')).data).toMatchObject([{ token: A }, { token: S }]);
+    expect((await us.push('markets')).data).toMatchObject([{ token: A }]);
+
+    // A notification of stock-paired tokens alone sends the restricted client nothing.
+    await commit(live, 1002, [S]);
+    expect((await open.push('markets')).data).toMatchObject([{ token: S }]);
+    await commit(live, 1003, [A]);
+    expect((await us.push('markets')).data).toMatchObject([{ token: A }]);
+    expect(us.on('markets')).toEqual([]);
+  });
+});
+
+describe('notifications', () => {
+  it('refreshes every subscribed channel when the payload names no tokens', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    for (const ch of [tradesOf(A), tradesOf(B), 'markets']) await c.subscribe(ch);
+
+    await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001 });
+    await addSwap(live.db, { token: B, ts: NOW - 9, block: 1001 });
+    await commit(live, 1001, null);
+    expect((await c.push(tradesOf(A))).data).toHaveLength(1);
+    expect((await c.push(tradesOf(B))).data).toHaveLength(1);
+    // The list cannot be pushed whole: the client refetches it.
+    expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
+  });
+
+  it('sends resync after a reorg to channels that pushed at or above the fork', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe(tradesOf(B));
+
+    await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001 });
+    await commit(live, 1001, [A]);
+    await c.push(tradesOf(A));
+    await addSwap(live.db, { token: A, ts: NOW - 8, block: 1002 });
+    await commit(live, 1002, [A]);
+    await c.push(tradesOf(A));
+
+    // The indexer rolls back above 1001 and says so with `tokens: null`.
+    await live.db.delete(swaps).where(gt(swaps.blockNumber, 1001));
+    await commit(live, 1001, null);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+
+    // The new branch: only its own trade, never one of the rolled-back branch again.
+    const replacement = await addSwap(live.db, { token: A, ts: NOW - 7, block: 1002 });
+    await addSwap(live.db, { token: B, ts: NOW - 7, block: 1002 });
+    await commit(live, 1002, [A, B]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: replacement }]);
+    // B pushed nothing past block 1000, below the fork: no resync, its trade arrives.
+    expect((await c.push(tradesOf(B))).data).toHaveLength(1);
+    expect(c.on(tradesOf(B))).toEqual([]);
+  });
+
+  it('sends resync to every subscribed channel when the listen connection comes back', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+
+    live.notifier.reconnect();
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+    expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
+
+    const later = await addSwap(live.db, { token: A, ts: NOW - 7, block: 1001 });
+    await commit(live, 1001, [A]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
+  });
+
+  it('coalesces a burst of notifications into at most two refreshes', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    const before = live.stream.stats.refreshes;
+
+    const blocks = [1001, 1002, 1003, 1004, 1005];
+    for (const block of blocks) await addSwap(live.db, { token: A, ts: NOW - 9, block });
+    await setIndexed(live.db, { cursorBlock: 1005, headBlock: 1005, updatedAt: NOW - 5 });
+    await live.notify(...blocks.map((block) => ({ block, tokens: [A] })));
+
+    const pushed: { block_number: number }[] = [];
+    while (pushed.length < blocks.length) {
+      pushed.push(...((await c.push(tradesOf(A))).data as { block_number: number }[]));
+    }
+    await live.stream.idle();
+    expect(pushed.map((t) => t.block_number)).toEqual(blocks);
+    const refreshes = live.stream.stats.refreshes - before;
+    expect(refreshes).toBeGreaterThanOrEqual(1);
+    expect(refreshes).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('subscriptions', () => {
+  it('refuses a stock-paired channel where stocks are restricted, and subscribes nothing', async () => {
+    const live = await liveStream({ db: await seeded() });
+    for (const country of ['US', 'DE', null]) {
+      const c = await live.open(country);
+      for (const channel of [tradesOf(S), `candles:${S}:1h:usd`]) {
+        expect(await c.subscribe(channel)).toEqual({
+          channel,
+          error: { code: 'stocks_unavailable', message: STOCKS_NOTICE },
+        });
+      }
+      expect(await c.subscribe(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'subscribed' });
+    }
+    const open = await live.open('SG');
+    expect(await open.subscribe(tradesOf(S))).toEqual({ channel: tradesOf(S), op: 'subscribed' });
+    expect(live.stream.stats.channels).toBe(2);
+  });
+
+  it('refuses the 51st distinct subscription; duplicates count once', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    const channels = ['markets'];
+    for (const token of [A, B, D, E]) {
+      channels.push(tradesOf(token));
+      for (const interval of ['1m', '5m', '15m', '1h', '4h', '1d']) {
+        for (const currency of ['quote', 'usd']) {
+          channels.push(`candles:${token}:${interval}:${currency}`);
+        }
+      }
+    }
+    for (const [i, channel] of channels.slice(0, 50).entries()) {
+      expect(await c.subscribe(channel)).toEqual({ channel, op: 'subscribed' });
+      if (i === 10) expect(await c.subscribe('markets')).toMatchObject({ op: 'subscribed' });
+    }
+    const extra = channels[50] as string;
+    expect(await c.subscribe(extra)).toEqual({
+      channel: extra,
+      error: {
+        code: 'subscription_limit',
+        message: expect.stringMatching(/^This connection already has 50 subscriptions; .+\.$/),
+      },
+    });
+    await c.unsubscribe('markets');
+    expect(await c.subscribe(extra)).toEqual({ channel: extra, op: 'subscribed' });
+  });
+
+  it('closes the connection with 1009 on a frame over 64 KiB, before reading it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    c.send('x'.repeat(64 * 1024 + 1));
+    expect((await c.closed).code).toBe(1009);
+    await vi.waitFor(() => expect(live.stream.stats.sockets).toBe(0));
+  });
+
+  it('answers every bad frame with one error and keeps the socket open', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    const code = async (frame: unknown) => {
+      const reply = await c.request(frame);
+      expect(reply.error?.message).toMatch(/^[A-Za-z].*; .+\.$/);
+      return reply.error?.code;
+    };
+
+    expect(await code('x'.repeat(4097))).toBe('invalid_message');
+    expect(await code('{"op":"subscribe",')).toBe('invalid_message');
+    expect(await code('[]')).toBe('invalid_message');
+    expect(await code({ op: 'publish', channel: 'markets' })).toBe('invalid_message');
+    expect(await code({ op: 'subscribe' })).toBe('invalid_message');
+    expect(await code({ op: 'subscribe', channel: 'prices' })).toBe('invalid_channel');
+    expect(await code({ op: 'subscribe', channel: 'trades:' })).toBe('invalid_channel');
+    expect(await code({ op: 'subscribe', channel: `trades:${A}:1h` })).toBe('invalid_channel');
+    expect(await code({ op: 'unsubscribe', channel: 'markets:x' })).toBe('invalid_channel');
+    expect(await code({ op: 'subscribe', channel: 'trades:0xZZ' })).toBe('invalid_parameter');
+    expect(await code({ op: 'subscribe', channel: `trades:0x${'f'.repeat(64)}` })).toBe(
+      'invalid_parameter',
+    );
+    expect(await c.subscribe(tradesOf(felt(0x123)))).toEqual({
+      channel: tradesOf(felt(0x123)),
+      error: { code: 'not_found', message: expect.stringMatching(/^No launch token .+\.$/) },
+    });
+    c.ws.send(Buffer.from([1, 2, 3]), { binary: true });
+    expect((await c.next((m) => m.error !== undefined)).error?.code).toBe('invalid_message');
+
+    // A frame of exactly 4096 bytes is read; any spelling of the address is one channel.
+    const padded = JSON.stringify({ op: 'subscribe', channel: tradesOf(A.replace('0x0', '0x')) });
+    const exact = `${padded.slice(0, -1)}${' '.repeat(4096 - padded.length)}}`;
+    expect(Buffer.byteLength(exact)).toBe(4096);
+    expect(await c.request(exact)).toEqual({ channel: tradesOf(A), op: 'subscribed' });
+    expect(live.stream.stats.sockets).toBe(1);
+  });
+});
+
+describe('connection lifecycle', () => {
+  it('pings every socket every 25 seconds', async () => {
+    const timers = new ManualTimers();
+    const live = await liveStream({ db: await seeded(), timers });
+    const one = await live.open();
+    const two = await live.open();
+    timers.advance(25_000);
+    expect(await one.next()).toEqual({ op: 'ping' });
+    expect(await two.next()).toEqual({ op: 'ping' });
+    timers.advance(24_999);
+    await one.subscribe('markets');
+    expect(one.inbox).toEqual([]);
+    timers.advance(1);
+    expect(await one.next()).toEqual({ op: 'ping' });
+  });
+
+  it('cleans up every timer, subscription and listener on close', async () => {
+    const timers = new ManualTimers();
+    const live = await liveStream({ db: await seeded(), timers });
+    const one = await live.open();
+    const two = await live.open();
+    await one.subscribe(tradesOf(A));
+    await two.subscribe('markets');
+    expect(live.stream.stats).toMatchObject({ sockets: 2, channels: 2 });
+    expect(timers.active).toBe(2);
+
+    one.close();
+    await vi.waitFor(() => expect(live.stream.stats).toMatchObject({ sockets: 1, channels: 1 }));
+    expect(timers.active).toBe(1);
+
+    await live.stream.close();
+    expect(await two.closed).toEqual({
+      code: 1001,
+      reason: expect.stringMatching(/shutting down/),
+    });
+    expect(live.stream.stats).toMatchObject({ sockets: 0, channels: 0 });
+    expect(timers.active).toBe(0);
+    expect(live.notifier.listening).toBe(0);
+  });
+
+  it('closes a socket that stops reading with 1013, without holding up the others', async () => {
+    const { stream, timers, notifier } = await directStream(await seeded());
+    const slow = stub(1024 * 1024 + 1);
+    const fast = stub(10);
+    stream.connect(slow, OPEN_TIER);
+    stream.connect(fast, OPEN_TIER);
+
+    timers.advance(25_000);
+    expect(slow.closes).toEqual([[1013, expect.stringMatching(/reading/)]]);
+    expect(fast.sent).toEqual(['{"op":"ping"}']);
+    expect(stream.stats.sockets).toBe(1);
+    timers.advance(25_000);
+    expect(slow.sent).toHaveLength(1);
+    expect(fast.sent).toHaveLength(2);
+
+    await stream.close();
+    expect(fast.closes).toEqual([[1001, expect.stringMatching(/shutting down/)]]);
+    expect(timers.active).toBe(0);
+    expect(notifier.listening).toBe(0);
+  });
+
+  it('retries a refresh the database failed, then pushes everything since', async () => {
+    const db = await seeded();
+    let failures = 0;
+    let failNext = false;
+    // The next transaction fails as an unreachable database would.
+    const flaky = new Proxy(db, {
+      get(target, property) {
+        if (property === 'transaction' && failNext) {
+          failNext = false;
+          failures++;
+          return () => Promise.reject(Object.assign(new Error('down'), { code: 'ECONNREFUSED' }));
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { stream, timers } = await directStream(flaky);
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    connection.receive(JSON.stringify({ op: 'subscribe', channel: tradesOf(A) }));
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    failNext = true;
+    const trade = await addSwap(db, { token: A, ts: NOW - 9, block: 1001 });
+    await setIndexed(db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    await db.execute(sql`select pg_notify(${NOTIFY_CHANNEL}, ${notifyPayload(1001, [A])})`);
+    await vi.waitFor(() => expect(failures).toBe(1));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/database_unavailable/));
+    warn.mockRestore();
+    expect(socket.sent).toHaveLength(1);
+
+    timers.advance(2_000);
+    await stream.idle();
+    expect(JSON.parse(socket.sent[1] ?? '{}')).toMatchObject({
+      channel: tradesOf(A),
+      data: [{ tx_hash: trade }],
+    });
+    await stream.close();
+  });
+});
+
+const OPEN_TIER = { country: 'SG', site: true, stocks: true };
+
+/** A stream with no server: the test plays the sockets. */
+async function directStream(db: Db) {
+  const timers = new ManualTimers();
+  const notifier = pgliteNotifier((db as unknown as { $client: PGlite }).$client);
+  const ctx = createContext({
+    db,
+    network,
+    now: () => NOW * 1000,
+    hermesFetch: hermes(),
+    ipfsGateway: IPFS_GATEWAY,
+    geo: TRUSTED_GEO,
+  });
+  const stream = createStream(ctx, { notifier, timers });
+  await stream.start();
+  return { stream, timers, notifier };
+}
+
+/** A socket whose unsent bytes grow by `buffered` with each message and never drain. */
+function stub(buffered: number) {
+  const socket = {
+    sent: [] as string[],
+    closes: [] as [number, string][],
+    bufferedAmount: 0,
+    send(text: string) {
+      socket.sent.push(text);
+      socket.bufferedAmount += buffered;
+    },
+    close(code: number, reason: string) {
+      socket.closes.push([code, reason]);
+    },
+  };
+  return socket satisfies StreamSocket;
+}

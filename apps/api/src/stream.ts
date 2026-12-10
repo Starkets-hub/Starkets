@@ -1,0 +1,1003 @@
+/**
+ * `GET /v1/stream`: live updates over WebSocket.
+ *
+ * The indexer sends `NOTIFY starkets_events` after each committed range, naming the launch
+ * tokens it touched (`tokens: null` when too many to name, and after a rollback). On each
+ * notification the stream refreshes every affected channel that has a subscriber, once per
+ * channel, inside one read, and sends the result to that channel's sockets: no query ever runs
+ * per socket. Notifications that arrive while a refresh runs only mark their channels; one more
+ * refresh then covers them all.
+ *
+ * A channel remembers what it last pushed (the last trade's chain position, the latest candle)
+ * and the indexed block its data is synced to. A notification for a block at or below the last
+ * one heard is a rollback: every affected channel synced at or above that block is told to
+ * resync and continues from the current tip. So is every channel when the listen connection
+ * comes back, since notifications sent meanwhile are lost. A client never gets duplicates or
+ * rows of a rolled-back branch without a resync before them.
+ *
+ * The region of a socket is decided once, at the upgrade (the geo edge already refused the
+ * sanctioned countries). Where stocks are restricted, a stock-paired token's channels are
+ * refused, decided on a fresh read, and `markets` pushes leave stock-paired items out.
+ *
+ * Each socket gets a heartbeat every 25 s; one that stops reading is closed with 1013 rather
+ * than allowed to buffer without bound. Every timer, subscription and listener belongs to one
+ * stream instance and is released when its socket or the stream closes.
+ */
+import type { Server } from 'node:http';
+import type { Http2SecureServer, Http2Server } from 'node:http2';
+import { createNodeWebSocket, type NodeWebSocketInit } from '@hono/node-ws';
+import { createRoute } from '@hono/zod-openapi';
+import { normalizeAddress } from '@starkets/chain';
+import {
+  CANDLE_CURRENCIES,
+  CANDLE_INTERVALS,
+  type CandleCurrency,
+  type CandleInterval,
+  type Notifier,
+} from '@starkets/db';
+import {
+  type CandleRow,
+  candleBefore,
+  type TradeKey,
+  tokenRow,
+  trades,
+  tradesAfter,
+} from '@starkets/db/queries';
+import type { MiddlewareHandler } from 'hono';
+import { type ApiContext, nowSec } from './context.ts';
+import { ApiError, type ErrorCode, errorBody, stocksUnavailable, toApiError } from './errors.ts';
+import { type GeoTier, geoOf } from './geo.ts';
+import { isStockPaired, type ReadScope, read } from './read.ts';
+import { router } from './router.ts';
+import { addressParam, enumSchema, errorResponse, internalErrorResponse } from './schemas.ts';
+import { type Candle, candleItem } from './views/candle.ts';
+import { type TokenItem, tokenItems } from './views/token-item.ts';
+import { type Trade, tradeItem } from './views/trade.ts';
+
+/** The channel the indexer notifies on (its `NOTIFY_CHANNEL`). */
+export const STREAM_NOTIFY_CHANNEL = 'starkets_events';
+
+export const STREAM_PATH = '/v1/stream';
+export const MAX_SUBSCRIPTIONS = 50;
+/** Largest message read; larger ones get an error and the socket stays open. */
+export const MAX_MESSAGE_BYTES = 4096;
+/** Larger frames are not even buffered: the socket closes with 1009. */
+export const MAX_FRAME_BYTES = 64 * 1024;
+/** Unsent bytes a socket may hold before it is closed as too slow. */
+export const MAX_BUFFERED_BYTES = 1024 * 1024;
+export const PING_INTERVAL_MS = 25_000;
+/** Messages a socket may have waiting for a reply. */
+export const MAX_PENDING_MESSAGES = 64;
+/** Trades one push carries; past this the channel resyncs instead. */
+export const MAX_PUSHED_TRADES = 100;
+/** Wait before a failed refresh is retried. */
+const RETRY_MS = 2_000;
+
+const CLOSE_GOING_AWAY = 1001;
+const CLOSE_TRY_AGAIN_LATER = 1013;
+const SHUTDOWN_REASON = 'The server is shutting down; reconnect in a few seconds.';
+const SLOW_REASON = 'The client is not reading fast enough; reconnect and subscribe again.';
+
+const PING = JSON.stringify({ op: 'ping' });
+
+/** The clock the stream schedules on; injected so tests drive it. */
+export interface StreamTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  setInterval(fn: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+}
+
+export const systemTimers: StreamTimers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+};
+
+/** What the stream needs of a WebSocket. */
+export interface StreamSocket {
+  send(text: string): void;
+  close(code: number, reason: string): void;
+  readonly bufferedAmount: number;
+}
+
+export interface StreamDeps {
+  /** `LISTEN` on a connection of its own. */
+  notifier: Notifier;
+  timers?: StreamTimers;
+}
+
+/** One socket's side of the stream: the transport feeds it messages and its close. */
+export interface StreamConnection {
+  receive(data: unknown): void;
+  closed(): void;
+}
+
+export interface StreamStats {
+  sockets: number;
+  channels: number;
+  /** Fan-out reads run so far. */
+  refreshes: number;
+}
+
+export interface Stream {
+  /** Starts listening for the indexer's notifications. */
+  start(): Promise<void>;
+  connect(socket: StreamSocket, tier: GeoTier): StreamConnection;
+  /** Resolves once no refresh is running or waiting. */
+  idle(): Promise<void>;
+  /** Closes every socket with 1001, then stops listening. */
+  close(): Promise<void>;
+  readonly stats: StreamStats;
+}
+
+// ---------------------------------------------------------------------------------------
+// Channels
+// ---------------------------------------------------------------------------------------
+
+type ChannelSpec =
+  | { kind: 'markets'; name: string }
+  | { kind: 'trades'; name: string; token: string }
+  | {
+      kind: 'candles';
+      name: string;
+      token: string;
+      interval: CandleInterval;
+      currency: CandleCurrency;
+    };
+
+const streamError = (code: ErrorCode, message: string) => new ApiError(400, code, message);
+
+const invalidMessage = (message: string) => streamError('invalid_message', message);
+
+const invalidChannel = () =>
+  streamError(
+    'invalid_channel',
+    'channel must be markets, trades:<token> or candles:<token>:<interval>:<currency>; send one of those forms.',
+  );
+
+const tokenNotFound = () =>
+  streamError(
+    'not_found',
+    'No launch token is indexed at this address; check the address or retry once its launch is indexed.',
+  );
+
+const subscriptionLimit = () =>
+  streamError(
+    'subscription_limit',
+    `This connection already has ${MAX_SUBSCRIPTIONS} subscriptions; unsubscribe from one before subscribing to another.`,
+  );
+
+const rateLimited = () =>
+  streamError(
+    'rate_limited',
+    `More than ${MAX_PENDING_MESSAGES} messages are waiting for a reply; wait for the replies before sending more.`,
+  );
+
+/** The answer to any request on the stream path that is not a WebSocket upgrade. */
+const upgradeRequired = () =>
+  new ApiError(
+    426,
+    'upgrade_required',
+    'This endpoint only accepts WebSocket upgrades; connect with a WebSocket client.',
+  );
+
+const tokenSchema = addressParam('token');
+const intervalSchema = enumSchema('interval', CANDLE_INTERVALS);
+const currencySchema = enumSchema('currency', CANDLE_CURRENCIES);
+
+/** The first issue of a failed parse, as the REST parameter of the same name reports it. */
+function parsed<T>(result: { success: true; data: T } | { success: false; error: unknown }): T {
+  if (result.success) return result.data;
+  const issues = (result.error as { issues?: { message?: string }[] }).issues;
+  throw streamError('invalid_parameter', issues?.[0]?.message ?? 'The channel is not valid.');
+}
+
+const tokenOf = (raw: string): string => normalizeAddress(parsed(tokenSchema.safeParse(raw)));
+
+/** A channel name in canonical form: addresses as 0x and 64 lowercase hex digits. */
+export function parseChannel(raw: string): ChannelSpec {
+  const parts = raw.split(':');
+  if (parts.some((p) => p === '')) throw invalidChannel();
+  const [kind, token, interval, currency] = parts;
+  if (kind === 'markets' && parts.length === 1) return { kind, name: kind };
+  if (kind === 'trades' && parts.length === 2 && token !== undefined) {
+    const address = tokenOf(token);
+    return { kind, name: `trades:${address}`, token: address };
+  }
+  if (
+    kind === 'candles' &&
+    parts.length === 4 &&
+    token !== undefined &&
+    interval !== undefined &&
+    currency !== undefined
+  ) {
+    const address = tokenOf(token);
+    const i = parsed(intervalSchema.safeParse(interval));
+    const c = parsed(currencySchema.safeParse(currency));
+    return {
+      kind,
+      name: `candles:${address}:${i}:${c}`,
+      token: address,
+      interval: i,
+      currency: c,
+    };
+  }
+  throw invalidChannel();
+}
+
+/** A request frame: one operation on one channel. */
+function parseFrame(data: unknown): { op: 'subscribe' | 'unsubscribe'; channel: string } {
+  if (typeof data !== 'string') {
+    throw invalidMessage('Messages must be JSON text frames; send the request as text.');
+  }
+  if (Buffer.byteLength(data) > MAX_MESSAGE_BYTES) {
+    throw invalidMessage(
+      `Messages are limited to ${MAX_MESSAGE_BYTES} bytes; send one subscribe or unsubscribe per message.`,
+    );
+  }
+  let frame: unknown;
+  try {
+    frame = JSON.parse(data);
+  } catch {
+    frame = undefined;
+  }
+  if (typeof frame !== 'object' || frame === null || Array.isArray(frame)) {
+    throw invalidMessage(
+      'The message is not a JSON object; send one such as {"op":"subscribe","channel":"markets"}.',
+    );
+  }
+  const { op, channel } = frame as { op?: unknown; channel?: unknown };
+  if (op !== 'subscribe' && op !== 'unsubscribe') {
+    throw invalidMessage('op must be subscribe or unsubscribe; send one of those with a channel.');
+  }
+  if (typeof channel !== 'string') {
+    throw invalidMessage(
+      'channel must be a string; send markets, trades:<token> or candles:<token>:<interval>:<currency>.',
+    );
+  }
+  return { op, channel };
+}
+
+/** Chain order of two trade positions. */
+function compareKeys(a: TradeKey, b: TradeKey): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+const keyOf = (t: { blockNumber: number; txIndex: number; eventIndex: number }): TradeKey => [
+  t.blockNumber,
+  t.txIndex,
+  t.eventIndex,
+];
+
+/** The newest candle pushed on a channel, as sent. */
+interface LastCandle {
+  t: number;
+  json: string;
+}
+
+interface Channel {
+  spec: ChannelSpec;
+  subscribers: Set<Connection>;
+  /** The indexed block the channel's data is synced to; a rollback to it or below resyncs. */
+  synced: number;
+  /** The token's quote; null for `markets`. */
+  quote: string | null;
+  /** `trades`: the last trade pushed, or at the subscription the latest one. */
+  cursor: TradeKey | null;
+  /** `candles`: the latest candle pushed, or at the subscription the latest one. */
+  last: LastCandle | null;
+}
+
+interface Connection {
+  socket: StreamSocket;
+  tier: GeoTier;
+  /** Subscribed channel names, each with the trade position the socket's pushes start after. */
+  subscriptions: Map<string, { floor: TradeKey | null }>;
+  queue: Promise<void>;
+  pending: number;
+  open: boolean;
+  ping: unknown;
+}
+
+/** What a notification asks of one channel. */
+interface Mark {
+  /** Resync when the channel is synced at or above this block (-Infinity: always). */
+  resyncFrom: number | null;
+  /** `markets`: the tokens to push; null when unknown, which makes the list resync. */
+  tokens: Set<string> | null;
+}
+
+/** The current position of a channel's data: where its pushes continue from. */
+interface Position {
+  cursor: TradeKey | null;
+  last: LastCandle | null;
+}
+
+/** A subscription's read: the tip it saw, the token's quote, where its pushes continue from. */
+interface Seed {
+  tip: number;
+  quote: string | null;
+  position: Position;
+}
+
+type Outcome =
+  | { kind: 'resync'; position: Position }
+  | { kind: 'trades'; rows: { key: TradeKey; item: Trade }[] }
+  | { kind: 'candles'; candles: Candle[]; last: LastCandle }
+  | { kind: 'markets'; open: TokenItem[]; restricted: TokenItem[] }
+  | { kind: 'none' };
+
+interface Note {
+  block: number;
+  tokens: string[] | null;
+}
+
+function parseNote(payload: string): Note | null {
+  try {
+    const note = JSON.parse(payload) as { block?: unknown; tokens?: unknown };
+    const { block, tokens } = note;
+    if (typeof block !== 'number' || !Number.isSafeInteger(block) || block < 0) return null;
+    if (tokens === null) return { block, tokens: null };
+    if (!Array.isArray(tokens) || tokens.some((t) => typeof t !== 'string')) return null;
+    return { block, tokens: tokens as string[] };
+  } catch {
+    return null;
+  }
+}
+
+const candleJson = (row: CandleRow): { item: Candle; json: string } => {
+  const item = candleItem(row);
+  return { item, json: JSON.stringify(item) };
+};
+
+/** Every bucket start is below this, so `candleBefore` with it finds the latest candle. */
+const AFTER_ALL_BUCKETS = Number.MAX_SAFE_INTEGER;
+
+// ---------------------------------------------------------------------------------------
+// The stream
+// ---------------------------------------------------------------------------------------
+
+export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
+  const timers = deps.timers ?? systemTimers;
+  const connections = new Set<Connection>();
+  const channels = new Map<string, Channel>();
+  /** Channel names of each token. */
+  const byToken = new Map<string, Set<string>>();
+  const marks = new Map<string, Mark>();
+  const idlers: (() => void)[] = [];
+  let unlisten: (() => Promise<void>) | null = null;
+  let starting: Promise<void> | null = null;
+  /** The block of the last notification: the indexer's blocks only rise, but after a rollback. */
+  let heard: number | null = null;
+  let running: Promise<void> | null = null;
+  let retry: unknown = null;
+  let closed = false;
+  let refreshes = 0;
+
+  // -- sending ----------------------------------------------------------------------------
+
+  function send(conn: Connection, text: string): void {
+    if (!conn.open) return;
+    try {
+      conn.socket.send(text);
+    } catch {
+      drop(conn, CLOSE_TRY_AGAIN_LATER, SLOW_REASON);
+      return;
+    }
+    if (conn.socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      drop(conn, CLOSE_TRY_AGAIN_LATER, SLOW_REASON);
+    }
+  }
+
+  const reply = (conn: Connection, message: object) => send(conn, JSON.stringify(message));
+
+  function replyError(conn: Connection, err: unknown, channel?: string): void {
+    const apiError = toApiError(err);
+    if (apiError.code === 'internal_error') console.error(err);
+    reply(conn, channel === undefined ? errorBody(apiError) : { channel, ...errorBody(apiError) });
+  }
+
+  // -- membership -------------------------------------------------------------------------
+
+  function leave(conn: Connection, name: string): void {
+    conn.subscriptions.delete(name);
+    const channel = channels.get(name);
+    if (channel === undefined) return;
+    channel.subscribers.delete(conn);
+    if (channel.subscribers.size > 0) return;
+    channels.delete(name);
+    marks.delete(name);
+    if (channel.spec.kind !== 'markets') {
+      const names = byToken.get(channel.spec.token);
+      names?.delete(name);
+      if (names?.size === 0) byToken.delete(channel.spec.token);
+    }
+  }
+
+  /** Releases a socket: its heartbeat, its subscriptions and, unless gone already, the socket. */
+  function release(conn: Connection, close?: { code: number; reason: string }): void {
+    if (!conn.open) return;
+    conn.open = false;
+    timers.clearInterval(conn.ping);
+    for (const name of [...conn.subscriptions.keys()]) leave(conn, name);
+    connections.delete(conn);
+    if (close !== undefined) {
+      try {
+        conn.socket.close(close.code, close.reason);
+      } catch {
+        // Already closing: nothing more to release.
+      }
+    }
+  }
+
+  const drop = (conn: Connection, code: number, reason: string) => release(conn, { code, reason });
+
+  function join(conn: Connection, spec: ChannelSpec, seed: Seed): void {
+    let channel = channels.get(spec.name);
+    let floor: TradeKey | null = null;
+    if (channel === undefined) {
+      channel = {
+        spec,
+        subscribers: new Set(),
+        synced: seed.tip,
+        quote: seed.quote,
+        cursor: seed.position.cursor,
+        last: seed.position.last,
+      };
+      channels.set(spec.name, channel);
+      if (spec.kind !== 'markets') {
+        const names = byToken.get(spec.token) ?? new Set<string>();
+        names.add(spec.name);
+        byToken.set(spec.token, names);
+      }
+    } else {
+      // Whatever this socket fetches next is at least as new as its seed.
+      channel.synced = Math.max(channel.synced, seed.tip);
+      const from = seed.position.cursor;
+      if (from !== null && (channel.cursor === null || compareKeys(from, channel.cursor) > 0)) {
+        floor = from;
+      }
+    }
+    channel.subscribers.add(conn);
+    conn.subscriptions.set(spec.name, { floor });
+  }
+
+  // -- reads ------------------------------------------------------------------------------
+
+  /** Where a channel's pushes continue from, as of `scope`. */
+  async function positionOf(scope: ReadScope, spec: ChannelSpec): Promise<Position> {
+    if (spec.kind === 'trades') {
+      const [latest] = await trades(scope.tx, spec.token, null, 1);
+      return { cursor: latest === undefined ? null : keyOf(latest), last: null };
+    }
+    if (spec.kind === 'candles') {
+      const latest = await candleBefore(scope.tx, spec, AFTER_ALL_BUCKETS);
+      return {
+        cursor: null,
+        last: latest === null ? null : { t: latest.bucketStart, json: candleJson(latest).json },
+      };
+    }
+    return { cursor: null, last: null };
+  }
+
+  /** The subscription's read: the token, the region decision on a fresh stock set, the seed. */
+  function seed(conn: Connection, spec: ChannelSpec): Promise<Seed> {
+    return read(ctx, async (scope) => {
+      let quote: string | null = null;
+      if (spec.kind !== 'markets') {
+        const row = await tokenRow(scope.tx, spec.token);
+        if (row === null) throw tokenNotFound();
+        if (!conn.tier.stocks && isStockPaired(await scope.stockQuotes(), row.quote)) {
+          throw stocksUnavailable();
+        }
+        quote = row.quote;
+      }
+      return { tip: scope.progress.cursorBlock, quote, position: await positionOf(scope, spec) };
+    });
+  }
+
+  async function refreshTrades(scope: ReadScope, channel: Channel, token: string) {
+    const rows = await tradesAfter(scope.tx, token, channel.cursor, MAX_PUSHED_TRADES + 1);
+    if (rows.length > MAX_PUSHED_TRADES) {
+      return { kind: 'resync', position: await positionOf(scope, channel.spec) } as const;
+    }
+    if (rows.length === 0) return { kind: 'none' } as const;
+    const decimals = (channel.quote === null ? undefined : scope.quote(channel.quote))?.decimals;
+    return {
+      kind: 'trades',
+      rows: rows.map((t) => ({ key: keyOf(t), item: tradeItem(t, decimals ?? 18) })),
+    } as const;
+  }
+
+  async function refreshCandles(
+    scope: ReadScope,
+    channel: Channel,
+    spec: Extract<ChannelSpec, { kind: 'candles' }>,
+  ): Promise<Outcome> {
+    const latestRow = await candleBefore(scope.tx, spec, AFTER_ALL_BUCKETS);
+    const last = channel.last;
+    if (latestRow === null) {
+      // The series vanished: only a rollback removes candles.
+      return last === null
+        ? { kind: 'none' }
+        : { kind: 'resync', position: { cursor: null, last } };
+    }
+    const latest = candleJson(latestRow);
+    const now: LastCandle = { t: latestRow.bucketStart, json: latest.json };
+    if (last !== null && now.t < last.t) {
+      return { kind: 'resync', position: { cursor: null, last: now } };
+    }
+    if (last !== null && now.t === last.t) {
+      return now.json === last.json
+        ? { kind: 'none' }
+        : { kind: 'candles', candles: [latest.item], last: now };
+    }
+    // A new bucket opened: the one before it closed, maybe with changes never pushed.
+    const previousRow = await candleBefore(scope.tx, spec, latestRow.bucketStart);
+    const candles: Candle[] = [];
+    if (previousRow !== null && (last === null || previousRow.bucketStart >= last.t)) {
+      const previous = candleJson(previousRow);
+      if (!(last !== null && previousRow.bucketStart === last.t && previous.json === last.json)) {
+        candles.push(previous.item);
+      }
+    }
+    candles.push(latest.item);
+    return { kind: 'candles', candles, last: now };
+  }
+
+  async function refreshMarkets(
+    scope: ReadScope,
+    tokens: Set<string> | null,
+    stocks: ReadonlySet<string>,
+  ): Promise<Outcome> {
+    if (tokens === null) return { kind: 'resync', position: { cursor: null, last: null } };
+    const items = (
+      await tokenItems(scope, [...tokens].sort(), nowSec(ctx), ctx.ipfsGateway)
+    ).filter((i) => i.status !== 'hidden');
+    if (items.length === 0) return { kind: 'none' };
+    return {
+      kind: 'markets',
+      open: items,
+      restricted: items.filter((i) => !isStockPaired(stocks, i.quote.address)),
+    };
+  }
+
+  /** One fan-out read: every marked channel's outcome, applied and sent once it committed. */
+  async function refresh(batch: Map<string, Mark>): Promise<void> {
+    refreshes++;
+    const work = [...batch]
+      .map(([name, m]) => ({ channel: channels.get(name), m }))
+      .filter((w): w is { channel: Channel; m: Mark } => w.channel !== undefined);
+    if (work.length === 0) return;
+    const { tip, stocks, outcomes } = await read(ctx, async (scope) => {
+      const stockQuotes = await scope.stockQuotes();
+      const out: { channel: Channel; outcome: Outcome }[] = [];
+      for (const { channel, m } of work) {
+        const spec = channel.spec;
+        let outcome: Outcome;
+        if (m.resyncFrom !== null && m.resyncFrom <= channel.synced) {
+          outcome = { kind: 'resync', position: await positionOf(scope, spec) };
+        } else if (spec.kind === 'trades') {
+          outcome = await refreshTrades(scope, channel, spec.token);
+        } else if (spec.kind === 'candles') {
+          outcome = await refreshCandles(scope, channel, spec);
+        } else {
+          outcome = await refreshMarkets(scope, m.tokens, stockQuotes);
+        }
+        out.push({ channel, outcome });
+      }
+      return { tip: scope.progress.cursorBlock, stocks: stockQuotes, outcomes: out };
+    });
+    for (const { channel, outcome } of outcomes) apply(channel, outcome, tip, stocks);
+  }
+
+  function apply(channel: Channel, outcome: Outcome, tip: number, stocks: ReadonlySet<string>) {
+    const name = channel.spec.name;
+    // Dropped, or dropped and joined again, while the read ran: the new channel has its own seed.
+    if (channels.get(name) !== channel) return;
+    channel.synced = outcome.kind === 'resync' ? tip : Math.max(channel.synced, tip);
+
+    if (channel.quote !== null && isStockPaired(stocks, channel.quote)) {
+      // The quote became a stock after the subscription: the restricted sockets leave.
+      const notice = JSON.stringify({ channel: name, ...errorBody(stocksUnavailable()) });
+      for (const conn of [...channel.subscribers]) {
+        if (conn.tier.stocks) continue;
+        send(conn, notice);
+        leave(conn, name);
+      }
+      if (channels.get(name) !== channel) return;
+    }
+
+    switch (outcome.kind) {
+      case 'none':
+        return;
+      case 'resync': {
+        channel.cursor = outcome.position.cursor;
+        channel.last = outcome.position.last;
+        const text = JSON.stringify({ channel: name, op: 'resync' });
+        for (const conn of [...channel.subscribers]) {
+          const sub = conn.subscriptions.get(name);
+          if (sub !== undefined) sub.floor = null;
+          send(conn, text);
+        }
+        return;
+      }
+      case 'trades': {
+        const last = outcome.rows.at(-1);
+        if (last !== undefined) channel.cursor = last.key;
+        const all = JSON.stringify({ channel: name, data: outcome.rows.map((r) => r.item) });
+        for (const conn of [...channel.subscribers]) {
+          const sub = conn.subscriptions.get(name);
+          const floor = sub?.floor ?? null;
+          if (floor === null) {
+            send(conn, all);
+            continue;
+          }
+          // Joined after this channel's cursor: only what is newer than its own seed.
+          const rows = outcome.rows.filter((r) => compareKeys(r.key, floor) > 0);
+          if (sub !== undefined && last !== undefined && compareKeys(last.key, floor) >= 0) {
+            sub.floor = null;
+          }
+          if (rows.length > 0) {
+            send(conn, JSON.stringify({ channel: name, data: rows.map((r) => r.item) }));
+          }
+        }
+        return;
+      }
+      case 'candles': {
+        channel.last = outcome.last;
+        const text = JSON.stringify({ channel: name, data: outcome.candles });
+        for (const conn of [...channel.subscribers]) send(conn, text);
+        return;
+      }
+      case 'markets': {
+        const open = JSON.stringify({ channel: name, data: outcome.open });
+        const restricted =
+          outcome.restricted.length === 0
+            ? null
+            : outcome.restricted.length === outcome.open.length
+              ? open
+              : JSON.stringify({ channel: name, data: outcome.restricted });
+        for (const conn of [...channel.subscribers]) {
+          const text = conn.tier.stocks ? open : restricted;
+          if (text !== null) send(conn, text);
+        }
+        return;
+      }
+    }
+  }
+
+  // -- scheduling -------------------------------------------------------------------------
+
+  function mark(name: string, resyncFrom: number | null, tokens: Set<string> | null): void {
+    const current = marks.get(name);
+    if (current === undefined) {
+      marks.set(name, { resyncFrom, tokens });
+      return;
+    }
+    if (resyncFrom !== null) {
+      current.resyncFrom =
+        current.resyncFrom === null ? resyncFrom : Math.min(current.resyncFrom, resyncFrom);
+    }
+    if (current.tokens === null || tokens === null) current.tokens = null;
+    else for (const t of tokens) current.tokens.add(t);
+  }
+
+  /** Runs refreshes until no channel is marked; one at a time, so bursts coalesce. */
+  function schedule(): void {
+    if (running !== null || closed || marks.size === 0) return;
+    running = (async () => {
+      try {
+        while (marks.size > 0 && !closed) {
+          const batch = new Map(marks);
+          marks.clear();
+          try {
+            await refresh(batch);
+          } catch (err) {
+            // Nothing was applied: the marks stay, cursors are unchanged, and a retry pushes
+            // everything since.
+            for (const [name, m] of batch) {
+              if (channels.has(name)) mark(name, m.resyncFrom, m.tokens);
+            }
+            const apiError = toApiError(err);
+            if (apiError.code === 'internal_error') console.error(err);
+            else console.warn(`stream: refresh failed (${apiError.code}); retrying`);
+            if (retry === null && !closed) {
+              retry = timers.setTimeout(() => {
+                retry = null;
+                schedule();
+              }, RETRY_MS);
+            }
+            return;
+          }
+        }
+      } finally {
+        running = null;
+        if (marks.size === 0 || closed) for (const resolve of idlers.splice(0)) resolve();
+      }
+    })();
+  }
+
+  function onPayload(payload: string): void {
+    if (closed) return;
+    const note = parseNote(payload);
+    if (note === null) {
+      console.warn('stream: unreadable notification payload; resyncing every channel');
+      onReconnect();
+      return;
+    }
+    // A block at or below the last one heard is a rollback; before any is heard, assume one.
+    const resyncFrom = heard === null || note.block <= heard ? note.block : null;
+    heard = note.block;
+    if (note.tokens === null) {
+      for (const name of channels.keys()) mark(name, resyncFrom, null);
+    } else {
+      for (const token of note.tokens) {
+        for (const name of byToken.get(token) ?? []) mark(name, resyncFrom, null);
+      }
+      if (note.tokens.length > 0 && channels.has('markets')) {
+        mark('markets', resyncFrom, new Set(note.tokens));
+      }
+    }
+    schedule();
+  }
+
+  /** Notifications were lost while the listen connection was down: everyone resyncs. */
+  function onReconnect(): void {
+    if (closed) return;
+    for (const name of channels.keys()) mark(name, Number.NEGATIVE_INFINITY, null);
+    schedule();
+  }
+
+  // -- requests ---------------------------------------------------------------------------
+
+  async function handle(conn: Connection, data: unknown): Promise<void> {
+    let op: 'subscribe' | 'unsubscribe';
+    let spec: ChannelSpec;
+    try {
+      const frame = parseFrame(data);
+      op = frame.op;
+      spec = parseChannel(frame.channel);
+    } catch (err) {
+      replyError(conn, err);
+      return;
+    }
+    if (op === 'unsubscribe') {
+      leave(conn, spec.name);
+      reply(conn, { channel: spec.name, op: 'unsubscribed' });
+      return;
+    }
+    if (!conn.subscriptions.has(spec.name)) {
+      if (conn.subscriptions.size >= MAX_SUBSCRIPTIONS) {
+        replyError(conn, subscriptionLimit(), spec.name);
+        return;
+      }
+      let seeded: Seed;
+      try {
+        seeded = await seed(conn, spec);
+      } catch (err) {
+        replyError(conn, err, spec.name);
+        return;
+      }
+      if (!conn.open) return;
+      join(conn, spec, seeded);
+    }
+    reply(conn, { channel: spec.name, op: 'subscribed' });
+  }
+
+  return {
+    async start() {
+      if (closed) return;
+      starting ??= deps.notifier.listen(STREAM_NOTIFY_CHANNEL, onPayload, onReconnect).then(
+        async (stop) => {
+          if (closed) {
+            await stop();
+            return;
+          }
+          unlisten = stop;
+          // Sockets that subscribed before the stream listened heard nothing meanwhile.
+          if (channels.size > 0) onReconnect();
+        },
+        (err: unknown) => {
+          // Not listening: a later call tries again.
+          starting = null;
+          throw err;
+        },
+      );
+      await starting;
+    },
+
+    connect(socket, tier) {
+      const conn: Connection = {
+        socket,
+        tier,
+        subscriptions: new Map(),
+        queue: Promise.resolve(),
+        pending: 0,
+        open: !closed,
+        ping: null,
+      };
+      if (closed) {
+        socket.close(CLOSE_GOING_AWAY, SHUTDOWN_REASON);
+        return { receive() {}, closed() {} };
+      }
+      connections.add(conn);
+      conn.ping = timers.setInterval(() => send(conn, PING), PING_INTERVAL_MS);
+      return {
+        receive(data) {
+          if (!conn.open) return;
+          if (conn.pending >= MAX_PENDING_MESSAGES) {
+            replyError(conn, rateLimited());
+            return;
+          }
+          conn.pending++;
+          // One message at a time per socket: replies come in request order.
+          conn.queue = conn.queue
+            .then(() => handle(conn, data))
+            .catch((err: unknown) => replyError(conn, err))
+            .finally(() => {
+              conn.pending--;
+            });
+        },
+        closed() {
+          release(conn);
+        },
+      };
+    },
+
+    idle() {
+      if (running === null && marks.size === 0) return Promise.resolve();
+      return new Promise((resolve) => idlers.push(resolve));
+    },
+
+    async close() {
+      if (closed) return;
+      closed = true;
+      if (retry !== null) timers.clearTimeout(retry);
+      retry = null;
+      for (const conn of [...connections]) drop(conn, CLOSE_GOING_AWAY, SHUTDOWN_REASON);
+      marks.clear();
+      await running;
+      await starting?.catch(() => {});
+      const stop = unlisten;
+      unlisten = null;
+      if (stop !== null) await stop();
+      for (const resolve of idlers.splice(0)) resolve();
+    },
+
+    get stats() {
+      return { sockets: connections.size, channels: channels.size, refreshes };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// The route
+// ---------------------------------------------------------------------------------------
+
+/** A stream served over `@hono/node-ws`; `injectWebSocket` hooks it into the node server. */
+export interface LiveStream extends Stream {
+  injectWebSocket(server: Server | Http2Server | Http2SecureServer): void;
+}
+
+/** The stream of `app`, and the middleware that upgrades its requests. */
+export function liveStream(
+  app: NodeWebSocketInit['app'],
+  ctx: ApiContext,
+  deps: StreamDeps,
+): { stream: LiveStream; upgrade: MiddlewareHandler } {
+  const stream = createStream(ctx, deps);
+  const ws = createNodeWebSocket({ app });
+  // Frames far above the message limit are refused while they arrive, not buffered whole.
+  ws.wss.options.maxPayload = MAX_FRAME_BYTES;
+  const upgrade = ws.upgradeWebSocket((c) => {
+    const tier = geoOf(c);
+    let connection: StreamConnection | null = null;
+    return {
+      onOpen(_event, socket) {
+        const raw = socket.raw;
+        connection = stream.connect(
+          {
+            send: (text) => socket.send(text),
+            close: (code, reason) => socket.close(code, reason),
+            get bufferedAmount() {
+              return raw?.bufferedAmount ?? 0;
+            },
+          },
+          tier,
+        );
+      },
+      onMessage(event) {
+        connection?.receive(event.data);
+      },
+      onClose() {
+        connection?.closed();
+        connection = null;
+      },
+    };
+  });
+  return {
+    stream: Object.assign(stream, { injectWebSocket: ws.injectWebSocket }),
+    upgrade,
+  };
+}
+
+const DESCRIPTION = [
+  'Live updates over WebSocket: upgrade-only. Any other request answers 426 `upgrade_required`.',
+  '',
+  'Requests, one JSON text message each: `{"op":"subscribe","channel":C}` and',
+  '`{"op":"unsubscribe","channel":C}`. Channels:',
+  '- `markets`: market items (the `TokenItem` of `/v1/markets`) of tokens whose data changed.',
+  '  Hidden tokens never appear; flagged ones appear with their status and flags.',
+  '- `trades:<token>`: new trades of a launch token (the `Trade` of',
+  '  `/v1/tokens/{address}/trades`), oldest first in chain order, only those after the',
+  '  subscription: there is no backfill.',
+  '- `candles:<token>:<interval>:<currency>`: the latest candle (the `Candle` of',
+  '  `/v1/tokens/{address}/ohlc`) each time it changes, after the previous candle when a new',
+  '  bucket opened and the previous one changed since it was last pushed. Intervals and',
+  '  currencies are those of the chart. Buckets without trades are not pushed: carry the previous',
+  '  close into them, as the chart does.',
+  '',
+  'Addresses take any spelling; answers name channels with the address as 0x and 64 lowercase',
+  'hex digits.',
+  '',
+  'Messages from the server:',
+  '- `{"channel":C,"op":"subscribed"}` and `{"channel":C,"op":"unsubscribed"}` answer each',
+  '  request, in request order. Subscribing twice is answered twice and counts once.',
+  '  Unsubscribing from a channel never subscribed is answered the same, not as an error.',
+  '- `{"channel":C,"data":[...]}`: the changed items, in the REST shapes above.',
+  '- `{"channel":C,"op":"resync"}`: what the channel pushed may be incomplete or belong to a',
+  '  rolled-back chain branch (a reorganisation, notifications lost while the server was',
+  '  reconnecting to its database, more trades than one push carries, or for `markets` a change',
+  '  too large to name its tokens). Fetch the REST data again; pushes continue from there.',
+  `- \`{"op":"ping"}\` every ${PING_INTERVAL_MS / 1000} s. It needs no answer.`,
+  '- `{"error":{"code":...,"message":...}}` answers a request that failed, with `channel` when',
+  '  the request named a well-formed channel. The connection stays open.',
+  '',
+  'To follow a channel: subscribe, wait for `subscribed`, then fetch the REST data. Pushed trades',
+  "whose `block_number` is at or below that response's `meta.indexed_block` are already in it.",
+  '',
+  'Limits:',
+  `- Messages up to ${MAX_MESSAGE_BYTES} bytes; longer ones are answered \`invalid_message\`, and`,
+  `  frames over ${MAX_FRAME_BYTES / 1024} KiB close the connection with 1009.`,
+  `- ${MAX_SUBSCRIPTIONS} subscriptions per connection (\`subscription_limit\`).`,
+  `- ${MAX_PENDING_MESSAGES} messages awaiting an answer (\`rate_limited\`).`,
+  `- A connection that leaves more than ${MAX_BUFFERED_BYTES / (1024 * 1024)} MiB unread is closed`,
+  '  with 1013. The server closes connections with 1001 when it shuts down. In both cases,',
+  '  reconnect and subscribe again.',
+  '',
+  'Regions: the upgrade from a sanctioned country is refused with 451 `region_unavailable`. The',
+  'region of a connection is decided once, at the upgrade. Where stock-paired markets are',
+  'restricted, and when the country is unknown, subscribing to the `trades:` or `candles:` channel',
+  'of a stock-paired token is answered `stocks_unavailable` and subscribes nothing, and `markets`',
+  'pushes leave stock-paired items out.',
+].join('\n');
+
+const route = createRoute({
+  method: 'get',
+  path: STREAM_PATH,
+  tags: ['stream'],
+  summary: 'Live updates (WebSocket)',
+  description: DESCRIPTION,
+  responses: {
+    101: { description: 'Switching to the WebSocket protocol.' },
+    ...internalErrorResponse,
+    426: errorResponse('The request is not a WebSocket upgrade.'),
+    451: errorResponse('`region_unavailable`: the upgrade comes from a sanctioned country.'),
+  },
+});
+
+/** The stream route; without a stream every request answers 426. */
+export function streamRoutes(upgrade: MiddlewareHandler | null) {
+  const routes = router();
+  routes.openAPIRegistry.registerPath(route);
+  routes.get(STREAM_PATH, async (c, next) => {
+    if (upgrade !== null && c.req.header('upgrade')?.toLowerCase() === 'websocket') {
+      return upgrade(c, next);
+    }
+    throw upgradeRequired();
+  });
+  return routes;
+}

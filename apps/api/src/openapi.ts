@@ -46,6 +46,8 @@ const DESCRIPTION = [
   '  markets out.',
   '- Every answer carries `Vary: CF-IPCountry` and `Cache-Control: private, no-store`.',
   '',
+  'Live updates: `GET /v1/stream` is a WebSocket; its operation describes the protocol.',
+  '',
   'Points are a non-transferable loyalty score with no promised value.',
 ].join('\n');
 
@@ -70,6 +72,7 @@ export function buildOpenApiDocument() {
       { name: 'points' },
       { name: 'accounts' },
       { name: 'protocol' },
+      { name: 'stream' },
     ],
   });
 }

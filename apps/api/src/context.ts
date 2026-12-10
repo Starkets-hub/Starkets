@@ -11,6 +11,7 @@ import {
   StockReferenceCache,
 } from '@starkets/market';
 import type { GeoPolicy } from './config.ts';
+import type { StreamDeps } from './stream.ts';
 
 /** Per-request statement timeout: no request can keep a query running longer. */
 export const STATEMENT_TIMEOUT_MS = 5_000;
@@ -27,6 +28,8 @@ export interface ApiDeps {
   statementTimeoutMs?: number;
   /** Who may use what, parsed once at startup. */
   geo: GeoPolicy;
+  /** The live stream's notifier; without it `/v1/stream` answers every request with 426. */
+  stream?: StreamDeps;
 }
 
 export interface ApiContext {

@@ -14,12 +14,14 @@ import { pointsRoutes } from './routes/points.ts';
 import { protocolRoutes } from './routes/protocol.ts';
 import { stocksRoutes } from './routes/stocks.ts';
 import { tokensRoutes } from './routes/tokens.ts';
+import { liveStream, streamRoutes } from './stream.ts';
 
 export type { ApiDeps } from './context.ts';
 
 export function createApp(deps: ApiDeps) {
   const ctx = createContext(deps);
   const app = new OpenAPIHono({ defaultHook: validationHook });
+  const live = deps.stream === undefined ? null : liveStream(app, ctx, deps.stream);
   app.onError(onError);
   app.notFound(notFound);
 
@@ -34,11 +36,11 @@ export function createApp(deps: ApiDeps) {
   app.route('/', pointsRoutes(ctx));
   app.route('/', accountsRoutes(ctx));
   app.route('/', protocolRoutes(ctx));
+  // Behind the geo edge too: a sanctioned country is refused before the upgrade.
+  app.route('/', streamRoutes(live?.upgrade ?? null));
 
-  // The WebSocket route (Task 12) is mounted here; it needs the node server's upgrade hook,
-  // which `main.ts` wires when it starts listening.
-
-  return app;
+  // `main.ts` starts the stream and hooks it into the node server's upgrades.
+  return Object.assign(app, { stream: live?.stream ?? null });
 }
 
 export type App = ReturnType<typeof createApp>;

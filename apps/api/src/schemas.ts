@@ -67,8 +67,10 @@ const list = (values: readonly string[]) =>
     ? values[0]
     : `${values.slice(0, -1).join(', ')} or ${values[values.length - 1]}`;
 
-const enumSchema = <const T extends readonly [string, ...string[]]>(name: string, values: T) =>
-  z.enum(values, { error: `${name} must be one of ${list(values)}; send one of those values.` });
+export const enumSchema = <const T extends readonly [string, ...string[]]>(
+  name: string,
+  values: T,
+) => z.enum(values, { error: `${name} must be one of ${list(values)}; send one of those values.` });
 
 /** One of `values`, or absent. */
 export const enumQuery = <const T extends readonly [string, ...string[]]>(
@@ -200,7 +202,7 @@ export const ErrorBody = z
   })
   .openapi('Error');
 
-const errorResponse = (description: string) => ({
+export const errorResponse = (description: string) => ({
   content: { 'application/json': { schema: ErrorBody } },
   description,
 });

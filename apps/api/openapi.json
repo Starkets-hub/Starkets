@@ -366,7 +366,12 @@
                   "query_timeout",
                   "internal_error",
                   "region_unavailable",
-                  "stocks_unavailable"
+                  "stocks_unavailable",
+                  "upgrade_required",
+                  "invalid_message",
+                  "invalid_channel",
+                  "subscription_limit",
+                  "rate_limited"
                 ],
                 "type": "string"
               },
@@ -1157,7 +1162,7 @@
     }
   },
   "info": {
-    "description": "Public read API of Starkets, a stock-paired launchpad on Starknet.\n\nConventions:\n- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,\n  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.\n  `/v1/geo` reads no indexed data and answers `{ data }` alone.\n- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.\n- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in\n  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.\n- Percentages and ratios are decimal strings too, truncated towards zero at six fractional\n  digits: `*_pct` and `pct` fields in percent (12.5 means 12.5%), `graduation_progress` from 0 to 1.\n- A USD value is null when its quote asset has no fresh USD price; the request still succeeds.\n- Addresses are answered as 0x and 64 lowercase hex digits; any valid spelling is accepted.\n- Times are unix seconds.\n- Token images are third-party URLs. Load them through your own image proxy: fetching them\n  directly reveals visitor IP addresses to their hosts.\n- Each request runs with a 5 s database statement timeout.\n\nRegions (`GET /v1/geo` says what the region of a request may use):\n- The country is read from the `CF-IPCountry` header, and only when the server runs with\n  `TRUST_CF_HEADER=true`. Set that only behind Cloudflare with IP Geolocation on, and with the\n  origin accepting traffic from Cloudflare alone: through Cloudflare Tunnel, Authenticated\n  Origin Pulls (mTLS), or a firewall allowing only Cloudflare IP ranges. Anyone who reaches\n  the origin directly can otherwise send any `CF-IPCountry`. A Cloudflare WAF rule blocking\n  the sanctioned countries adds a second line. Without the setting every country is unknown.\n- A sanctioned country gets 451 `region_unavailable` on every route but `GET /v1/geo`.\n- A token is stock-paired when its quote is a listed stock, or a quote any executed\n  QuoteRegistry config ever marked as a stock (it stays one if later disabled).\n- Where stock-paired markets are restricted, and when the country is unknown, stock routes\n  and stock-paired tokens answer 451 `stocks_unavailable`, and lists leave stock-paired\n  markets out.\n- Every answer carries `Vary: CF-IPCountry` and `Cache-Control: private, no-store`.\n\nPoints are a non-transferable loyalty score with no promised value.",
+    "description": "Public read API of Starkets, a stock-paired launchpad on Starknet.\n\nConventions:\n- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,\n  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.\n  `/v1/geo` reads no indexed data and answers `{ data }` alone.\n- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.\n- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in\n  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.\n- Percentages and ratios are decimal strings too, truncated towards zero at six fractional\n  digits: `*_pct` and `pct` fields in percent (12.5 means 12.5%), `graduation_progress` from 0 to 1.\n- A USD value is null when its quote asset has no fresh USD price; the request still succeeds.\n- Addresses are answered as 0x and 64 lowercase hex digits; any valid spelling is accepted.\n- Times are unix seconds.\n- Token images are third-party URLs. Load them through your own image proxy: fetching them\n  directly reveals visitor IP addresses to their hosts.\n- Each request runs with a 5 s database statement timeout.\n\nRegions (`GET /v1/geo` says what the region of a request may use):\n- The country is read from the `CF-IPCountry` header, and only when the server runs with\n  `TRUST_CF_HEADER=true`. Set that only behind Cloudflare with IP Geolocation on, and with the\n  origin accepting traffic from Cloudflare alone: through Cloudflare Tunnel, Authenticated\n  Origin Pulls (mTLS), or a firewall allowing only Cloudflare IP ranges. Anyone who reaches\n  the origin directly can otherwise send any `CF-IPCountry`. A Cloudflare WAF rule blocking\n  the sanctioned countries adds a second line. Without the setting every country is unknown.\n- A sanctioned country gets 451 `region_unavailable` on every route but `GET /v1/geo`.\n- A token is stock-paired when its quote is a listed stock, or a quote any executed\n  QuoteRegistry config ever marked as a stock (it stays one if later disabled).\n- Where stock-paired markets are restricted, and when the country is unknown, stock routes\n  and stock-paired tokens answer 451 `stocks_unavailable`, and lists leave stock-paired\n  markets out.\n- Every answer carries `Vary: CF-IPCountry` and `Cache-Control: private, no-store`.\n\nLive updates: `GET /v1/stream` is a WebSocket; its operation describes the protocol.\n\nPoints are a non-transferable loyalty score with no promised value.",
     "title": "Starkets API",
     "version": "1.0.0"
   },
@@ -1936,6 +1941,50 @@
         ]
       }
     },
+    "/v1/stream": {
+      "get": {
+        "description": "Live updates over WebSocket: upgrade-only. Any other request answers 426 `upgrade_required`.\n\nRequests, one JSON text message each: `{\"op\":\"subscribe\",\"channel\":C}` and\n`{\"op\":\"unsubscribe\",\"channel\":C}`. Channels:\n- `markets`: market items (the `TokenItem` of `/v1/markets`) of tokens whose data changed.\n  Hidden tokens never appear; flagged ones appear with their status and flags.\n- `trades:<token>`: new trades of a launch token (the `Trade` of\n  `/v1/tokens/{address}/trades`), oldest first in chain order, only those after the\n  subscription: there is no backfill.\n- `candles:<token>:<interval>:<currency>`: the latest candle (the `Candle` of\n  `/v1/tokens/{address}/ohlc`) each time it changes, after the previous candle when a new\n  bucket opened and the previous one changed since it was last pushed. Intervals and\n  currencies are those of the chart. Buckets without trades are not pushed: carry the previous\n  close into them, as the chart does.\n\nAddresses take any spelling; answers name channels with the address as 0x and 64 lowercase\nhex digits.\n\nMessages from the server:\n- `{\"channel\":C,\"op\":\"subscribed\"}` and `{\"channel\":C,\"op\":\"unsubscribed\"}` answer each\n  request, in request order. Subscribing twice is answered twice and counts once.\n  Unsubscribing from a channel never subscribed is answered the same, not as an error.\n- `{\"channel\":C,\"data\":[...]}`: the changed items, in the REST shapes above.\n- `{\"channel\":C,\"op\":\"resync\"}`: what the channel pushed may be incomplete or belong to a\n  rolled-back chain branch (a reorganisation, notifications lost while the server was\n  reconnecting to its database, more trades than one push carries, or for `markets` a change\n  too large to name its tokens). Fetch the REST data again; pushes continue from there.\n- `{\"op\":\"ping\"}` every 25 s. It needs no answer.\n- `{\"error\":{\"code\":...,\"message\":...}}` answers a request that failed, with `channel` when\n  the request named a well-formed channel. The connection stays open.\n\nTo follow a channel: subscribe, wait for `subscribed`, then fetch the REST data. Pushed trades\nwhose `block_number` is at or below that response's `meta.indexed_block` are already in it.\n\nLimits:\n- Messages up to 4096 bytes; longer ones are answered `invalid_message`, and\n  frames over 64 KiB close the connection with 1009.\n- 50 subscriptions per connection (`subscription_limit`).\n- 64 messages awaiting an answer (`rate_limited`).\n- A connection that leaves more than 1 MiB unread is closed\n  with 1013. The server closes connections with 1001 when it shuts down. In both cases,\n  reconnect and subscribe again.\n\nRegions: the upgrade from a sanctioned country is refused with 451 `region_unavailable`. The\nregion of a connection is decided once, at the upgrade. Where stock-paired markets are\nrestricted, and when the country is unknown, subscribing to the `trades:` or `candles:` channel\nof a stock-paired token is answered `stocks_unavailable` and subscribes nothing, and `markets`\npushes leave stock-paired items out.",
+        "responses": {
+          "101": {
+            "description": "Switching to the WebSocket protocol."
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The request is not a WebSocket upgrade."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`region_unavailable`: the upgrade comes from a sanctioned country."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          }
+        },
+        "summary": "Live updates (WebSocket)",
+        "tags": [
+          "stream"
+        ]
+      }
+    },
     "/v1/tokens/{address}": {
       "get": {
         "parameters": [
@@ -2523,6 +2572,9 @@
     },
     {
       "name": "protocol"
+    },
+    {
+      "name": "stream"
     }
   ],
   "webhooks": {}

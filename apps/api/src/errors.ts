@@ -22,6 +22,11 @@ export const ERROR_CODES = [
   'internal_error',
   'region_unavailable',
   'stocks_unavailable',
+  'upgrade_required',
+  'invalid_message',
+  'invalid_channel',
+  'subscription_limit',
+  'rate_limited',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
