@@ -38,6 +38,11 @@ export interface MarketPageQuery {
   /** The sort key of the last row of the previous page; null for the first page. */
   after: readonly [string, string] | null;
   limit: number;
+  /**
+   * The ranking time of `top` and `trending`: windows and decay are measured from it, and swaps
+   * after it do not count. Every page of one walk passes the first page's time, so the clock
+   * moving on between pages can neither repeat nor skip a row.
+   */
   nowSec: number;
 }
 
@@ -76,7 +81,7 @@ function volumeRows(fromBucket: number, nowSec: number, decay: boolean): SQL {
     union all
     select s.token, ${weigh(sql`s.volume_usd_ray`, sql`${nowSec}::int8 - s.ts`)} as v
       from swaps s join pools p on p.pool_id = s.pool_id and p.kind in ('launch', 'entry')
-      where s.ts >= ${h}::int8`;
+      where s.ts >= ${h}::int8 and s.ts <= ${nowSec}::int8`;
 }
 
 /**

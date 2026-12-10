@@ -171,6 +171,49 @@ describe('GET /v1/markets', () => {
     expect(tokensOf(next.body)).toEqual([T(3), T(1)]);
   });
 
+  it('pages trending and top from the first page snapshot while the clock moves on', async () => {
+    const db = await freshDb();
+    for (const n of [1, 2, 3]) await addToken(db, { address: T(n) });
+    await addCandle(db, { token: T(1), bucketStart: H - 5 * HOUR, close: RAY, volume: usd('100') });
+    await addSwap(db, { token: T(2), ts: NOW - 60, volumeUsdRay: usd('40') });
+    await addCandle(db, { token: T(3), bucketStart: H - 2 * HOUR, close: RAY, volume: usd('60') });
+    const expected = { trending: [T(2), T(3), T(1)], top: [T(1), T(3), T(2)] };
+    for (const filter of ['trending', 'top'] as const) {
+      const first = await get(appFor(db), `/v1/markets?filter=${filter}&limit=1`);
+      const cursor = (first.body.meta as { next_cursor: string }).next_cursor;
+      // A minute later every decayed score is lower; half an hour later the UTC hour has rolled
+      // over and the windows have moved. Neither may repeat or skip a row of the first page.
+      for (const later of [60, 1900, HOUR]) {
+        const app = appFor(db, { now: () => (NOW + later) * 1000 });
+        const next = await get(app, `/v1/markets?filter=${filter}&limit=5&cursor=${cursor}`);
+        expect([...tokensOf(first.body), ...tokensOf(next.body)]).toEqual(expected[filter]);
+      }
+      const expired = await get(
+        appFor(db, { now: () => (NOW + HOUR + 1) * 1000 }),
+        `/v1/markets?filter=${filter}&cursor=${cursor}`,
+      );
+      expect(expired.status).toBe(400);
+      expect(expired.body).toEqual({
+        error: { code: 'cursor_expired', message: expect.stringMatching(/^[^;]+; [^;]+\.$/) },
+      });
+    }
+  });
+
+  it('pages a list after a later swap without letting it reorder the snapshot', async () => {
+    const db = await freshDb();
+    for (const n of [1, 2, 3]) await addToken(db, { address: T(n) });
+    await addSwap(db, { token: T(1), ts: NOW - 300, volumeUsdRay: usd('30') });
+    await addSwap(db, { token: T(2), ts: NOW - 300, volumeUsdRay: usd('20') });
+    await addSwap(db, { token: T(3), ts: NOW - 300, volumeUsdRay: usd('10') });
+    const first = await get(appFor(db), '/v1/markets?filter=top&limit=1');
+    const cursor = (first.body.meta as { next_cursor: string }).next_cursor;
+    // After the snapshot, T3 trades enough to lead; the walk still sees the snapshot order.
+    await addSwap(db, { token: T(3), ts: NOW + 30, volumeUsdRay: usd('1000') });
+    const app = appFor(db, { now: () => (NOW + 60) * 1000 });
+    const next = await get(app, `/v1/markets?filter=top&limit=5&cursor=${cursor}`);
+    expect([...tokensOf(first.body), ...tokensOf(next.body)]).toEqual([T(1), T(2), T(3)]);
+  });
+
   it('lists graduating tokens from a quarter of the way, and graduated ones apart', async () => {
     const db = await freshDb();
     const quarter = GRAD_TICK_DELTA / 4n + 1n;

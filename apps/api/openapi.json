@@ -356,6 +356,7 @@
                 "enum": [
                   "invalid_parameter",
                   "invalid_cursor",
+                  "cursor_expired",
                   "invalid_range",
                   "not_found",
                   "token_not_found",
@@ -1236,7 +1237,7 @@
     },
     "/v1/markets": {
       "get": {
-        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the last 6 hours; `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it.",
+        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the last 6 hours; `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it. Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the clock moving on never repeats or skips a row; their cursors expire an hour after the first page with 400 `cursor_expired`.",
         "parameters": [
           {
             "in": "query",

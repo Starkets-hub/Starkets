@@ -10,6 +10,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 export const ERROR_CODES = [
   'invalid_parameter',
   'invalid_cursor',
+  'cursor_expired',
   'invalid_range',
   'not_found',
   'token_not_found',

@@ -6,6 +6,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import { MARKET_SORTS, type MarketSort, marketPage } from '@starkets/db/queries';
 import { type ApiContext, nowSec } from '../context.ts';
 import { decodeCursor, encodeCursor, KEY, type KeyPart } from '../cursor.ts';
+import { ApiError } from '../errors.ts';
 import { read } from '../read.ts';
 import { router } from '../router.ts';
 import {
@@ -44,6 +45,9 @@ const route = createRoute({
     'tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time;',
     '`stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in',
     'their window. 24 h figures cover the current UTC hour and the 23 before it.',
+    'Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the',
+    'clock moving on never repeats or skips a row; their cursors expire an hour after the first',
+    'page with 400 `cursor_expired`.',
   ].join(' '),
   request: {
     query: z.object({
@@ -70,34 +74,71 @@ function quotesFor(ctx: ApiContext, pair: Pair, sort: MarketSort): string[] | nu
   return quotes === null ? stocks : quotes.filter((q) => stocks.includes(q));
 }
 
+/** How long a `top` or `trending` walk may page from its first page's ranking time. */
+export const SNAPSHOT_MAX_AGE_SECONDS = 3600;
+
+/** Lists ranked by volume as of a moment; their cursors carry that moment. */
+const SNAPSHOT_SORTS: ReadonlySet<MarketSort> = new Set(['top', 'trending']);
+
+const cursorExpired = () =>
+  new ApiError(
+    400,
+    'cursor_expired',
+    `cursor belongs to a ranking more than ${SNAPSHOT_MAX_AGE_SECONDS / 60} minutes old; request the first page again.`,
+  );
+
+interface After {
+  key: [string, string];
+  /** The ranking time of the walk, from its first page. */
+  snapshot: number | null;
+}
+
+function decodeAfter(cursor: string, filter: MarketSort, now: number): After {
+  if (!SNAPSHOT_SORTS.has(filter)) {
+    const [k1 = '', k2 = ''] = decodeCursor(cursor, filter, [PRIMARY[filter], KEY.felt]);
+    return { key: [k1, k2], snapshot: null };
+  }
+  const [k1 = '', k2 = '', at = ''] = decodeCursor(cursor, filter, [
+    PRIMARY[filter],
+    KEY.felt,
+    KEY.safeNonNegative,
+  ]);
+  const snapshot = Number(at);
+  if (snapshot > now || snapshot < now - SNAPSHOT_MAX_AGE_SECONDS) throw cursorExpired();
+  return { key: [k1, k2], snapshot };
+}
+
 export function marketsRoutes(ctx: ApiContext) {
   return router().openapi(route, async (c) => {
     const { filter, pair, cursor, limit } = c.req.valid('query');
-    const after =
-      cursor === undefined ? null : decodeCursor(cursor, filter, [PRIMARY[filter], KEY.felt]);
     const now = nowSec(ctx);
+    const after = cursor === undefined ? null : decodeAfter(cursor, filter, now);
+    // `top` and `trending` rank, and show 24 h figures, as of the walk's first page.
+    const rankedAt = after?.snapshot ?? now;
     const body = await read(ctx, async (scope) => {
       const rows = await marketPage(scope.tx, {
         sort: filter,
         quotes: quotesFor(ctx, pair, filter),
-        after: after === null ? null : [after[0] ?? '', after[1] ?? ''],
+        after: after === null ? null : after.key,
         limit: limit + 1,
-        nowSec: now,
+        nowSec: rankedAt,
       });
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       const items = await tokenItems(
         scope,
         page.map((r) => r.address),
-        now,
+        rankedAt,
         ctx.ipfsGateway,
       );
+      const nextKey =
+        last === undefined ? null : SNAPSHOT_SORTS.has(filter) ? [...last.key, rankedAt] : last.key;
       return {
         data: items,
         meta: {
           ...scope.meta,
           next_cursor:
-            rows.length > limit && last !== undefined ? encodeCursor(filter, last.key) : null,
+            rows.length > limit && nextKey !== null ? encodeCursor(filter, nextKey) : null,
         },
       };
     });

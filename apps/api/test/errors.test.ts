@@ -3,7 +3,7 @@
  * cause and the fix, with no internals.
  */
 import { describe, expect, it } from 'vitest';
-import { appFor, freshDb, get } from './support.ts';
+import { appFor, freshDb, get, NOW } from './support.ts';
 
 /** One sentence: a cause, a semicolon, a fix, a full stop. */
 const SENTENCE = /^[^;.]+; [^;]+\.$/;
@@ -75,6 +75,7 @@ describe('errors', () => {
     const app = appFor(await freshDb());
     const FELT = `0x${'1'.repeat(64)}`;
     const TOKEN = `0x0${'7'.repeat(63)}`;
+    const AT = String(NOW);
     const encode = (f: string, k: string[]) =>
       Buffer.from(JSON.stringify({ f, k })).toString('base64url');
     const cases: [string, string][] = [
@@ -82,9 +83,12 @@ describe('errors', () => {
       ['/v1/markets?filter=new', encode('new', ['9999999999999999999', FELT])],
       ['/v1/markets?filter=graduating', encode('graduating', ['-9999999999999999999', FELT])],
       // A float8 overflow, a negative score and a negative volume.
-      ['/v1/markets?filter=trending', encode('trending', ['1e+999', FELT])],
-      ['/v1/markets?filter=trending', encode('trending', ['-1', FELT])],
-      ['/v1/markets?filter=top', encode('top', ['-5', FELT])],
+      ['/v1/markets?filter=trending', encode('trending', ['1e+999', FELT, AT])],
+      ['/v1/markets?filter=trending', encode('trending', ['-1', FELT, AT])],
+      ['/v1/markets?filter=top', encode('top', ['-5', FELT, AT])],
+      // A ranking time that is no number of seconds, and one missing.
+      ['/v1/markets?filter=top', encode('top', ['5', FELT, '1.5'])],
+      ['/v1/markets?filter=trending', encode('trending', ['5', FELT])],
       // A block past the safe integers, a tx index past int4, a negative event index.
       [`/v1/tokens/${TOKEN}/trades`, encode('trades', ['9007199254740993', '0', '0'])],
       [`/v1/tokens/${TOKEN}/trades`, encode('trades', ['1', '9999999999', '0'])],
