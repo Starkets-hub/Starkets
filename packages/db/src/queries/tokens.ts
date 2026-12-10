@@ -2,7 +2,7 @@
  * Launch token reads: the stored row with its pool state and moderation, its trades, holders
  * and fee earnings. Amounts stay raw `bigint` token units; the API applies decimals.
  */
-import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Db, DbTx } from '../client.ts';
 import {
@@ -111,6 +111,35 @@ export interface TradeRow {
 /** A trade's place in chain order, the trades list's sort key. */
 export type TradeKey = readonly [blockNumber: number, txIndex: number, eventIndex: number];
 
+const tradeColumns = {
+  txHash: swaps.txHash,
+  blockNumber: swaps.blockNumber,
+  txIndex: swaps.txIndex,
+  eventIndex: swaps.eventIndex,
+  ts: swaps.ts,
+  trader: swaps.trader,
+  side: swaps.side,
+  memeAmount: swaps.memeAmount,
+  quoteAmount: swaps.quoteAmount,
+  priceUsdRay: swaps.priceUsdRay,
+  volumeUsdRay: swaps.volumeUsdRay,
+  viaTradeRouter: swaps.viaTradeRouter,
+};
+
+const chainKey = sql`(${swaps.blockNumber}, ${swaps.txIndex}, ${swaps.eventIndex})`;
+const keyValue = (key: TradeKey) => sql`(${key[0]}, ${key[1]}, ${key[2]})`;
+
+/** Swaps of `token` in its market pools, filtered by `where`. */
+const marketTrades = (db: Reader, token: string, where: SQL | undefined) =>
+  db
+    .select(tradeColumns)
+    .from(swaps)
+    .innerJoin(
+      pools,
+      and(eq(pools.poolId, swaps.poolId), inArray(pools.kind, [...MARKET_POOL_KINDS])),
+    )
+    .where(and(eq(swaps.token, token), where));
+
 /** `token`'s trades newest first, strictly older than `before` when given. */
 export async function trades(
   db: Reader,
@@ -118,32 +147,24 @@ export async function trades(
   before: TradeKey | null,
   limit: number,
 ): Promise<TradeRow[]> {
-  const older =
-    before === null
-      ? undefined
-      : sql`(${swaps.blockNumber}, ${swaps.txIndex}, ${swaps.eventIndex}) < (${before[0]}, ${before[1]}, ${before[2]})`;
-  return db
-    .select({
-      txHash: swaps.txHash,
-      blockNumber: swaps.blockNumber,
-      txIndex: swaps.txIndex,
-      eventIndex: swaps.eventIndex,
-      ts: swaps.ts,
-      trader: swaps.trader,
-      side: swaps.side,
-      memeAmount: swaps.memeAmount,
-      quoteAmount: swaps.quoteAmount,
-      priceUsdRay: swaps.priceUsdRay,
-      volumeUsdRay: swaps.volumeUsdRay,
-      viaTradeRouter: swaps.viaTradeRouter,
-    })
-    .from(swaps)
-    .innerJoin(
-      pools,
-      and(eq(pools.poolId, swaps.poolId), inArray(pools.kind, [...MARKET_POOL_KINDS])),
-    )
-    .where(and(eq(swaps.token, token), older))
+  return marketTrades(
+    db,
+    token,
+    before === null ? undefined : sql`${chainKey} < ${keyValue(before)}`,
+  )
     .orderBy(desc(swaps.blockNumber), desc(swaps.txIndex), desc(swaps.eventIndex))
+    .limit(limit);
+}
+
+/** `token`'s trades oldest first, strictly newer than `after` when given: what a stream pushes. */
+export async function tradesAfter(
+  db: Reader,
+  token: string,
+  after: TradeKey | null,
+  limit: number,
+): Promise<TradeRow[]> {
+  return marketTrades(db, token, after === null ? undefined : sql`${chainKey} > ${keyValue(after)}`)
+    .orderBy(asc(swaps.blockNumber), asc(swaps.txIndex), asc(swaps.eventIndex))
     .limit(limit);
 }
 
