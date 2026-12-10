@@ -550,17 +550,20 @@ describe('connection lifecycle', () => {
     expect(live.notifier.listening).toBe(0);
   });
 
-  it('closes a socket that stops reading with 1013, without holding up the others', async () => {
+  it('closes a socket that stops reading with 1013 and frees it, without holding up others', async () => {
     const { stream, timers, notifier } = await directStream(await seeded());
     const slow = stub(1024 * 1024 + 1);
     const fast = stub(10);
     stream.connect(slow, OPEN_TIER);
-    stream.connect(fast, OPEN_TIER);
+    const fastConnection = stream.connect(fast, OPEN_TIER);
 
     timers.advance(25_000);
     expect(slow.closes).toEqual([[1013, expect.stringMatching(/reading/)]]);
+    // Its close frame waits behind the unread bytes: the socket is torn down at once.
+    expect(slow.terminated).toBe(1);
     expect(fast.sent).toEqual(['{"op":"ping"}']);
     expect(stream.stats.sockets).toBe(1);
+    fastConnection.pong();
     timers.advance(25_000);
     expect(slow.sent).toHaveLength(1);
     expect(fast.sent).toHaveLength(2);
@@ -569,6 +572,30 @@ describe('connection lifecycle', () => {
     expect(fast.closes).toEqual([[1001, expect.stringMatching(/shutting down/)]]);
     expect(timers.active).toBe(0);
     expect(notifier.listening).toBe(0);
+  });
+
+  it('pings at the protocol level and drops a socket that missed one pong', async () => {
+    const { stream, timers } = await directStream(await seeded());
+    const quiet = stub(0);
+    const lively = stub(0);
+    stream.connect(quiet, OPEN_TIER);
+    const livelyConnection = stream.connect(lively, OPEN_TIER);
+
+    timers.advance(25_000);
+    expect([quiet.pings, lively.pings]).toEqual([1, 1]);
+    expect(quiet.sent).toEqual(['{"op":"ping"}']);
+    livelyConnection.pong();
+    timers.advance(24_999);
+    expect(quiet.terminated).toBe(0);
+
+    // A whole interval without a pong: the peer is gone, and its socket is torn down.
+    timers.advance(1);
+    expect(quiet.terminated).toBe(1);
+    expect(quiet.closes).toEqual([]);
+    expect([quiet.pings, lively.pings]).toEqual([1, 2]);
+    expect(stream.stats.sockets).toBe(1);
+    expect(timers.active).toBe(1);
+    await stream.close();
   });
 
   it('retries a refresh the database failed, then pushes everything since', async () => {
@@ -872,6 +899,8 @@ function stub(buffered: number) {
   const socket = {
     sent: [] as string[],
     closes: [] as [number, string][],
+    pings: 0,
+    terminated: 0,
     bufferedAmount: 0,
     send(text: string) {
       socket.sent.push(text);
@@ -879,6 +908,12 @@ function stub(buffered: number) {
     },
     close(code: number, reason: string) {
       socket.closes.push([code, reason]);
+    },
+    ping() {
+      socket.pings++;
+    },
+    terminate() {
+      socket.terminated++;
     },
   };
   return socket satisfies StreamSocket;

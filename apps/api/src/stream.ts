@@ -111,6 +111,10 @@ export interface StreamSocket {
   send(text: string): void;
   close(code: number, reason: string): void;
   readonly bufferedAmount: number;
+  /** A protocol-level ping; the peer's pong is reported with `StreamConnection.pong`. */
+  ping?(): void;
+  /** Tears the socket down at once, without a closing handshake. */
+  terminate?(): void;
 }
 
 export interface StreamDeps {
@@ -126,6 +130,8 @@ export interface StreamDeps {
 /** One socket's side of the stream: the transport feeds it messages and its close. */
 export interface StreamConnection {
   receive(data: unknown): void;
+  /** The peer answered a protocol-level ping. */
+  pong(): void;
   closed(): void;
 }
 
@@ -345,6 +351,8 @@ interface Connection {
   pending: number;
   open: boolean;
   ping: unknown;
+  /** A protocol-level ping went out and its pong has not come back. */
+  awaitingPong: boolean;
 }
 
 /** What a notification asks of one channel. */
@@ -463,12 +471,10 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     try {
       conn.socket.send(text);
     } catch {
-      drop(conn, CLOSE_TRY_AGAIN_LATER, SLOW_REASON);
+      dropSlow(conn);
       return;
     }
-    if (conn.socket.bufferedAmount > MAX_BUFFERED_BYTES) {
-      drop(conn, CLOSE_TRY_AGAIN_LATER, SLOW_REASON);
-    }
+    if (conn.socket.bufferedAmount > MAX_BUFFERED_BYTES) dropSlow(conn);
   }
 
   const reply = (conn: Connection, message: object) => send(conn, JSON.stringify(message));
@@ -498,22 +504,52 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   }
 
   /** Releases a socket: its heartbeat, its subscriptions and, unless gone already, the socket. */
-  function release(conn: Connection, close?: { code: number; reason: string }): void {
+  /**
+   * Forgets the socket. `close` sends it a close frame; `terminate` then tears it down at once,
+   * for a peer that is gone or does not read (its close frame would wait behind unread bytes).
+   */
+  function release(
+    conn: Connection,
+    close?: { code: number; reason: string },
+    terminate = false,
+  ): void {
     if (!conn.open) return;
     conn.open = false;
     timers.clearInterval(conn.ping);
     for (const name of [...conn.subscriptions.keys()]) leave(conn, name);
     connections.delete(conn);
-    if (close !== undefined) {
-      try {
-        conn.socket.close(close.code, close.reason);
-      } catch {
-        // Already closing: nothing more to release.
-      }
+    try {
+      if (close !== undefined) conn.socket.close(close.code, close.reason);
+      if (terminate) conn.socket.terminate?.();
+    } catch {
+      // Already closing: nothing more to release.
     }
   }
 
   const drop = (conn: Connection, code: number, reason: string) => release(conn, { code, reason });
+  const dropSlow = (conn: Connection) =>
+    release(conn, { code: CLOSE_TRY_AGAIN_LATER, reason: SLOW_REASON }, true);
+
+  /**
+   * Every `PING_INTERVAL_MS`: a socket that left the last protocol ping unanswered is gone and
+   * torn down; any other gets a protocol ping and the JSON one.
+   */
+  function heartbeat(conn: Connection): void {
+    if (conn.awaitingPong) {
+      release(conn, undefined, true);
+      return;
+    }
+    if (conn.socket.ping !== undefined) {
+      try {
+        conn.socket.ping();
+        conn.awaitingPong = true;
+      } catch {
+        release(conn, undefined, true);
+        return;
+      }
+    }
+    send(conn, PING);
+  }
 
   function join(conn: Connection, spec: ChannelSpec, seed: Seed): void {
     let channel = channels.get(spec.name);
@@ -1044,6 +1080,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         pending: 0,
         open: !closed,
         ping: null,
+        awaitingPong: false,
       };
       if (closed || connections.size >= maxConnections) {
         conn.open = false;
@@ -1051,10 +1088,10 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
           closed ? CLOSE_GOING_AWAY : CLOSE_TRY_AGAIN_LATER,
           closed ? SHUTDOWN_REASON : FULL_REASON,
         );
-        return { receive() {}, closed() {} };
+        return { receive() {}, pong() {}, closed() {} };
       }
       connections.add(conn);
-      conn.ping = timers.setInterval(() => send(conn, PING), PING_INTERVAL_MS);
+      conn.ping = timers.setInterval(() => heartbeat(conn), PING_INTERVAL_MS);
       return {
         receive(data) {
           if (!conn.open) return;
@@ -1079,6 +1116,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
             .finally(() => {
               conn.pending--;
             });
+        },
+        pong() {
+          conn.awaitingPong = false;
         },
         closed() {
           release(conn);
@@ -1150,9 +1190,13 @@ export function liveStream(
             get bufferedAmount() {
               return raw?.bufferedAmount ?? 0;
             },
+            ...(raw === undefined
+              ? {}
+              : { ping: () => raw.ping(), terminate: () => raw.terminate() }),
           },
           tier,
         );
+        raw?.on('pong', () => connection?.pong());
       },
       onMessage(event) {
         connection?.receive(event.data);
