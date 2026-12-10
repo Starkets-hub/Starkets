@@ -119,6 +119,10 @@ export interface StreamStats {
   channels: number;
   /** Fan-out reads run so far. */
   refreshes: number;
+  /** The block of the last notification, null before one or after notifications were lost. */
+  heard: number | null;
+  /** When the last notification arrived (milliseconds since the epoch), null before one. */
+  heardAt: number | null;
 }
 
 export interface Stream {
@@ -322,6 +326,20 @@ interface Seed {
   position: Position;
 }
 
+/**
+ * What was heard while a subscription read its seed: its channel may not exist yet, so nothing
+ * marks it; at the join the subscription marks it with what it missed.
+ */
+interface SeedWatch {
+  spec: ChannelSpec;
+  touched: boolean;
+  resyncFrom: number | null;
+  /** `markets`: the tokens named meanwhile; null once one notification named none. */
+  tokens: Set<string> | null;
+  /** Notifications were lost meanwhile: the channel resyncs whatever it saw. */
+  lost: boolean;
+}
+
 type Outcome =
   | { kind: 'resync'; position: Position }
   | { kind: 'trades'; rows: { key: TradeKey; item: Trade }[] }
@@ -366,11 +384,14 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   /** Channel names of each token. */
   const byToken = new Map<string, Set<string>>();
   const marks = new Map<string, Mark>();
+  /** Subscription reads in flight. */
+  const watches = new Set<SeedWatch>();
   const idlers: (() => void)[] = [];
   let unlisten: (() => Promise<void>) | null = null;
   let starting: Promise<void> | null = null;
   /** The block of the last notification: the indexer's blocks only rise, but after a rollback. */
   let heard: number | null = null;
+  let heardAt: number | null = null;
   let running: Promise<void> | null = null;
   let retry: unknown = null;
   let closed = false;
@@ -482,8 +503,12 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     return { cursor: null, last: null };
   }
 
-  /** The subscription's read: the token, the region decision on a fresh stock set, the seed. */
-  function seed(conn: Connection, spec: ChannelSpec): Promise<Seed> {
+  /**
+   * The subscription's read: the token, the region decision on a fresh stock set, the seed.
+   * `watch` collects the notifications heard from before the read until the join.
+   */
+  function seed(conn: Connection, spec: ChannelSpec, watch: SeedWatch): Promise<Seed> {
+    watches.add(watch);
     return read(ctx, async (scope) => {
       let quote: string | null = null;
       if (spec.kind !== 'markets') {
@@ -731,6 +756,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     // A block at or below the last one heard is a rollback; before any is heard, assume one.
     const resyncFrom = heard === null || note.block <= heard ? note.block : null;
     heard = note.block;
+    heardAt = ctx.nowMs();
+    for (const watch of watches) observe(watch, note, resyncFrom);
     if (note.tokens === null) {
       for (const name of channels.keys()) mark(name, resyncFrom, null);
     } else {
@@ -744,6 +771,23 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     schedule();
   }
 
+  function observe(watch: SeedWatch, note: Note, resyncFrom: number | null): void {
+    const spec = watch.spec;
+    const affected =
+      note.tokens === null ||
+      (spec.kind === 'markets' ? note.tokens.length > 0 : note.tokens.includes(spec.token));
+    if (!affected) return;
+    watch.touched = true;
+    if (resyncFrom !== null) {
+      watch.resyncFrom =
+        watch.resyncFrom === null ? resyncFrom : Math.min(watch.resyncFrom, resyncFrom);
+    }
+    if (watch.tokens !== null) {
+      if (note.tokens === null) watch.tokens = null;
+      else for (const t of note.tokens) watch.tokens.add(t);
+    }
+  }
+
   /**
    * Notifications were lost (the listen connection was down, or a payload was unreadable):
    * everyone resyncs. The block heard before is forgotten too: a rollback among the lost
@@ -753,6 +797,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   function lost(): void {
     if (closed) return;
     heard = null;
+    for (const watch of watches) watch.lost = true;
     for (const name of channels.keys()) mark(name, Number.NEGATIVE_INFINITY, null);
     schedule();
   }
@@ -782,15 +827,28 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         replyError(conn, subscriptionLimit(), spec.name);
         return;
       }
+      const watch: SeedWatch = {
+        spec,
+        touched: false,
+        resyncFrom: null,
+        tokens: new Set(),
+        lost: false,
+      };
       let seeded: Seed;
       try {
-        seeded = await seed(conn, spec);
+        seeded = await seed(conn, spec, watch);
       } catch (err) {
+        watches.delete(watch);
         replyError(conn, err, spec.name);
         return;
       }
+      watches.delete(watch);
       if (!conn.open) return;
       join(conn, spec, seeded);
+      // Heard while the seed was read: the channel may not have existed to be marked.
+      if (watch.lost) mark(spec.name, Number.NEGATIVE_INFINITY, null);
+      else if (watch.touched) mark(spec.name, watch.resyncFrom, watch.tokens);
+      schedule();
     }
     reply(conn, { channel: spec.name, op: 'subscribed' });
   }
@@ -876,7 +934,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     },
 
     get stats() {
-      return { sockets: connections.size, channels: channels.size, refreshes };
+      return { sockets: connections.size, channels: channels.size, refreshes, heard, heardAt };
     },
   };
 }

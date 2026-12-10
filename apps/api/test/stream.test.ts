@@ -3,7 +3,7 @@
  * with real `NOTIFY` exactly as the indexer commits. The heartbeat runs on a manual clock.
  */
 import type { PGlite } from '@electric-sql/pglite';
-import { type Db, swaps } from '@starkets/db';
+import { type ClosableDb, type Db, swaps } from '@starkets/db';
 import { NOTIFY_CHANNEL, notifyPayload } from '@starkets/indexer/testing';
 import { gt, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -592,7 +592,132 @@ describe('connection lifecycle', () => {
   });
 });
 
+describe('notifications during a first subscription read', () => {
+  const channel = tradesOf(A);
+
+  async function setup() {
+    const db = await seeded();
+    for (const block of [1001, 1002, 1003]) {
+      await addSwap(db, { token: A, ts: NOW - 30 + (block - 1000), block });
+    }
+    await setIndexed(db, { cursorBlock: 1003, headBlock: 1003, updatedAt: NOW - 5 });
+    const g = gated(db);
+    const { stream } = await directStream(g.db);
+    await notifyRaw(db, 1003, []);
+    await vi.waitFor(() => expect(stream.stats.heard).toBe(1003));
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    const hold = g.hold();
+    connection.receive(JSON.stringify({ op: 'subscribe', channel }));
+    // The subscription has read its seed and waits: the channel does not exist yet.
+    await hold.reached;
+    return { db, stream, socket, release: hold.release };
+  }
+
+  it('resyncs the new channel on a rollback heard while its seed was read', async () => {
+    const { db, stream, socket, release } = await setup();
+    await db.delete(swaps).where(gt(swaps.blockNumber, 1002));
+    await setIndexed(db, { cursorBlock: 1002, headBlock: 1002, updatedAt: NOW - 5 });
+    await notifyRaw(db, 1002, null);
+    await vi.waitFor(() => expect(stream.stats.heard).toBe(1002));
+
+    release();
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThanOrEqual(2));
+    await stream.idle();
+    expect(socket.sent.map((m) => JSON.parse(m))).toEqual([
+      { channel, op: 'subscribed' },
+      { channel, op: 'resync' },
+    ]);
+    await stream.close();
+  });
+
+  it('pushes a trade notified while the seed was read', async () => {
+    const { db, stream, socket, release } = await setup();
+    const trade = await addSwap(db, { token: A, ts: NOW - 5, block: 1004 });
+    await setIndexed(db, { cursorBlock: 1004, headBlock: 1004, updatedAt: NOW - 5 });
+    await notifyRaw(db, 1004, [A]);
+    await vi.waitFor(() => expect(stream.stats.heard).toBe(1004));
+
+    release();
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThanOrEqual(2));
+    await stream.idle();
+    expect(socket.sent.map((m) => JSON.parse(m))).toEqual([
+      { channel, op: 'subscribed' },
+      { channel, data: [expect.objectContaining({ tx_hash: trade, block_number: 1004 })] },
+    ]);
+    await stream.close();
+  });
+});
+
 const OPEN_TIER = { country: 'SG', site: true, stocks: true };
+
+/** Sends `{block, tokens}` on the indexer's channel, as one committed range would. */
+async function notifyRaw(db: Db, block: number, tokens: string[] | null) {
+  await db.execute(sql`select pg_notify(${NOTIFY_CHANNEL}, ${notifyPayload(block, tokens)})`);
+}
+
+/**
+ * `db` whose transactions can be held after they commit, so a test acts while a read's result
+ * is on its way. Counts the transactions in flight, held ones included.
+ */
+function gated(db: ClosableDb) {
+  let holdNext: { reached: () => void; wait: Promise<void> } | null = null;
+  let holdAll: Promise<void> | null = null;
+  const counts = { inFlight: 0, maxInFlight: 0 };
+  const proxy = new Proxy(db, {
+    get(target, property) {
+      if (property === 'transaction') {
+        return async (...args: Parameters<Db['transaction']>) => {
+          const gate = holdNext;
+          holdNext = null;
+          counts.inFlight++;
+          counts.maxInFlight = Math.max(counts.maxInFlight, counts.inFlight);
+          try {
+            const result = await target.transaction(...args);
+            if (gate !== null) {
+              gate.reached();
+              await gate.wait;
+            }
+            if (holdAll !== null) await holdAll;
+            return result;
+          } finally {
+            counts.inFlight--;
+          }
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return {
+    db: proxy,
+    counts,
+    /** Holds the next transaction once it committed. */
+    hold() {
+      let reached = () => {};
+      let release = () => {};
+      const reachedP = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      holdNext = { reached, wait };
+      return { reached: reachedP, release };
+    },
+    /** Holds every transaction from now on until the returned function is called. */
+    holdEvery() {
+      let release = () => {};
+      holdAll = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        holdAll = null;
+        release();
+      };
+    },
+  };
+}
 
 /** A stream with no server: the test plays the sockets. */
 async function directStream(db: Db) {
