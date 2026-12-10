@@ -13,7 +13,8 @@
       "!!phase0",
       "!!docs",
       "!!**/test/fixtures",
-      "!!packages/db/drizzle"
+      "!!packages/db/drizzle",
+      "!!apps/api/openapi.json"
     ]
   },
   "formatter": {

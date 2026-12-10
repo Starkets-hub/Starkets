@@ -1,0 +1,2182 @@
+{
+  "components": {
+    "parameters": {},
+    "schemas": {
+      "Account": {
+        "description": "Holdings largest balance first, created tokens newest first, at most 100 of each.",
+        "properties": {
+          "claimable": {
+            "items": {
+              "properties": {
+                "meme_amount": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": "string"
+                },
+                "quote": {
+                  "$ref": "#/components/schemas/Quote"
+                },
+                "quote_amount": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": "string"
+                },
+                "token": {
+                  "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+                  "pattern": "^0x[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token",
+                "quote",
+                "quote_amount",
+                "meme_amount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/TokenItem"
+            },
+            "type": "array"
+          },
+          "holdings": {
+            "items": {
+              "properties": {
+                "amount": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": "string"
+                },
+                "token": {
+                  "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+                  "pattern": "^0x[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "value_usd": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "token",
+                "amount",
+                "value_usd"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "points": {
+            "$ref": "#/components/schemas/AccountPoints"
+          }
+        },
+        "required": [
+          "holdings",
+          "created",
+          "claimable",
+          "points"
+        ],
+        "type": "object"
+      },
+      "AccountPoints": {
+        "properties": {
+          "account": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "by_kind": {
+            "properties": {
+              "creator": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "lp": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "trader": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "trader",
+              "creator",
+              "lp"
+            ],
+            "type": "object"
+          },
+          "rank": {
+            "description": "Place on the all-kinds leaderboard; null without Points.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "total",
+          "by_kind",
+          "rank"
+        ],
+        "type": "object"
+      },
+      "Candle": {
+        "properties": {
+          "close": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "high": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "low": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "open": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "t": {
+            "description": "Bucket start.",
+            "type": "integer"
+          },
+          "trades": {
+            "type": "integer"
+          },
+          "volume": {
+            "description": "Volume in whole units of the chart currency.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "t",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "trades"
+        ],
+        "type": "object"
+      },
+      "Earnings": {
+        "description": "Creator-side fee totals. Meme amounts in whole tokens, quote amounts in whole quote.",
+        "properties": {
+          "burned": {
+            "description": "Every token of this launch ever burned.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "buyback_burns": {
+            "items": {
+              "properties": {
+                "amount_in": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": "string"
+                },
+                "burned": {
+                  "description": "An exact decimal string.",
+                  "example": "0.000000000001",
+                  "pattern": "^-?\\d+(\\.\\d+)?$",
+                  "type": "string"
+                },
+                "burns": {
+                  "type": "integer"
+                },
+                "token_in": {
+                  "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+                  "pattern": "^0x[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token_in",
+                "amount_in",
+                "burned",
+                "burns"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "claimable": {
+            "description": "Credited to the creator by fee collections and not yet claimed.",
+            "properties": {
+              "meme": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "quote": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "quote",
+              "meme"
+            ],
+            "type": "object"
+          },
+          "claimed": {
+            "properties": {
+              "claims": {
+                "type": "integer"
+              },
+              "meme": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "quote": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "quote",
+              "meme",
+              "claims"
+            ],
+            "type": "object"
+          },
+          "collected": {
+            "properties": {
+              "burn_meme": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "collections": {
+                "type": "integer"
+              },
+              "creator_buyback_quote": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "creator_meme": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "creator_quote": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "protocol_quote": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "creator_meme",
+              "burn_meme",
+              "creator_quote",
+              "creator_buyback_quote",
+              "protocol_quote",
+              "collections"
+            ],
+            "type": "object"
+          },
+          "quote": {
+            "$ref": "#/components/schemas/Quote"
+          }
+        },
+        "required": [
+          "quote",
+          "collected",
+          "claimed",
+          "claimable",
+          "buyback_burns",
+          "burned"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "invalid_parameter",
+                  "invalid_cursor",
+                  "invalid_range",
+                  "not_found",
+                  "token_not_found",
+                  "stock_not_found",
+                  "not_indexed",
+                  "database_unavailable",
+                  "query_timeout",
+                  "internal_error"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "One English sentence naming the cause and the fix.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "head_block": {
+            "description": "Chain head the indexer last saw.",
+            "type": "integer"
+          },
+          "indexed_block": {
+            "type": "integer"
+          },
+          "lag_blocks": {
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "degraded when the indexer last wrote more than 30 s ago.",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "indexed_block",
+          "head_block",
+          "lag_blocks",
+          "lag_seconds",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Holder": {
+        "properties": {
+          "account": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "amount": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "label": {
+            "description": "Set for protocol accounts: `pool` is Ekubo Core, which holds pool liquidity.",
+            "enum": [
+              "pool",
+              "positions",
+              "launcher",
+              "trade_router",
+              "fee_router",
+              "treasury",
+              "growth"
+            ],
+            "type": "string"
+          },
+          "pct": {
+            "description": "Share of the supply not burned.",
+            "example": "2.4",
+            "pattern": "^-?\\d+(\\.\\d{1,6})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "amount",
+          "pct"
+        ],
+        "type": "object"
+      },
+      "LpLeaderboardEntry": {
+        "properties": {
+          "account": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "points": {
+            "description": "LP Points earned in this entry pool.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "account",
+          "points"
+        ],
+        "type": "object"
+      },
+      "MarketState": {
+        "properties": {
+          "calendar_covered": {
+            "description": "False beyond the NYSE holiday tables: only weekends are known closures then, so show the state as unverified.",
+            "type": "boolean"
+          },
+          "next_open": {
+            "description": "ISO 8601 UTC time of the next session open.",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "weekend",
+              "holiday",
+              "after_hours"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "next_open",
+          "calendar_covered"
+        ],
+        "type": "object"
+      },
+      "Meta": {
+        "properties": {
+          "indexed_block": {
+            "description": "Last block fully indexed.",
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "description": "Seconds since the indexer last committed or polled.",
+            "type": "integer"
+          },
+          "network": {
+            "enum": [
+              "sepolia",
+              "mainnet"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "indexed_block",
+          "lag_seconds"
+        ],
+        "type": "object"
+      },
+      "PageMeta": {
+        "properties": {
+          "indexed_block": {
+            "description": "Last block fully indexed.",
+            "type": "integer"
+          },
+          "lag_seconds": {
+            "description": "Seconds since the indexer last committed or polled.",
+            "type": "integer"
+          },
+          "network": {
+            "enum": [
+              "sepolia",
+              "mainnet"
+            ],
+            "type": "string"
+          },
+          "next_cursor": {
+            "description": "Send as `cursor` for the next page; null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "network",
+          "indexed_block",
+          "lag_seconds",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "PointsLeaderboardEntry": {
+        "properties": {
+          "account": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "points": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "account",
+          "points"
+        ],
+        "type": "object"
+      },
+      "Protocol": {
+        "properties": {
+          "platform_token": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "description": "1 (build) or 2 (flywheel); one-way.",
+            "type": "integer"
+          },
+          "stage_threshold_usdc": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "totals": {
+            "properties": {
+              "burned_platform_token": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "instant_fees_usd": {
+                "description": "Instant Trading fees, valued when each trade happened.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "protocol_quote_usd": {
+                "description": "Protocol share of every fee collection, valued at each quote's current USD price; null while a quote has no price.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "protocol_quote_usd",
+              "burned_platform_token",
+              "instant_fees_usd"
+            ],
+            "type": "object"
+          },
+          "treasury_inflow_usdc": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "treasury_inflow_usdc",
+          "stage_threshold_usdc",
+          "platform_token",
+          "totals"
+        ],
+        "type": "object"
+      },
+      "Quote": {
+        "description": "A quote asset; symbol and kind are null for an asset the API has no config for.",
+        "properties": {
+          "address": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "crypto",
+              "stock",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "symbol",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "Stock": {
+        "properties": {
+          "address": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "deviation_pct": {
+            "description": "A percentage (12.5 means 12.5%), truncated towards zero at six decimals.",
+            "example": "2.4",
+            "pattern": "^-?\\d+(\\.\\d{1,6})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deviation_warn": {
+            "description": "True from 5 percentage points either way.",
+            "type": "boolean"
+          },
+          "entry_depth_usd": {
+            "description": "USD value of both sides of the entry pool within 10% of the current price.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "market_state": {
+            "$ref": "#/components/schemas/MarketState"
+          },
+          "price_usd": {
+            "description": "Price in the official entry pool.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "reference_price_usd": {
+            "description": "Pyth reference price of one stock token; null when Pyth cannot be reached.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "live once the depth is at least $2,000 and the QuoteRegistry has it enabled.",
+            "enum": [
+              "live",
+              "warming_up"
+            ],
+            "type": "string"
+          },
+          "stock_inventory": {
+            "description": "Stock tokens a buyer can take before the price rises 10%.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "ticker": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "symbol",
+          "address",
+          "full_name",
+          "provenance",
+          "price_usd",
+          "reference_price_usd",
+          "deviation_pct",
+          "deviation_warn",
+          "market_state",
+          "entry_depth_usd",
+          "stock_inventory",
+          "status"
+        ],
+        "type": "object"
+      },
+      "StockBadge": {
+        "description": "Present for stock-paired tokens.",
+        "properties": {
+          "deviation_pct": {
+            "description": "A percentage (12.5 means 12.5%), truncated towards zero at six decimals.",
+            "example": "2.4",
+            "pattern": "^-?\\d+(\\.\\d{1,6})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deviation_warn": {
+            "description": "True from 5 percentage points either way.",
+            "type": "boolean"
+          },
+          "market_state": {
+            "$ref": "#/components/schemas/MarketState"
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "reference_price_usd": {
+            "description": "Pyth reference price of one stock token; null when Pyth cannot be reached.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticker": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker",
+          "provenance",
+          "market_state",
+          "reference_price_usd",
+          "deviation_pct",
+          "deviation_warn"
+        ],
+        "type": "object"
+      },
+      "TokenDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TokenItem"
+          },
+          {
+            "properties": {
+              "creator_wallet_bps": {
+                "type": "integer"
+              },
+              "guard_ends_at": {
+                "description": "Unix time in seconds.",
+                "type": "integer"
+              },
+              "guard_seconds": {
+                "type": "integer"
+              },
+              "initial_tick": {
+                "type": "integer"
+              },
+              "metadata": {
+                "$ref": "#/components/schemas/TokenMetadata"
+              },
+              "payout_wallet": {
+                "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+                "pattern": "^0x[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "position_id": {
+                "description": "An exact decimal string.",
+                "example": "0.000000000001",
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              "stock": {
+                "$ref": "#/components/schemas/StockBadge"
+              }
+            },
+            "required": [
+              "position_id",
+              "initial_tick",
+              "guard_seconds",
+              "guard_ends_at",
+              "payout_wallet",
+              "creator_wallet_bps",
+              "metadata"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TokenItem": {
+        "properties": {
+          "change_24h_pct": {
+            "description": "A percentage (12.5 means 12.5%), truncated towards zero at six decimals.",
+            "example": "2.4",
+            "pattern": "^-?\\d+(\\.\\d{1,6})?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "creator": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "flags": {
+            "items": {
+              "enum": [
+                "impersonation_risk",
+                "metadata_unavailable"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "graduated": {
+            "type": "boolean"
+          },
+          "graduation_progress": {
+            "description": "Share of the way to graduation, from 0 to 1.",
+            "example": "0.25",
+            "type": "string"
+          },
+          "image": {
+            "description": "https URL of the token image, ipfs links rewritten onto the gateway. Clients should load it through their own image proxy: fetching it directly reveals visitor IPs to its host.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "launched_at": {
+            "description": "Unix time in seconds.",
+            "type": "integer"
+          },
+          "market_cap_usd": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_quote": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_usd": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "status": {
+            "description": "Moderation: listed as is, listed with a warning, or hidden from every list.",
+            "enum": [
+              "visible",
+              "flagged",
+              "hidden"
+            ],
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "tax_bps": {
+            "type": "integer"
+          },
+          "token": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "trades_24h": {
+            "type": "integer"
+          },
+          "via_agent": {
+            "type": "boolean"
+          },
+          "volume_24h_usd": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "name",
+          "symbol",
+          "image",
+          "creator",
+          "quote",
+          "price_usd",
+          "price_quote",
+          "market_cap_usd",
+          "volume_24h_usd",
+          "change_24h_pct",
+          "trades_24h",
+          "graduation_progress",
+          "graduated",
+          "launched_at",
+          "tax_bps",
+          "via_agent",
+          "flags",
+          "status"
+        ],
+        "type": "object"
+      },
+      "TokenMetadata": {
+        "description": "Null until fetched, when unavailable, and for a hidden token.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "telegram": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "x": {
+            "type": "string"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "Trade": {
+        "properties": {
+          "block_number": {
+            "type": "integer"
+          },
+          "meme_amount": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "price_usd": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "quote_amount": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "type": "string"
+          },
+          "trader": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "ts": {
+            "description": "Unix time in seconds.",
+            "type": "integer"
+          },
+          "tx_hash": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "via_trade_router": {
+            "type": "boolean"
+          },
+          "volume_usd": {
+            "description": "An exact decimal string.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tx_hash",
+          "block_number",
+          "ts",
+          "trader",
+          "side",
+          "meme_amount",
+          "quote_amount",
+          "price_usd",
+          "volume_usd",
+          "via_trade_router"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Public read API of Starkets, a stock-paired launchpad on Starknet.\n\nConventions:\n- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,\n  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.\n- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.\n- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in\n  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.\n- Percentages and ratios are decimal strings too, truncated towards zero at six fractional\n  digits: `*_pct` and `pct` fields in percent (12.5 means 12.5%), `graduation_progress` from 0 to 1.\n- A USD value is null when its quote asset has no fresh USD price; the request still succeeds.\n- Addresses are answered as 0x and 64 lowercase hex digits; any valid spelling is accepted.\n- Times are unix seconds.\n- Token images are third-party URLs. Load them through your own image proxy: fetching them\n  directly reveals visitor IP addresses to their hosts.\n- Each request runs with a 5 s database statement timeout.\n\nPoints are a non-transferable loyalty score with no promised value.",
+    "title": "Starkets API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/accounts/{address}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Account"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The profile."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Holdings, created tokens, claimable fees and Points of an account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Health"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Indexer progress."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Indexer lag and API status",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/markets": {
+      "get": {
+        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the last 6 hours; `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "default": "new",
+              "enum": [
+                "trending",
+                "new",
+                "top",
+                "graduating",
+                "graduated",
+                "stock"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pair",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "stocks",
+                "STRK",
+                "USDC",
+                "ETH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's `meta.next_cursor`, sent unchanged.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "The previous page's `meta.next_cursor`, sent unchanged.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 50 by default; values above 100 are served as 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size, 50 by default; values above 100 are served as 100.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/TokenItem"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/PageMeta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of the list."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Market lists",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/v1/points/leaderboard": {
+      "get": {
+        "description": "Points are a non-transferable loyalty score with no promised value. Ties are in account order.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "trader",
+                "creator",
+                "lp"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 100 by default; values above 500 are served as 500.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, 100 by default; values above 500 are served as 500.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/PointsLeaderboardEntry"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Most Points first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Accounts by Points",
+        "tags": [
+          "points"
+        ]
+      }
+    },
+    "/v1/points/{account}": {
+      "get": {
+        "description": "Points are a non-transferable loyalty score with no promised value.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AccountPoints"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Totals by kind."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "One account's Points",
+        "tags": [
+          "points"
+        ]
+      }
+    },
+    "/v1/protocol": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Protocol"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Protocol state."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Fee split stage and protocol totals",
+        "tags": [
+          "protocol"
+        ]
+      }
+    },
+    "/v1/stocks": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/Stock"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One row per configured stock."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Listed stocks and their entry pools",
+        "tags": [
+          "stocks"
+        ]
+      }
+    },
+    "/v1/stocks/{ticker}/lp-leaderboard": {
+      "get": {
+        "description": "Points are a non-transferable loyalty score with no promised value.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticker",
+            "required": true,
+            "schema": {
+              "example": "AAPL",
+              "pattern": "^[A-Za-z]{1,10}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 100 by default; values above 500 are served as 500.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, 100 by default; values above 500 are served as 500.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/LpLeaderboardEntry"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accounts, most Points first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "LPs of a stock entry pool by LP Points",
+        "tags": [
+          "stocks"
+        ]
+      }
+    },
+    "/v1/tokens/{address}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TokenDetail"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The token."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "One launch token",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/v1/tokens/{address}/earnings": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Earnings"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Fee totals."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Creator fees collected, claimed and burned",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/v1/tokens/{address}/holders": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 50 by default; values above 100 are served as 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size, 50 by default; values above 100 are served as 100.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/Holder"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Holders, largest first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Largest holders",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/v1/tokens/{address}/ohlc": {
+      "get": {
+        "description": "At most 1500 buckets per request. A bucket without trades repeats the previous close with volume 0; buckets before the first trade are omitted, and none is served after now.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "1h",
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "1h",
+                "4h",
+                "1d"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "default": "usd",
+              "enum": [
+                "quote",
+                "usd"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/Candle"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Candles, oldest first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Gap-filled candles",
+        "tags": [
+          "tokens"
+        ]
+      }
+    },
+    "/v1/tokens/{address}/trades": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+              "pattern": "^0x[0-9a-fA-F]{1,64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's `meta.next_cursor`, sent unchanged.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "The previous page's `meta.next_cursor`, sent unchanged.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 50 by default; values above 100 are served as 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size, 50 by default; values above 100 are served as 100.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/Trade"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/PageMeta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of trades."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "No such token or stock."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Trades, newest first",
+        "tags": [
+          "tokens"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "health"
+    },
+    {
+      "name": "markets"
+    },
+    {
+      "name": "tokens"
+    },
+    {
+      "name": "stocks"
+    },
+    {
+      "name": "points"
+    },
+    {
+      "name": "accounts"
+    },
+    {
+      "name": "protocol"
+    }
+  ],
+  "webhooks": {}
+}
