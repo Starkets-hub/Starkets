@@ -75,9 +75,9 @@ export const COUNTRY_CODE = /^[A-Z]{2}$/;
 export const UNKNOWN_COUNTRIES: ReadonlySet<string> = new Set(['XX', 'T1']);
 
 /**
- * The 249 officially assigned ISO 3166-1 alpha-2 codes. A list may name only these: a code
- * outside them (a user-assigned one such as `XK` or `QO`, or a common mistake such as `UK`)
- * matches no visitor, and would leave that country open without a word.
+ * The 249 officially assigned ISO 3166-1 alpha-2 codes. A list may name only these and `XK`
+ * (see `LISTABLE_COUNTRIES`): any other code (a user-assigned one such as `QO`, or a common
+ * mistake such as `UK`) matches no visitor, and would leave that country open without a word.
  */
 export const ISO_COUNTRIES: ReadonlySet<string> = new Set(
   [
@@ -110,6 +110,13 @@ export const ISO_COUNTRIES: ReadonlySet<string> = new Set(
     .join(' ')
     .split(' '),
 );
+
+/**
+ * The codes a `GEO_*` list may name: the assigned ones plus `XK`, the user-assigned code
+ * Cloudflare sends for Kosovo, so that Kosovo can be listed. Every other user-assigned code
+ * stays refused.
+ */
+export const LISTABLE_COUNTRIES: ReadonlySet<string> = new Set([...ISO_COUNTRIES, 'XK']);
 
 /** The fix for well-formed codes that name no ISO country but are often meant as one. */
 const CODE_FIXES: Readonly<Record<string, string>> = {
@@ -218,7 +225,7 @@ function countryList(env: Env, key: string, fallback: readonly string[]): Readon
         `${key} must list two-letter country codes separated by commas, like US,CA, other than XX and T1; got ${JSON.stringify(raw)}.`,
       );
     }
-    if (!ISO_COUNTRIES.has(code)) {
+    if (!LISTABLE_COUNTRIES.has(code)) {
       throw new Error(
         `${key} lists ${code}, which is no assigned ISO 3166-1 alpha-2 country code; ${CODE_FIXES[code] ?? 'use the assigned code of the country'}.`,
       );

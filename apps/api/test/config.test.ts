@@ -113,7 +113,7 @@ describe('parseGeoPolicy', () => {
         expect(() => parseGeoPolicy({ [key]: code })).toThrow(new RegExp(`^${key} [^.]+\\.$`));
       }
       // User-assigned codes (ISO 3166-1 section 8.1.3) and unassigned ones name no country.
-      const reserved = ['AA', 'ZZ', 'XK', 'XA', 'XZ', 'QM', 'QZ', 'QO', 'OO'];
+      const reserved = ['AA', 'ZZ', 'XA', 'XJ', 'XL', 'XZ', 'QM', 'QZ', 'QO', 'OO'];
       for (const code of reserved) {
         expect(() => parseGeoPolicy({ [key]: code })).toThrow(
           new RegExp(`^${key} lists ${code}, [^.]+\\.$`),
@@ -143,5 +143,13 @@ describe('parseGeoPolicy', () => {
     expect(warning).toMatch(/^TRUST_CF_HEADER is not true[^.]+sanctioned[^.]+\.$/);
     expect(geoStartupWarning(parseGeoPolicy({ TRUST_CF_HEADER: 'false' }))).toBe(warning);
     expect(geoStartupWarning(parseGeoPolicy({ TRUST_CF_HEADER: 'true' }))).toBeNull();
+  });
+
+  it('accepts XK, the user-assigned code Cloudflare sends for Kosovo, in both lists', () => {
+    expect(parseGeoPolicy({ GEO_SITE_BLOCKED: 'XK' }).siteBlocked).toEqual(new Set(['XK']));
+    expect(parseGeoPolicy({ GEO_STOCKS_BLOCKED: 'xk' }).stocksBlocked).toEqual(new Set(['XK']));
+    expect(parseGeoPolicy({ GEO_STOCKS_BLOCKED: 'US, XK' }).stocksBlocked).toEqual(
+      new Set(['US', 'XK']),
+    );
   });
 });
