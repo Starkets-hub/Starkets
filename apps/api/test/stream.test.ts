@@ -244,18 +244,33 @@ describe('markets', () => {
     expect(push.data).toMatchObject([{ token: A, volume_24h_usd: '12.5', trades_24h: 1 }]);
   });
 
-  it('leaves hidden tokens out and shows flagged ones with their flags', async () => {
+  it('leaves hidden tokens out, says they were removed, and shows flagged ones', async () => {
     const db = await seeded();
     await moderate(db, A, 'hidden');
     await moderate(db, B, 'flagged');
     const live = await liveStream({ db });
-    const c = await live.open();
-    await c.subscribe('markets');
+    const open = await live.open('SG');
+    const us = await live.open('US');
+    await open.subscribe('markets');
+    await us.subscribe('markets');
 
     await commit(live, 1001, [A, B, D]);
-    const push = await c.push('markets');
+    const push = await open.push('markets');
     expect((push.data as { token: string }[]).map((i) => i.token)).toEqual([B, D]);
     expect(push.data).toMatchObject([{ token: B, status: 'flagged', flags: [] }, { token: D }]);
+    // A client may hold the hidden token from an earlier push or fetch: it drops it.
+    expect(await open.push('markets')).toEqual({ channel: 'markets', op: 'removed', tokens: [A] });
+
+    // Hidden and stock-paired: only clients that could have it are told.
+    await moderate(db, S, 'hidden');
+    await commit(live, 1002, [D, S]);
+    expect((await open.push('markets')).data).toMatchObject([{ token: D }]);
+    expect(await open.push('markets')).toEqual({ channel: 'markets', op: 'removed', tokens: [S] });
+    expect((await us.push('markets')).data).toMatchObject([{ token: B }, { token: D }]);
+    expect(await us.push('markets')).toEqual({ channel: 'markets', op: 'removed', tokens: [A] });
+    expect((await us.push('markets')).data).toMatchObject([{ token: D }]);
+    await settle(live, us);
+    expect(us.on('markets')).toEqual([]);
   });
 
   it('leaves stock-paired items out for a client where stocks are restricted', async () => {

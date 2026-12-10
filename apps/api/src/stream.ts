@@ -386,7 +386,14 @@ type Outcome =
   | { kind: 'resync'; position: Position }
   | { kind: 'trades'; rows: { key: TradeKey; item: Trade }[] }
   | { kind: 'candles'; candles: Candle[]; last: LastCandle }
-  | { kind: 'markets'; open: TokenItem[]; restricted: TokenItem[] }
+  | {
+      kind: 'markets';
+      open: TokenItem[];
+      restricted: TokenItem[];
+      /** Named tokens now hidden, which clients drop. */
+      removed: string[];
+      removedRestricted: string[];
+    }
   | { kind: 'none' };
 
 interface Note {
@@ -660,14 +667,17 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     stocks: ReadonlySet<string>,
   ): Promise<Outcome> {
     if (tokens === null) return { kind: 'resync', position: { cursor: null, last: null } };
-    const items = (
-      await tokenItems(scope, [...tokens].sort(), nowSec(ctx), ctx.ipfsGateway)
-    ).filter((i) => i.status !== 'hidden');
-    if (items.length === 0) return { kind: 'none' };
+    const all = await tokenItems(scope, [...tokens].sort(), nowSec(ctx), ctx.ipfsGateway);
+    const items = all.filter((i) => i.status !== 'hidden');
+    const hidden = all.filter((i) => i.status === 'hidden');
+    if (items.length === 0 && hidden.length === 0) return { kind: 'none' };
+    const allowed = (i: TokenItem) => !isStockPaired(stocks, i.quote.address);
     return {
       kind: 'markets',
       open: items,
-      restricted: items.filter((i) => !isStockPaired(stocks, i.quote.address)),
+      restricted: items.filter(allowed),
+      removed: hidden.map((i) => i.token),
+      removedRestricted: hidden.filter(allowed).map((i) => i.token),
     };
   }
 
@@ -760,16 +770,22 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         return;
       }
       case 'markets': {
-        const open = JSON.stringify({ channel: name, data: outcome.open });
-        const restricted =
-          outcome.restricted.length === 0
-            ? null
-            : outcome.restricted.length === outcome.open.length
-              ? open
-              : JSON.stringify({ channel: name, data: outcome.restricted });
+        // Each payload is serialised once, whatever the number of sockets.
+        const data = (items: TokenItem[]) =>
+          items.length === 0 ? null : JSON.stringify({ channel: name, data: items });
+        const removed = (tokens: string[]) =>
+          tokens.length === 0 ? null : JSON.stringify({ channel: name, op: 'removed', tokens });
+        const open = [data(outcome.open), removed(outcome.removed)];
+        const restricted = [
+          outcome.restricted.length === outcome.open.length ? open[0] : data(outcome.restricted),
+          outcome.removedRestricted.length === outcome.removed.length
+            ? open[1]
+            : removed(outcome.removedRestricted),
+        ];
         for (const conn of [...channel.subscribers]) {
-          const text = conn.tier.stocks ? open : restricted;
-          if (text !== null) send(conn, text);
+          for (const text of conn.tier.stocks ? open : restricted) {
+            if (text !== null && text !== undefined) send(conn, text);
+          }
         }
         return;
       }
