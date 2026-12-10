@@ -2,6 +2,7 @@ import { GRAD_TICK_DELTA, memePriceRay, RAY, toDecimalString } from '@starkets/c
 import { describe, expect, it } from 'vitest';
 import {
   addCandle,
+  addReferencePool,
   addSwap,
   addToken,
   appFor,
@@ -138,8 +139,9 @@ describe('GET /v1/markets', () => {
       volume: usd('50.5'),
       trades: 2,
     });
-    // The open hour, from swaps; a reference-pool row for the same token never counts.
+    // The open hour, from swaps; a swap row of a reference pool for the same token never counts.
     await addSwap(db, { token: T(1), ts: H + 10, volumeUsdRay: usd('7') });
+    await addReferencePool(db, felt(0xeeee), T(1));
     await addSwap(db, { token: T(1), ts: H + 20, volumeUsdRay: usd('99'), pool: felt(0xeeee) });
     const { body } = await get(appFor(db), '/v1/markets');
     expect((body.data as Item[])[0]).toMatchObject({
@@ -158,6 +160,9 @@ describe('GET /v1/markets', () => {
     await addCandle(db, { token: T(1), bucketStart: H - 5 * HOUR, close: RAY, volume: usd('100') });
     await addSwap(db, { token: T(2), ts: NOW - 60, volumeUsdRay: usd('40') });
     await addCandle(db, { token: T(3), bucketStart: H - 2 * HOUR, close: RAY, volume: usd('60') });
+    // T4 trades only in a reference pool, which ranks it nowhere.
+    await addReferencePool(db, felt(0xeeee), T(4));
+    await addSwap(db, { token: T(4), ts: NOW - 30, volumeUsdRay: usd('500'), pool: felt(0xeeee) });
     const app = appFor(db);
     expect(tokensOf((await get(app, '/v1/markets?filter=top')).body)).toEqual([T(1), T(3), T(2)]);
     expect(tokensOf((await get(app, '/v1/markets?filter=trending')).body)).toEqual([

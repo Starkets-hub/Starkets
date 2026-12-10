@@ -288,6 +288,29 @@ export async function addBalance(db: Db, token: string, account: string, amount:
   await db.insert(balances).values({ token, account, amount });
 }
 
+/**
+ * A reference pool of `token` against STRK, as the indexer stores the pools it follows only to
+ * price quotes. Its swaps are real rows that market figures must leave out by pool kind.
+ */
+export async function addReferencePool(db: Db, poolId: string, token: string): Promise<void> {
+  const [token0, token1] = BigInt(STRK) < BigInt(token) ? [STRK, token] : [token, STRK];
+  await db.insert(pools).values({
+    poolId,
+    token0,
+    token1,
+    fee: 0n,
+    tickSpacing: 1000n,
+    extension: ZERO_FELT,
+    kind: 'reference',
+    initialSqrtRatio: Q128,
+    initialTick: 0n,
+    createdBlock: 800,
+    sqrtRatio: Q128,
+    tick: 0n,
+    updatedBlock: 800,
+  });
+}
+
 /** The entry pool at `sqrtRatio`, with the stock's QuoteRegistry config `enabled`. */
 export async function addEntryPool(db: Db, sqrtRatio: bigint, enabled: boolean): Promise<void> {
   await db.insert(pools).values({
