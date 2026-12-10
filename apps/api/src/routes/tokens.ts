@@ -43,9 +43,11 @@ import {
   timeQuery,
   UnixSeconds,
 } from '../schemas.ts';
-import { MEME_DECIMALS, percent, ray, TOTAL_SUPPLY, units } from '../serialize.ts';
+import { MEME_DECIMALS, percent, TOTAL_SUPPLY, units } from '../serialize.ts';
+import { Candle, candleItem } from '../views/candle.ts';
 import { marketStateView, PROVENANCE, referenceView } from '../views/stock.ts';
 import { publicMetadata, quoteRef, statusOf, TokenItem, tokenItem } from '../views/token-item.ts';
+import { Trade, tradeItem } from '../views/trade.ts';
 
 const params = z.object({ address: addressParam('address') });
 const responses = { ...errorResponses, ...notFoundResponse };
@@ -130,21 +132,6 @@ const tokenRoute = createRoute({
 
 export const TRADES_MAX_LIMIT = 100;
 
-const Trade = z
-  .object({
-    tx_hash: Address,
-    block_number: z.number().int(),
-    ts: UnixSeconds,
-    trader: Address,
-    side: z.enum(['buy', 'sell']),
-    meme_amount: Decimal,
-    quote_amount: Decimal,
-    price_usd: Decimal,
-    volume_usd: Decimal,
-    via_trade_router: z.boolean(),
-  })
-  .openapi('Trade');
-
 const tradesRoute = createRoute({
   method: 'get',
   path: '/v1/tokens/{address}/trades',
@@ -215,18 +202,6 @@ async function holderLabels(ctx: ApiContext, scope: ReadScope): Promise<Map<stri
 
 /** Buckets served when `from` is absent. */
 const DEFAULT_BUCKETS = 300;
-
-const Candle = z
-  .object({
-    t: UnixSeconds.openapi({ description: 'Bucket start.' }),
-    open: Decimal,
-    high: Decimal,
-    low: Decimal,
-    close: Decimal,
-    volume: Decimal.openapi({ description: 'Volume in whole units of the chart currency.' }),
-    trades: z.number().int(),
-  })
-  .openapi('Candle');
 
 const ohlcRoute = createRoute({
   method: 'get',
@@ -357,18 +332,7 @@ export function tokensRoutes(ctx: ApiContext) {
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         return {
-          data: page.map((t) => ({
-            tx_hash: t.txHash,
-            block_number: t.blockNumber,
-            ts: t.ts,
-            trader: t.trader,
-            side: t.side,
-            meme_amount: units(t.memeAmount, MEME_DECIMALS),
-            quote_amount: units(t.quoteAmount, decimals),
-            price_usd: ray(t.priceUsdRay),
-            volume_usd: ray(t.volumeUsdRay),
-            via_trade_router: t.viaTradeRouter,
-          })),
+          data: page.map((t) => tradeItem(t, decimals)),
           meta: {
             ...scope.meta,
             next_cursor:
@@ -428,15 +392,7 @@ export function tokensRoutes(ctx: ApiContext) {
         const rows = last < first ? [] : await candleRange(scope.tx, series, first, last);
         const previous = last < first ? null : await candleBefore(scope.tx, series, first);
         return {
-          data: fillCandles(rows, previous, first, last, step).map((k) => ({
-            t: k.bucketStart,
-            open: ray(k.openRay),
-            high: ray(k.highRay),
-            low: ray(k.lowRay),
-            close: ray(k.closeRay),
-            volume: ray(k.volumeRay),
-            trades: k.trades,
-          })),
+          data: fillCandles(rows, previous, first, last, step).map(candleItem),
           meta: scope.meta,
         };
       });
