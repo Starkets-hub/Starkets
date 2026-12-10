@@ -6,9 +6,11 @@ import { serve } from '@hono/node-server';
 import { loadNetwork } from '@starkets/chain';
 import { createDb } from '@starkets/db';
 import { createApp } from './app.ts';
-import { parseApiConfig } from './config.ts';
+import { geoStartupWarning, parseApiConfig } from './config.ts';
 
 const config = parseApiConfig(process.env);
+const geoWarning = geoStartupWarning(config.geo);
+if (geoWarning !== null) console.warn(geoWarning);
 const db = createDb(config.databaseUrl, { connectTimeoutSeconds: config.connectTimeoutSeconds });
 const app = createApp({
   db,

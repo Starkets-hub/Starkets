@@ -199,6 +199,15 @@ export function parseGeoPolicy(env: Env): GeoPolicy {
   };
 }
 
+/**
+ * The warning to log once at startup when the policy cannot see countries: every visitor is
+ * then unknown, so stocks are closed everywhere and the site tier admits sanctioned countries.
+ */
+export function geoStartupWarning(policy: GeoPolicy): string | null {
+  if (policy.trustCfHeader) return null;
+  return 'TRUST_CF_HEADER is not true, so every visitor counts as an unknown country: stock-paired markets are closed to all, and the site is open to sanctioned countries too.';
+}
+
 function countryList(env: Env, key: string, fallback: readonly string[]): ReadonlySet<string> {
   const raw = value(env, key);
   if (raw === undefined) return new Set(fallback);

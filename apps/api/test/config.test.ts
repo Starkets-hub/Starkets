@@ -5,6 +5,7 @@ import {
   DEFAULT_GEO_STOCKS_BLOCKED,
   DEFAULT_IPFS_GATEWAY,
   DEFAULT_PORT,
+  geoStartupWarning,
   ISO_COUNTRIES,
   parseApiConfig,
   parseGeoPolicy,
@@ -135,5 +136,12 @@ describe('parseGeoPolicy', () => {
     ];
     for (const code of userAssigned) expect([code, ISO_COUNTRIES.has(code)]).toEqual([code, false]);
     for (const code of ['UK', 'EL', 'EU']) expect(ISO_COUNTRIES.has(code)).toBe(false);
+  });
+
+  it('warns once at startup when the country header is not trusted', () => {
+    const warning = geoStartupWarning(parseGeoPolicy({}));
+    expect(warning).toMatch(/^TRUST_CF_HEADER is not true[^.]+sanctioned[^.]+\.$/);
+    expect(geoStartupWarning(parseGeoPolicy({ TRUST_CF_HEADER: 'false' }))).toBe(warning);
+    expect(geoStartupWarning(parseGeoPolicy({ TRUST_CF_HEADER: 'true' }))).toBeNull();
   });
 });
