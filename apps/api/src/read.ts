@@ -1,7 +1,8 @@
 /**
- * Every request reads inside one read-only transaction with a statement timeout, so its rows
- * are one consistent snapshot and no query can run unbounded. The snapshot's indexer progress
- * becomes the response `meta`, and its quote USD prices are looked up at most once per quote.
+ * Every request reads inside one repeatable-read, read-only transaction with a statement
+ * timeout, so its rows are one consistent snapshot and no query can run unbounded. The
+ * snapshot's indexer progress becomes the response `meta`, and its quote USD prices are looked
+ * up at most once per quote.
  */
 import type { QuoteAsset } from '@starkets/chain';
 import type { DbTx } from '@starkets/db';
@@ -90,6 +91,8 @@ function transaction<T>(
         quote: (address) => ctx.quotes.get(address),
       });
     },
-    { accessMode: 'read only' },
+    // Repeatable read: every statement of the request sees the snapshot of its first, so no
+    // indexer commit can land between two of its queries.
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
   );
 }

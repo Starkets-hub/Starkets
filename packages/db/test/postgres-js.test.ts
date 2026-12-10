@@ -124,4 +124,19 @@ describe('createDb (postgres.js)', () => {
     });
     expect(n).toBe(1);
   });
+
+  it('runs a repeatable-read, read-only transaction, as every API request does', async () => {
+    const settings = await db.transaction(
+      async (tx) => {
+        const [row] = await queryRows<{ iso: string; ro: string }>(
+          tx,
+          sql`select current_setting('transaction_isolation') as iso,
+            current_setting('transaction_read_only') as ro`,
+        );
+        return row;
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    expect(settings).toEqual({ iso: 'repeatable read', ro: 'on' });
+  });
 });
