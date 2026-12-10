@@ -3,9 +3,9 @@
  * with real `NOTIFY` exactly as the indexer commits. The heartbeat runs on a manual clock.
  */
 import type { PGlite } from '@electric-sql/pglite';
-import { type ClosableDb, type Db, swaps } from '@starkets/db';
+import { type ClosableDb, type Db, pools, swaps } from '@starkets/db';
 import { NOTIFY_CHANNEL, notifyPayload } from '@starkets/indexer/testing';
-import { gt, sql } from 'drizzle-orm';
+import { eq, gt, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { createContext } from '../src/context.ts';
 import { createStream, STREAM_NOTIFY_CHANNEL, type StreamSocket } from '../src/stream.ts';
@@ -29,6 +29,7 @@ import {
   HOUR,
   hermes,
   IPFS_GATEWAY,
+  launchPool,
   meme,
   moderate,
   NOW,
@@ -589,6 +590,49 @@ describe('connection lifecycle', () => {
       data: [{ tx_hash: trade }],
     });
     await stream.close();
+  });
+});
+
+describe('failures', () => {
+  it('keeps healthy channels flowing past a failing one, whose subscribers are told after 3', async () => {
+    const timers = new ManualTimers();
+    const db = await seeded();
+    const live = await liveStream({ db, timers });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    // B's launch pool holds a price no market item can be built from.
+    await db
+      .update(pools)
+      .set({ sqrtRatio: 0n })
+      .where(eq(pools.poolId, launchPool(B)));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await addSwap(db, { token: A, ts: NOW - 9, block: 1001 });
+    await commit(live, 1001, [A, B]);
+    expect((await c.push(tradesOf(A))).data).toHaveLength(1);
+    // Retried on the clock, backing off: 2 s, then 4 s.
+    for (const wait of [2_000, 4_000]) {
+      await vi.waitFor(() => expect(timers.active).toBe(2));
+      timers.advance(wait);
+    }
+    expect(await c.next((m) => m.channel === 'markets')).toEqual({
+      channel: 'markets',
+      error: {
+        code: 'channel_unavailable',
+        message: expect.stringMatching(/^Updates for this channel failed 3 times in a row; .+\.$/),
+      },
+    });
+    await live.stream.idle();
+    expect(live.stream.stats.channels).toBe(1);
+    expect(timers.active).toBe(1);
+    // One report for the run of failures, not one per attempt.
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+
+    const later = await addSwap(db, { token: A, ts: NOW - 8, block: 1002 });
+    await commit(live, 1002, [A, B]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
   });
 });
 

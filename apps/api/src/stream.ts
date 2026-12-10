@@ -70,8 +70,17 @@ export const PING_INTERVAL_MS = 25_000;
 export const MAX_PENDING_MESSAGES = 64;
 /** Trades one push carries; past this the channel resyncs instead. */
 export const MAX_PUSHED_TRADES = 100;
-/** Wait before a failed refresh is retried. */
+/** Wait before a failed refresh is retried; it doubles with each failed retry, up to the max. */
 const RETRY_MS = 2_000;
+const MAX_RETRY_MS = 30_000;
+/**
+ * Failed refreshes in a row after which a channel is given up: its subscribers get
+ * `channel_unavailable` and are unsubscribed. Only failures of the channel alone count (another
+ * channel refreshed in the same pass, or the error was not an unreachable database).
+ */
+export const MAX_CHANNEL_FAILURES = 3;
+/** At most one failure report per this long; the ones in between are counted in the next. */
+const FAILURE_LOG_MS = 60_000;
 
 const CLOSE_GOING_AWAY = 1001;
 const CLOSE_TRY_AGAIN_LATER = 1013;
@@ -177,6 +186,12 @@ const rateLimited = () =>
   streamError(
     'rate_limited',
     `More than ${MAX_PENDING_MESSAGES} messages are waiting for a reply; wait for the replies before sending more.`,
+  );
+
+const channelUnavailable = () =>
+  streamError(
+    'channel_unavailable',
+    `Updates for this channel failed ${MAX_CHANNEL_FAILURES} times in a row; fetch its REST data and subscribe again in a minute.`,
   );
 
 /** The answer to any request on the stream path that is not a WebSocket upgrade. */
@@ -394,6 +409,11 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   let heardAt: number | null = null;
   let running: Promise<void> | null = null;
   let retry: unknown = null;
+  let retryMs = RETRY_MS;
+  /** Failed refreshes in a row of each channel, counted as `MAX_CHANNEL_FAILURES` says. */
+  const failures = new Map<string, number>();
+  let lastReportAt = Number.NEGATIVE_INFINITY;
+  let unreported = 0;
   let closed = false;
   let refreshes = 0;
 
@@ -430,6 +450,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     if (channel.subscribers.size > 0) return;
     channels.delete(name);
     marks.delete(name);
+    failures.delete(name);
     if (channel.spec.kind !== 'markets') {
       const names = byToken.get(channel.spec.token);
       names?.delete(name);
@@ -718,31 +739,103 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         while (marks.size > 0 && !closed) {
           const batch = new Map(marks);
           marks.clear();
-          try {
-            await refresh(batch);
-          } catch (err) {
-            // Nothing was applied: the marks stay, cursors are unchanged, and a retry pushes
-            // everything since.
-            for (const [name, m] of batch) {
-              if (channels.has(name)) mark(name, m.resyncFrom, m.tokens);
-            }
-            const apiError = toApiError(err);
-            if (apiError.code === 'internal_error') console.error(err);
-            else console.warn(`stream: refresh failed (${apiError.code}); retrying`);
-            if (retry === null && !closed) {
-              retry = timers.setTimeout(() => {
-                retry = null;
-                schedule();
-              }, RETRY_MS);
-            }
-            return;
+          if (await pass(batch)) {
+            retryMs = RETRY_MS;
+            continue;
           }
+          if (retry === null && !closed && marks.size > 0) {
+            retry = timers.setTimeout(() => {
+              retry = null;
+              schedule();
+            }, retryMs);
+            retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+          }
+          return;
         }
       } finally {
         running = null;
         if (marks.size === 0 || closed) for (const resolve of idlers.splice(0)) resolve();
       }
     })();
+  }
+
+  /**
+   * Refreshes `batch` in one read. When that fails, each channel is refreshed in a read of its
+   * own, so one channel that cannot be read (a statement timeout, a row no item can be built
+   * from) never silences the others. False when some channel failed and is marked for a retry.
+   */
+  async function pass(batch: Map<string, Mark>): Promise<boolean> {
+    try {
+      await refresh(batch);
+      for (const name of batch.keys()) failures.delete(name);
+      return true;
+    } catch (err) {
+      if (batch.size === 1) return failed(batch, [[...batch.keys()][0] ?? '', err], false);
+      const failedOnes: [string, unknown][] = [];
+      let someSucceeded = false;
+      for (const [name, m] of batch) {
+        if (closed || !channels.has(name)) continue;
+        try {
+          await refresh(new Map([[name, m]]));
+          failures.delete(name);
+          someSucceeded = true;
+        } catch (alone) {
+          failedOnes.push([name, alone]);
+        }
+      }
+      let ok = true;
+      for (const failure of failedOnes) if (!failed(batch, failure, someSucceeded)) ok = false;
+      return ok;
+    }
+  }
+
+  /** Counts a channel's failure; marks it for a retry, or gives it up. False when retrying. */
+  function failed(
+    batch: Map<string, Mark>,
+    [name, err]: [string, unknown],
+    othersSucceeded: boolean,
+  ): boolean {
+    const apiError = toApiError(err);
+    report(apiError, err);
+    const m = batch.get(name);
+    if (m === undefined || !channels.has(name)) return true;
+    // An unreachable database fails every channel alike: retry without counting it.
+    const alone = othersSucceeded || apiError.code !== 'database_unavailable';
+    const count = (failures.get(name) ?? 0) + (alone ? 1 : 0);
+    if (count >= MAX_CHANNEL_FAILURES) {
+      giveUp(name);
+      return true;
+    }
+    failures.set(name, count);
+    // Nothing of the failed read was applied: cursors are unchanged, and the retry pushes
+    // everything since.
+    mark(name, m.resyncFrom, m.tokens);
+    return false;
+  }
+
+  /** Tells the channel's subscribers it stopped, and unsubscribes them. */
+  function giveUp(name: string): void {
+    const channel = channels.get(name);
+    if (channel === undefined) return;
+    const text = JSON.stringify({ channel: name, ...errorBody(channelUnavailable()) });
+    for (const conn of [...channel.subscribers]) {
+      send(conn, text);
+      leave(conn, name);
+    }
+  }
+
+  /** Logs a failed refresh, at most once per `FAILURE_LOG_MS`. */
+  function report(apiError: ApiError, err: unknown): void {
+    const now = ctx.nowMs();
+    if (now - lastReportAt < FAILURE_LOG_MS) {
+      unreported++;
+      return;
+    }
+    lastReportAt = now;
+    const more = unreported > 0 ? ` (and ${unreported} more since the last report)` : '';
+    unreported = 0;
+    if (apiError.code === 'internal_error') console.error(`stream: refresh failed${more}`, err);
+    else console.warn(`stream: refresh failed (${apiError.code})${more}; retrying`);
   }
 
   function onPayload(payload: string): void {

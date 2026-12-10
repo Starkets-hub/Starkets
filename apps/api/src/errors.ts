@@ -27,6 +27,7 @@ export const ERROR_CODES = [
   'invalid_channel',
   'subscription_limit',
   'rate_limited',
+  'channel_unavailable',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

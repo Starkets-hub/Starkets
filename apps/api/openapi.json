@@ -371,7 +371,8 @@
                   "invalid_message",
                   "invalid_channel",
                   "subscription_limit",
-                  "rate_limited"
+                  "rate_limited",
+                  "channel_unavailable"
                 ],
                 "type": "string"
               },
