@@ -5,6 +5,7 @@ import {
   DEFAULT_GEO_STOCKS_BLOCKED,
   DEFAULT_IPFS_GATEWAY,
   DEFAULT_PORT,
+  ISO_COUNTRIES,
   parseApiConfig,
   parseGeoPolicy,
 } from '../src/config.ts';
@@ -97,5 +98,42 @@ describe('parseGeoPolicy', () => {
         expect(() => parseApiConfig({ DATABASE_URL: DB, [key]: bad })).toThrow(key);
       }
     }
+  });
+
+  it('refuses a well-formed code that is no assigned ISO 3166-1 alpha-2 code, naming the fix', () => {
+    const cases: [string, RegExp][] = [
+      ['UK', /lists UK, [^.]*; use GB\.$/],
+      ['EL', /lists EL, [^.]*; use GR\.$/],
+      ['EU', /lists EU, [^.]*; list each member state instead\.$/],
+    ];
+    for (const key of ['GEO_SITE_BLOCKED', 'GEO_STOCKS_BLOCKED']) {
+      for (const [code, message] of cases) {
+        expect(() => parseGeoPolicy({ [key]: `US,${code.toLowerCase()}` })).toThrow(message);
+        expect(() => parseGeoPolicy({ [key]: code })).toThrow(new RegExp(`^${key} [^.]+\\.$`));
+      }
+      // User-assigned codes (ISO 3166-1 section 8.1.3) and unassigned ones name no country.
+      const reserved = ['AA', 'ZZ', 'XK', 'XA', 'XZ', 'QM', 'QZ', 'QO', 'OO'];
+      for (const code of reserved) {
+        expect(() => parseGeoPolicy({ [key]: code })).toThrow(
+          new RegExp(`^${key} lists ${code}, [^.]+\\.$`),
+        );
+      }
+    }
+  });
+
+  it('knows the 249 assigned codes and none of the user-assigned ranges', () => {
+    expect(ISO_COUNTRIES.size).toBe(249);
+    for (const code of [...DEFAULT_GEO_SITE_BLOCKED, ...DEFAULT_GEO_STOCKS_BLOCKED, 'SG', 'XX']) {
+      expect([code, ISO_COUNTRIES.has(code)]).toEqual([code, code !== 'XX']);
+    }
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const userAssigned = [
+      'AA',
+      'ZZ',
+      ...[...'MNOPQRSTUVWXYZ'].map((c) => `Q${c}`),
+      ...[...letters].map((c) => `X${c}`),
+    ];
+    for (const code of userAssigned) expect([code, ISO_COUNTRIES.has(code)]).toEqual([code, false]);
+    for (const code of ['UK', 'EL', 'EU']) expect(ISO_COUNTRIES.has(code)).toBe(false);
   });
 });

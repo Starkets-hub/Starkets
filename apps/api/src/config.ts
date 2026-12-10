@@ -74,6 +74,50 @@ export const DEFAULT_GEO_STOCKS_BLOCKED: readonly string[] = [
 export const COUNTRY_CODE = /^[A-Z]{2}$/;
 export const UNKNOWN_COUNTRIES: ReadonlySet<string> = new Set(['XX', 'T1']);
 
+/**
+ * The 249 officially assigned ISO 3166-1 alpha-2 codes. A list may name only these: a code
+ * outside them (a user-assigned one such as `XK` or `QO`, or a common mistake such as `UK`)
+ * matches no visitor, and would leave that country open without a word.
+ */
+export const ISO_COUNTRIES: ReadonlySet<string> = new Set(
+  [
+    'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ',
+    'BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ',
+    'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ',
+    'DE DJ DK DM DO DZ',
+    'EC EE EG EH ER ES ET',
+    'FI FJ FK FM FO FR',
+    'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY',
+    'HK HM HN HR HT HU',
+    'ID IE IL IM IN IO IQ IR IS IT',
+    'JE JM JO JP',
+    'KE KG KH KI KM KN KP KR KW KY KZ',
+    'LA LB LC LI LK LR LS LT LU LV LY',
+    'MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ',
+    'NA NC NE NF NG NI NL NO NP NR NU NZ',
+    'OM',
+    'PA PE PF PG PH PK PL PM PN PR PS PT PW PY',
+    'QA',
+    'RE RO RS RU RW',
+    'SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ',
+    'TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ',
+    'UA UG UM US UY UZ',
+    'VA VC VE VG VI VN VU',
+    'WF WS',
+    'YE YT',
+    'ZA ZM ZW',
+  ]
+    .join(' ')
+    .split(' '),
+);
+
+/** The fix for well-formed codes that name no ISO country but are often meant as one. */
+const CODE_FIXES: Readonly<Record<string, string>> = {
+  UK: 'use GB',
+  EL: 'use GR',
+  EU: 'list each member state instead',
+};
+
 export const DEFAULT_PORT = 3000;
 export const DEFAULT_IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
 // Well under the 30 s driver default: an API request should fail fast and say so, while the
@@ -163,6 +207,11 @@ function countryList(env: Env, key: string, fallback: readonly string[]): Readon
     if (!COUNTRY_CODE.test(code) || UNKNOWN_COUNTRIES.has(code)) {
       throw new Error(
         `${key} must list two-letter country codes separated by commas, like US,CA, other than XX and T1; got ${JSON.stringify(raw)}.`,
+      );
+    }
+    if (!ISO_COUNTRIES.has(code)) {
+      throw new Error(
+        `${key} lists ${code}, which is no assigned ISO 3166-1 alpha-2 country code; ${CODE_FIXES[code] ?? 'use the assigned code of the country'}.`,
       );
     }
   }
