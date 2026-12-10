@@ -21,11 +21,11 @@ export async function protocolConfigRow(
 }
 
 export interface ProtocolTotals {
-  /** Σ protocol share of every fee collection, raw units, per quote token. */
+  /** Sum of the protocol share of every fee collection, raw units, per quote token. */
   protocolQuote: { quote: string; amount: bigint }[];
-  /** Σ Instant Trading fees in USD at each swap's block, RAY-scaled. */
+  /** Sum of Instant Trading fees in USD at each swap's block, RAY-scaled. */
   instantFeesUsdRay: bigint;
-  /** Σ tokens burned by buybacks of `platformToken`, raw units; 0 while it is unset. */
+  /** Sum of tokens burned by buybacks of `platformToken`, raw units; 0 while it is unset. */
   burnedPlatformToken: bigint;
 }
 

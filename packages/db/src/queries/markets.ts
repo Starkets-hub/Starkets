@@ -84,7 +84,7 @@ function volumeRows(fromBucket: number, nowSec: number, decay: boolean): SQL {
  * - `new` and `stock`: `launched_at` descending; `graduated`: `graduated_at` descending; ties
  *   in descending address order (both orders read their index backwards).
  * - `top`: 24 h USD volume (RAY-scaled, exact) descending; tokens without volume are not listed.
- * - `trending`: Σ `volume_usd × 0.5^(age_minutes / 60)` over the trending window, descending,
+ * - `trending`: the sum of `volume_usd * 0.5^(age_minutes / 60)` over the trending window, descending,
  *   as a float8 (a ranking, never a displayed amount); tokens without volume are not listed.
  * - `graduating`: ticks risen from launch (capped at graduation) descending, for tokens not yet
  *   graduated with progress of at least 0.25.
@@ -112,12 +112,12 @@ export async function marketPage(db: Reader, q: MarketPageQuery): Promise<Market
     case 'graduating': {
       const risen = sql`least(case when t.meme_is_token0 then p.tick - t.initial_tick
         else t.initial_tick - p.tick end, ${GRAD_TICK_DELTA}::int8)`;
-      query = sql`select address, k1::text as k1 from (
+      query = sql`select g.address, g.k1::text as k1 from (
           select t.address, ${risen} as k1 from tokens t join pools p on p.pool_id = t.pool_id
           where t.graduated_at is null and p.tick is not null and ${base}) g
-        where 4 * k1 >= ${GRAD_TICK_DELTA}::int8
-          and ${k1 === null ? sql`true` : sql`(k1 < ${k1}::int8 or (k1 = ${k1}::int8 and address > ${k2}))`}
-        order by k1 desc, address asc limit ${q.limit}`;
+        where 4 * g.k1 >= ${GRAD_TICK_DELTA}::int8
+          and ${k1 === null ? sql`true` : sql`(g.k1 < ${k1}::int8 or (g.k1 = ${k1}::int8 and g.address > ${k2}))`}
+        order by g.k1 desc, g.address asc limit ${q.limit}`;
       break;
     }
     case 'top':
@@ -126,12 +126,12 @@ export async function marketPage(db: Reader, q: MarketPageQuery): Promise<Market
       const from = top ? dayWindowStart(q.nowSec) : trendingWindowStart(q.nowSec);
       const rows = volumeRows(from, q.nowSec, !top);
       const cast = top ? sql`numeric` : sql`float8`;
-      query = sql`select address, k1::text as k1 from (
+      query = sql`select r.address, r.k1::text as k1 from (
           select t.address, v.k1 from (select token, sum(v) as k1 from (${rows}) x group by token) v
           join tokens t on t.address = v.token
           where v.k1 > 0 and ${base}) r
-        where ${k1 === null ? sql`true` : sql`(k1 < ${k1}::${cast} or (k1 = ${k1}::${cast} and address > ${k2}))`}
-        order by k1 desc, address asc limit ${q.limit}`;
+        where ${k1 === null ? sql`true` : sql`(r.k1 < ${k1}::${cast} or (r.k1 = ${k1}::${cast} and r.address > ${k2}))`}
+        order by r.k1 desc, r.address asc limit ${q.limit}`;
       break;
     }
   }
