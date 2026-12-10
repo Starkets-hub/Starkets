@@ -98,6 +98,12 @@ describe('openapi.json', () => {
       '`region_unavailable`',
       '`stocks_unavailable`',
       'meta.indexed_block',
+      '"op":"removed"',
+      '`channel_unavailable`',
+      '`connection_limit`',
+      'protocol-level ping',
+      'Cloudflare',
+      'self-heals',
     ]) {
       expect([phrase, text.includes(phrase)]).toEqual([phrase, true]);
     }
@@ -108,6 +114,8 @@ describe('openapi.json', () => {
         'invalid_channel',
         'subscription_limit',
         'rate_limited',
+        'channel_unavailable',
+        'connection_limit',
       ]),
     );
   });
