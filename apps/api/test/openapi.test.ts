@@ -65,6 +65,9 @@ describe('openapi.json', () => {
     );
     expect(doc.info.description).toContain('TRUST_CF_HEADER=true');
     expect(doc.info.description).toContain('Cloudflare');
+    expect(doc.info.description).toContain('Authenticated');
+    expect(doc.info.description).toContain('IP Geolocation');
+    expect(doc.info.description).toContain('QuoteRegistry');
     expect(doc.info.description).toContain('Cache-Control: private, no-store');
   });
 });
