@@ -1092,8 +1092,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
             return;
           }
           unlisten = stop;
-          // Sockets that subscribed before the stream listened heard nothing meanwhile.
-          if (channels.size > 0) onReconnect();
+          // Nothing notified before the listen was heard: channels, and subscription reads in
+          // flight whose snapshot may predate it, resync. With neither, this marks nothing.
+          lost();
         },
         (err: unknown) => {
           // Not listening: a later call tries again.

@@ -1012,6 +1012,27 @@ describe('notifications during a first subscription read', () => {
     await stream.close();
   });
 
+  it('resyncs a channel whose seed was read before the stream first listened', async () => {
+    const db = await seeded();
+    await setIndexed(db, { cursorBlock: 1003, headBlock: 1003, updatedAt: NOW - 5 });
+    const g = gated(db);
+    const { stream } = await directStream(g.db, {}, false);
+    const socket = stub(0);
+    const hold = g.hold();
+    stream.connect(socket, OPEN_TIER).receive(JSON.stringify({ op: 'subscribe', channel }));
+    await hold.reached;
+    // Anything notified before the listen below was never heard, a rollback included.
+    await stream.start();
+    hold.release();
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThanOrEqual(2));
+    await stream.idle();
+    expect(socket.sent.map((m) => JSON.parse(m))).toEqual([
+      { channel, op: 'subscribed' },
+      { channel, op: 'resync' },
+    ]);
+    await stream.close();
+  });
+
   it('pushes a trade notified while the seed was read', async () => {
     const { db, stream, socket, release } = await setup();
     const trade = await addSwap(db, { token: A, ts: NOW - 5, block: 1004 });
