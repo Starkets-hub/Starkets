@@ -4,7 +4,12 @@
  */
 import { fromDecimalString, RAY, type StockAsset } from '@starkets/chain';
 import { describe, expect, it } from 'vitest';
-import { type FetchFn, StockReferenceCache, stockReference } from '../src/stock-reference.ts';
+import {
+  type FetchFn,
+  HERMES_TIMEOUT_MS,
+  StockReferenceCache,
+  stockReference,
+} from '../src/stock-reference.ts';
 
 const FEED = '49f6b65cb1de6b10eaf75e7c03ca029c306d0357e91b5311b175084a5ad55688';
 const URL = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${FEED}&parsed=true`;
@@ -158,7 +163,7 @@ describe('stockReference', () => {
     expect(await stockReference(stockWith(multiplier), fetchFn, fresh())).toBeNull();
   });
 
-  it('serves a cached answer for 15 s, then asks Hermes again', async () => {
+  it('serves a cached answer for 15 s, then the last one while it asks Hermes again', async () => {
     let now = 1_000_000;
     const cache = new StockReferenceCache(() => now);
     let price = '12345';
@@ -170,9 +175,58 @@ describe('stockReference', () => {
     expect(await stockReference(AAPL, fetchFn, cache)).toEqual(first);
     expect(urls).toHaveLength(1);
 
+    // Expired: the caller gets the last answer at once and the refresh runs behind it.
     now += 1;
+    expect(await stockReference(AAPL, fetchFn, cache)).toEqual(first);
+    expect(urls).toHaveLength(2);
+    await new Promise((resolve) => setImmediate(resolve));
     expect((await stockReference(AAPL, fetchFn, cache))?.priceRay).toBe(200n * RAY);
     expect(urls).toHaveLength(2);
+  });
+
+  it('never makes a caller wait on a refresh, and keeps the last answer when it fails', async () => {
+    let now = 0;
+    const cache = new StockReferenceCache(() => now);
+    let reply: () => Promise<Response> = async () => json(hermesBody('12345', -2));
+    const fetchFn: FetchFn = () => reply();
+    const first = await stockReference(AAPL, fetchFn, cache);
+    expect(first?.priceRay).toBe(fromDecimalString('123.45', RAY));
+
+    now += 15_000;
+    // A refresh that never settles.
+    reply = () => new Promise<Response>(() => {});
+    expect(await stockReference(AAPL, fetchFn, cache)).toEqual(first);
+
+    now += 15_000;
+    reply = async () => json({}, 500);
+    expect(await stockReference(AAPL, fetchFn, cache)).toEqual(first);
+  });
+
+  it('waits for the first answer, and caches a failure for 15 s when there is none', async () => {
+    let now = 0;
+    const cache = new StockReferenceCache(() => now);
+    let ok = false;
+    const { fetchFn, urls } = hermes(() => (ok ? json(hermesBody('1', 0)) : json({}, 503)));
+    expect(await stockReference(AAPL, fetchFn, cache)).toBeNull();
+    ok = true;
+    now += 14_999;
+    expect(await stockReference(AAPL, fetchFn, cache)).toBeNull();
+    expect(urls).toHaveLength(1);
+    now += 1;
+    expect((await stockReference(AAPL, fetchFn, cache))?.priceRay).toBe(RAY);
+    expect(urls).toHaveLength(2);
+  });
+
+  it('gives up on a Hermes that does not answer within 1.5 s', async () => {
+    expect(HERMES_TIMEOUT_MS).toBe(1_500);
+    const hung: FetchFn = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    const started = Date.now();
+    expect(await stockReference(AAPL, hung, fresh())).toBeNull();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_400);
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 
   it('shares one request among concurrent callers', async () => {

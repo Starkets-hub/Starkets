@@ -9,11 +9,14 @@ export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export const HERMES_LATEST_URL = 'https://hermes.pyth.network/v2/updates/price/latest';
 
-/** How long an answer, a failure included, is served from the cache. */
+/** How long an answer, a failure included, is served before Hermes is asked again. */
 export const REFERENCE_CACHE_MS = 15_000;
 
-/** A request slower than this counts as a failure, so a hung Hermes cannot hang the caller. */
-export const HERMES_TIMEOUT_MS = 5_000;
+/**
+ * A request slower than this counts as a failure. Only a caller with no earlier answer ever
+ * waits on Hermes, so this bounds the slowest response a cold cache can cause.
+ */
+export const HERMES_TIMEOUT_MS = 1_500;
 
 // Pyth prices are int64 and exponents small negative integers. The bounds reject anything else
 // before it reaches bigint arithmetic, where a huge exponent would cost unbounded memory.
@@ -58,14 +61,25 @@ function parseFeed(stock: Feed): ParsedFeed | null {
   return id === null || multiplierRay <= 0n ? null : { id, multiplierRay };
 }
 
+interface CacheEntry {
+  /** When Hermes was last asked, in milliseconds. */
+  askedAt: number;
+  /** The request in flight, shared by every caller that has to wait for it. */
+  pending: Promise<StockReference | null> | null;
+  /** The newest answer Hermes has given; kept through later failures. */
+  last: StockReference | null;
+}
+
 /**
- * Answers per feed and multiplier, each kept `REFERENCE_CACHE_MS` from when it was asked for.
- * The pending request is what is cached, so concurrent callers share one request; failures are
- * cached too, so an unreachable Hermes is asked at most once per window.
+ * Answers per feed and multiplier, stale-while-revalidate: Hermes is asked at most once per
+ * `REFERENCE_CACHE_MS`, and once it has answered, callers get the last answer at once while a
+ * refresh runs behind them; a failed refresh keeps that answer. Only a feed without any answer
+ * makes callers wait, sharing one request; its failure is cached for the window too. How old an
+ * answer may be before it is shown is the caller's call, from `publishTime`.
  */
 export class StockReferenceCache {
   readonly #now: () => number;
-  readonly #entries = new Map<string, { at: number; answer: Promise<StockReference | null> }>();
+  readonly #entries = new Map<string, CacheEntry>();
 
   /** `now` is in milliseconds. */
   constructor(now: () => number = Date.now) {
@@ -78,11 +92,35 @@ export class StockReferenceCache {
   ): Promise<StockReference | null> {
     const key = `${feed.id}:${feed.multiplierRay}`;
     const now = this.#now();
-    const hit = this.#entries.get(key);
-    if (hit !== undefined && now - hit.at < REFERENCE_CACHE_MS) return hit.answer;
-    const answer = load();
-    this.#entries.set(key, { at: now, answer });
+    let entry = this.#entries.get(key);
+    if (entry === undefined) {
+      entry = { askedAt: Number.NEGATIVE_INFINITY, pending: null, last: null };
+      this.#entries.set(key, entry);
+    }
+    if (entry.pending === null && now - entry.askedAt >= REFERENCE_CACHE_MS) {
+      entry.askedAt = now;
+      entry.pending = refresh(entry, load);
+    }
+    if (entry.last !== null) return Promise.resolve(entry.last);
+    return entry.pending ?? Promise.resolve(null);
+  }
+}
+
+async function refresh(
+  entry: CacheEntry,
+  load: () => Promise<StockReference | null>,
+): Promise<StockReference | null> {
+  try {
+    const answer = await load();
+    // An answer older than the one held (a lagging Hermes replica) never replaces it.
+    if (answer !== null && (entry.last === null || answer.publishTime >= entry.last.publishTime)) {
+      entry.last = answer;
+    }
     return answer;
+  } catch {
+    return null;
+  } finally {
+    entry.pending = null;
   }
 }
 
