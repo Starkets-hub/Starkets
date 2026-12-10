@@ -128,7 +128,7 @@ const sharedCache = new StockReferenceCache();
 
 /**
  * The latest Hermes price of the stock's feed times its `referenceMultiplier`, as exact RAY
- * fixed point: `price × 10^expo × multiplier`, with one floor. Null on any failure (a feed id
+ * fixed point: `price * 10^expo * multiplier`, with one floor. Null on any failure (a feed id
  * that is not 32 bytes of hex, a multiplier that is not a positive decimal, network, non-200
  * status, malformed body, another feed's answer, a non-positive price); never throws.
  */

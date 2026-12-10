@@ -8,7 +8,7 @@
  * - **Prices and USD values** are RAY-scaled (10^27) integers stored as `numeric(78,0)` and named
  *   `*_ray`. SQL never sees a float or a decimal scale for money.
  * - **Ticks** are `bigint` (int8) and map to TS `bigint`, as the decoders produce them.
- * - **Points** are `numeric(38,6)` and map to TS `bigint` micro-points (value × 10^6), exposed as
+ * - **Points** are `numeric(38,6)` and map to TS `bigint` micro-points (value * 10^6), exposed as
  *   `amountMicro`.
  * - **Time** is `bigint` unix seconds (UTC) everywhere, mapped to TS `number`: block timestamps
  *   are u64 seconds on chain, the API takes and returns unix seconds, and candle buckets and
@@ -67,14 +67,14 @@ export const numeric78 = customType<{ data: bigint; driverData: string }>({
   fromDriver: (value) => integerFromDriver(value),
 });
 
-/** Renders micro-points as a `numeric(38,6)` literal: `1234560000n` → `1234.560000`. */
+/** Renders micro-points as a `numeric(38,6)` literal: `1234560000n` -> `1234.560000`. */
 export function microToDecimal(micro: bigint): string {
   const sign = micro < 0n ? '-' : '';
   const abs = micro < 0n ? -micro : micro;
   return `${sign}${abs / MICRO}.${(abs % MICRO).toString().padStart(6, '0')}`;
 }
 
-/** Parses a `numeric(38,6)` value into micro-points: `1234.56` → `1234560000n`. */
+/** Parses a `numeric(38,6)` value into micro-points: `1234.56` -> `1234560000n`. */
 export function decimalToMicro(value: string): bigint {
   const m = DECIMAL6.exec(value);
   if (m === null) throw new TypeError(`expected a numeric(38,6) value, got ${value}`);
@@ -83,7 +83,7 @@ export function decimalToMicro(value: string): bigint {
   return sign === '-' ? -abs : abs;
 }
 
-/** `numeric(38,6)` Points amount as `bigint` micro-points (value × 10^6). */
+/** `numeric(38,6)` Points amount as `bigint` micro-points (value * 10^6). */
 export const pointsMicro = customType<{ data: bigint; driverData: string }>({
   dataType: () => 'numeric(38, 6)',
   toDriver: (value) => microToDecimal(value),
@@ -456,8 +456,8 @@ export const balances = pgTable(
 /**
  * OHLC per token, currency and interval, derived from `swaps`. Prices are the swaps'
  * `price_quote_ray` (currency `quote`) or `price_usd_ray` (`usd`). `volume_ray` is the bucket's
- * volume in whole units of that currency, RAY-scaled: Σ `volume_usd_ray` for `usd`, and
- * Σ `quote_amount × 10^(27 − quote decimals)` for `quote` (exact for decimals ≤ 27).
+ * volume in whole units of that currency, RAY-scaled: sum of `volume_usd_ray` for `usd`, and
+ * sum of `quote_amount * 10^(27 - quote decimals)` for `quote` (exact for decimals <= 27).
  *
  * Access paths:
  * - The primary key serves the chart range query `(token, currency, interval, bucket_start)`.
@@ -549,7 +549,7 @@ export const claims = pgTable(
   },
   (t) => [
     ...eventKeys('claims', t),
-    // Claimed totals per token (claimable = collected − claimed).
+    // Claimed totals per token (claimable = collected - claimed).
     index('claims_token_idx').on(t.token),
     ...hex('claims', t.token, t.payoutWallet),
   ],
