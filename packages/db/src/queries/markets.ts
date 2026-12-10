@@ -89,8 +89,9 @@ function volumeRows(fromBucket: number, nowSec: number, decay: boolean): SQL {
  * - `new` and `stock`: `launched_at` descending; `graduated`: `graduated_at` descending; ties
  *   in descending address order (both orders read their index backwards).
  * - `top`: 24 h USD volume (RAY-scaled, exact) descending; tokens without volume are not listed.
- * - `trending`: the sum of `volume_usd * 0.5^(age_minutes / 60)` over the trending window, descending,
- *   as a float8 (a ranking, never a displayed amount); tokens without volume are not listed.
+ * - `trending`: the sum of `volume_usd * 0.5^(age_minutes / 60)` over the trending window (the
+ *   current UTC hour and the 5 closed hours before it), descending, as a float8 (a ranking,
+ *   never a displayed amount); tokens without volume are not listed.
  * - `graduating`: ticks risen from launch (capped at graduation) descending, for tokens not yet
  *   graduated with progress of at least 0.25.
  * Ties of `top`, `trending` and `graduating` are in ascending address order.

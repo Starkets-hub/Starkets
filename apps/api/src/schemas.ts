@@ -207,6 +207,7 @@ const errorResponse = (description: string) => ({
 /** The error responses every route may give. */
 export const errorResponses = {
   400: errorResponse('A parameter is malformed or out of range.'),
+  500: errorResponse('The server failed unexpectedly; the cause is logged, never returned.'),
   503: errorResponse('The database is unreachable, the query timed out, or nothing is indexed.'),
 } as const;
 

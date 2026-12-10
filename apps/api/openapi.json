@@ -958,7 +958,7 @@
             "type": "string"
           },
           "price_quote": {
-            "description": "An exact decimal string.",
+            "description": "Quote per whole token, from the launch pool's current price. Null before the pool has one.",
             "example": "0.000000000001",
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "type": [
@@ -967,7 +967,7 @@
             ]
           },
           "price_usd": {
-            "description": "An exact decimal string.",
+            "description": "USD per whole token: `price_quote`, from the launch pool's current price, times the quote's USD price at the end of the indexed block. Null while the quote has no fresh USD price.",
             "example": "0.000000000001",
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "type": [
@@ -1182,6 +1182,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1234,6 +1244,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1253,7 +1273,7 @@
     },
     "/v1/markets": {
       "get": {
-        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the last 6 hours; `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it. Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the clock moving on never repeats or skips a row; their cursors expire an hour after the first page with 400 `cursor_expired`.",
+        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the current UTC hour and the 5 closed hours before it (each closed hour aged from its middle, each trade of the current hour from its time); `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it. Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the clock moving on never repeats or skips a row; their cursors expire an hour after the first page with 400 `cursor_expired`.",
         "parameters": [
           {
             "in": "query",
@@ -1347,6 +1367,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1430,6 +1460,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1495,6 +1535,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1546,6 +1596,16 @@
               }
             },
             "description": "A parameter is malformed or out of range."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
           },
           "503": {
             "content": {
@@ -1601,6 +1661,16 @@
               }
             },
             "description": "A parameter is malformed or out of range."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
           },
           "503": {
             "content": {
@@ -1692,6 +1762,16 @@
             },
             "description": "No such token or stock."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1766,6 +1846,16 @@
             },
             "description": "No such token or stock."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -1839,6 +1929,16 @@
               }
             },
             "description": "No such token or stock."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
           },
           "503": {
             "content": {
@@ -1928,6 +2028,16 @@
               }
             },
             "description": "No such token or stock."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
           },
           "503": {
             "content": {
@@ -2055,6 +2165,16 @@
             },
             "description": "No such token or stock."
           },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -2153,6 +2273,16 @@
               }
             },
             "description": "No such token or stock."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
           },
           "503": {
             "content": {

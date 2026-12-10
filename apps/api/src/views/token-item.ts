@@ -27,8 +27,14 @@ export const TokenItem = z
     }),
     creator: Address,
     quote: QuoteRef,
-    price_usd: Decimal.nullable(),
-    price_quote: Decimal.nullable(),
+    price_usd: Decimal.nullable().openapi({
+      description:
+        "USD per whole token: `price_quote`, from the launch pool's current price, times the quote's USD price at the end of the indexed block. Null while the quote has no fresh USD price.",
+    }),
+    price_quote: Decimal.nullable().openapi({
+      description:
+        "Quote per whole token, from the launch pool's current price. Null before the pool has one.",
+    }),
     market_cap_usd: Decimal.nullable(),
     volume_24h_usd: Decimal,
     change_24h_pct: Percent.nullable(),

@@ -22,4 +22,25 @@ describe('openapi.json', () => {
     expect(Object.keys(parsed.paths)).toContain('/v1/tokens/{address}/ohlc');
     expect(parsed.info.description).toMatch(/proxy/i);
   });
+
+  it('documents the 500 answer, the price_usd rule and the real trending window', () => {
+    type Operation = { responses: Record<string, unknown>; description?: string };
+    const doc = JSON.parse(renderOpenApi()) as {
+      paths: Record<string, Record<string, Operation>>;
+      components: {
+        schemas: Record<string, { properties: Record<string, { description?: string }> }>;
+      };
+    };
+    for (const [path, ops] of Object.entries(doc.paths)) {
+      for (const op of Object.values(ops)) {
+        expect([path, Object.keys(op.responses)]).toEqual([path, expect.arrayContaining(['500'])]);
+      }
+    }
+    const price = doc.components.schemas.TokenItem?.properties.price_usd?.description ?? '';
+    expect(price).toMatch(/launch pool/);
+    expect(price).toMatch(/indexed block/);
+    const markets = doc.paths['/v1/markets']?.get?.description ?? '';
+    expect(markets).toContain('the current UTC hour and the 5 closed hours before it');
+    expect(markets).not.toContain('last 6 hours');
+  });
 });

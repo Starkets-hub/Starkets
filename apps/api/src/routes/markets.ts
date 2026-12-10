@@ -41,7 +41,9 @@ const route = createRoute({
   summary: 'Market lists',
   description: [
     'Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)`',
-    'over the last 6 hours; `top` by 24 h USD volume; `graduating` by graduation progress, for',
+    'over the current UTC hour and the 5 closed hours before it (each closed hour aged from its',
+    'middle, each trade of the current hour from its time); `top` by 24 h USD volume;',
+    '`graduating` by graduation progress, for',
     'tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time;',
     '`stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in',
     'their window. 24 h figures cover the current UTC hour and the 23 before it.',
