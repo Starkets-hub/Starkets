@@ -4,7 +4,7 @@
  */
 import { normalizeAddress } from '@starkets/chain';
 import { asc, desc, eq, sql } from 'drizzle-orm';
-import type { Db } from '../client.ts';
+import { type Db, type DbTx, queryRows } from '../client.ts';
 import { microToDecimal, POINTS_KINDS, type PointsKind, pointsLedger } from '../schema.ts';
 
 export const LEADERBOARD_DEFAULT_LIMIT = 100;
@@ -37,7 +37,7 @@ function clampLimit(limit: number): number {
  * in byte order (collation "C"), so the order is the same on every database.
  */
 export async function leaderboard(
-  db: Db,
+  db: Db | DbTx,
   kind?: PointsKind,
   limit = LEADERBOARD_DEFAULT_LIMIT,
 ): Promise<LeaderboardEntry[]> {
@@ -58,7 +58,7 @@ export async function leaderboard(
 }
 
 /** One account's Points by kind and in total. Throws on a string that is not an address. */
-export async function accountPoints(db: Db, account: string): Promise<AccountPoints> {
+export async function accountPoints(db: Db | DbTx, account: string): Promise<AccountPoints> {
   const address = normalizeAddress(account);
   const rows = await db
     .select({ kind: pointsLedger.kind, micro: total })
@@ -74,4 +74,26 @@ export async function accountPoints(db: Db, account: string): Promise<AccountPoi
     creator: microToDecimal(of('creator')),
     lp: microToDecimal(of('lp')),
   };
+}
+
+/**
+ * `account`'s 1-based place on the all-kinds leaderboard, ordered exactly as `leaderboard`
+ * orders it; null for an account without Points.
+ */
+export async function accountRank(db: Db | DbTx, account: string): Promise<number | null> {
+  const address = normalizeAddress(account);
+  const rows = await queryRows<{ rank: string | null }>(
+    db,
+    sql`with totals as (
+        select ${pointsLedger.account} as account, sum(${pointsLedger.amountMicro}) as total
+        from ${pointsLedger} group by ${pointsLedger.account}),
+      mine as (select total from totals where account = ${address})
+      select case when (select total from mine) is null then null else (
+        select count(*) + 1 from totals, mine
+        where totals.total > mine.total
+          or (totals.total = mine.total and totals.account collate "C" < ${address} collate "C")
+      ) end::text as rank`,
+  );
+  const rank = rows[0]?.rank ?? null;
+  return rank === null ? null : Number(rank);
 }

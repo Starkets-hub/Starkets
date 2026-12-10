@@ -53,7 +53,7 @@ const DECIMAL6 = /^(-?)(\d+)(?:\.(\d{1,6}))?$/;
 const MICRO = 1_000_000n;
 
 /** Reads a driver value as a bigint, refusing anything that could have lost precision. */
-function integerFromDriver(value: unknown): bigint {
+export function integerFromDriver(value: unknown): bigint {
   if (typeof value === 'bigint') return value;
   if (typeof value === 'string' && INTEGER.test(value)) return BigInt(value);
   if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
