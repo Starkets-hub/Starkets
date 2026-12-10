@@ -1,0 +1,115 @@
+/**
+ * Every failure answers `{ error: { code, message } }`. The message is one English sentence that
+ * names the cause and the fix (spec 5.9.5); internals such as stack traces, SQL or driver text
+ * never reach a response.
+ */
+import type { Hook } from '@hono/zod-openapi';
+import type { Context, Env, ErrorHandler, NotFoundHandler } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+
+export const ERROR_CODES = [
+  'invalid_parameter',
+  'invalid_cursor',
+  'invalid_range',
+  'not_found',
+  'token_not_found',
+  'stock_not_found',
+  'not_indexed',
+  'database_unavailable',
+  'query_timeout',
+  'internal_error',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export class ApiError extends Error {
+  override readonly name = 'ApiError';
+  readonly status: ContentfulStatusCode;
+  readonly code: ErrorCode;
+
+  constructor(status: ContentfulStatusCode, code: ErrorCode, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const notIndexed = () =>
+  new ApiError(
+    503,
+    'not_indexed',
+    'The indexer has not committed any block yet; retry once it has started.',
+  );
+
+export const databaseUnavailable = () =>
+  new ApiError(503, 'database_unavailable', 'The database is unreachable; retry in a few seconds.');
+
+const queryTimeout = () =>
+  new ApiError(
+    503,
+    'query_timeout',
+    'The query ran past its time limit; narrow the request or retry in a few seconds.',
+  );
+
+const internalError = () =>
+  new ApiError(500, 'internal_error', 'The server failed to answer; retry in a few seconds.');
+
+// SQLSTATE classes 08 (connection exception) and 57P (operator intervention, such as a server
+// shutdown), and the socket errors Node reports for an unreachable server.
+const CONNECTION_SQLSTATE = /^(08|57P)/;
+const CONNECTION_ERRNO = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE']);
+const STATEMENT_TIMEOUT = '57014';
+
+/** The `code` of `err` or of any error in its `cause` chain, outermost first. */
+function codes(err: unknown): string[] {
+  const out: string[] = [];
+  for (let e = err, depth = 0; typeof e === 'object' && e !== null && depth < 8; depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string') out.push(code);
+    e = (e as { cause?: unknown }).cause;
+  }
+  return out;
+}
+
+/** The answer for any thrown value: API errors as they are, database failures as 503. */
+export function toApiError(err: unknown): ApiError {
+  if (err instanceof ApiError) return err;
+  const found = codes(err);
+  if (found.includes(STATEMENT_TIMEOUT)) return queryTimeout();
+  if (found.some((c) => CONNECTION_SQLSTATE.test(c) || CONNECTION_ERRNO.has(c))) {
+    return databaseUnavailable();
+  }
+  return internalError();
+}
+
+export function errorBody(err: ApiError) {
+  return { error: { code: err.code, message: err.message } };
+}
+
+export const respondError = (c: Context, err: ApiError) => c.json(errorBody(err), err.status);
+
+export const onError: ErrorHandler = (err, c) => {
+  const apiError = toApiError(err);
+  if (apiError.code === 'internal_error') console.error(err);
+  return respondError(c, apiError);
+};
+
+export const notFound: NotFoundHandler = (c) =>
+  respondError(
+    c,
+    new ApiError(
+      404,
+      'not_found',
+      'No endpoint answers this path; see openapi.json for the routes.',
+    ),
+  );
+
+/** Request validation: the first problem found, as the schema's own one-sentence message. */
+export const validationHook: Hook<unknown, Env, string, Response | undefined> = (result, c) => {
+  if (result.success) return undefined;
+  const issue = result.error.issues[0];
+  const message =
+    issue?.message !== undefined && /; .+\.$/.test(issue.message)
+      ? issue.message
+      : `${issue?.path.join('.') || 'the request'} is not valid; check it against openapi.json.`;
+  return respondError(c, new ApiError(400, 'invalid_parameter', message));
+};

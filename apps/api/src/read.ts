@@ -1,0 +1,73 @@
+/**
+ * Every request reads inside one read-only transaction with a statement timeout, so its rows
+ * are one consistent snapshot and no query can run unbounded. The snapshot's indexer progress
+ * becomes the response `meta`, and its quote USD prices are looked up at most once per quote.
+ */
+import type { QuoteAsset } from '@starkets/chain';
+import type { DbTx } from '@starkets/db';
+import { type IndexerProgress, indexerProgress } from '@starkets/db/queries';
+import { sql } from 'drizzle-orm';
+import { type ApiContext, nowSec } from './context.ts';
+import { notIndexed } from './errors.ts';
+
+export interface Meta {
+  network: ApiContext['network']['name'];
+  indexed_block: number;
+  lag_seconds: number;
+}
+
+export interface ReadScope {
+  tx: DbTx;
+  progress: IndexerProgress;
+  meta: Meta;
+  /**
+   * USD per whole `quote` at the end of the indexed block, RAY-scaled. Null for a quote with no
+   * config, no known price, or only a stale one (a pool state not confirmed by a swap).
+   */
+  quoteUsd(quote: string): Promise<bigint | null>;
+  quote(address: string): QuoteAsset | undefined;
+}
+
+export function metaOf(ctx: ApiContext, progress: IndexerProgress): Meta {
+  return {
+    network: ctx.network.name,
+    indexed_block: progress.cursorBlock,
+    lag_seconds: Math.max(0, nowSec(ctx) - progress.updatedAt),
+  };
+}
+
+/** Runs `fn` in a read-only, time-limited transaction; 503 before anything is indexed. */
+export async function read<T>(ctx: ApiContext, fn: (scope: ReadScope) => Promise<T>): Promise<T> {
+  const timeout = Math.trunc(ctx.statementTimeoutMs);
+  return ctx.db.transaction(
+    async (tx) => {
+      // SET takes no bind parameters; the value is an integer from config.
+      await tx.execute(sql.raw(`set local statement_timeout = ${timeout}`));
+      const progress = await indexerProgress(tx, ctx.network.name);
+      if (progress === null) throw notIndexed();
+      const prices = new Map<string, Promise<bigint | null>>();
+      const quoteUsd = (address: string) => {
+        let price = prices.get(address);
+        if (price === undefined) {
+          const asset = ctx.quotes.get(address);
+          price =
+            asset === undefined
+              ? Promise.resolve(null)
+              : ctx
+                  .quoteUsdAt(asset, progress.cursorBlock, tx)
+                  .then((a) => (a === null || a.stale ? null : a.priceRay));
+          prices.set(address, price);
+        }
+        return price;
+      };
+      return fn({
+        tx,
+        progress,
+        meta: metaOf(ctx, progress),
+        quoteUsd,
+        quote: (address) => ctx.quotes.get(address),
+      });
+    },
+    { accessMode: 'read only' },
+  );
+}
