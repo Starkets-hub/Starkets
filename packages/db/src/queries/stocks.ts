@@ -1,6 +1,7 @@
 /**
- * Stock entry pool reads: the liquidity ranges that make up its depth, whether the
- * QuoteRegistry has the stock enabled, and the LP leaderboard.
+ * Stock reads: the quotes the QuoteRegistry marked as stocks, the entry pool liquidity ranges
+ * that make up its depth, whether the QuoteRegistry has the stock enabled, and the LP
+ * leaderboard.
  */
 import { eq, sql } from 'drizzle-orm';
 import type { Db, DbTx } from '../client.ts';
@@ -48,6 +49,20 @@ export async function poolLiquidityRanges(db: Reader, poolId: string): Promise<L
     upperTick: BigInt(r.upper_tick),
     liquidity: BigInt(r.liquidity),
   }));
+}
+
+/**
+ * Every quote token an executed QuoteRegistry config has ever marked as a stock, in address
+ * order. Sticky by design: a stock quote later disabled, or re-executed with `is_stock` false,
+ * stays here, since tokens launched against it are stock-paired for good.
+ */
+export async function stockQuoteTokens(db: Reader): Promise<string[]> {
+  const rows = await queryRows<{ token: string }>(
+    db,
+    sql`select distinct token from quote_configs where event = 'executed' and is_stock
+      order by token`,
+  );
+  return rows.map((r) => r.token);
 }
 
 /** Whether the QuoteRegistry's latest config event enables `token`; false with none. */
