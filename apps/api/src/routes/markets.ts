@@ -5,7 +5,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { MARKET_SORTS, type MarketSort, marketPage } from '@starkets/db/queries';
 import { type ApiContext, nowSec } from '../context.ts';
-import { decodeCursor, encodeCursor, KEY } from '../cursor.ts';
+import { decodeCursor, encodeCursor, KEY, type KeyPart } from '../cursor.ts';
 import { read } from '../read.ts';
 import { router } from '../router.ts';
 import {
@@ -23,13 +23,13 @@ type Pair = (typeof PAIRS)[number];
 
 export const MARKETS_MAX_LIMIT = 100;
 
-/** The primary sort key's pattern per list; the second key part is always an address. */
-const PRIMARY: Record<MarketSort, RegExp> = {
-  new: KEY.int,
-  stock: KEY.int,
-  graduated: KEY.int,
-  graduating: KEY.int,
-  top: KEY.nonNegative,
+/** The primary sort key's check per list; the second key part is always an address. */
+const PRIMARY: Record<MarketSort, KeyPart> = {
+  new: KEY.int8,
+  stock: KEY.int8,
+  graduated: KEY.int8,
+  graduating: KEY.int8,
+  top: KEY.numeric,
   trending: KEY.float,
 };
 

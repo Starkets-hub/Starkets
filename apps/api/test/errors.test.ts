@@ -70,4 +70,33 @@ describe('errors', () => {
       });
     }
   });
+
+  it('refuses a well-formed cursor whose key is out of its column range with 400', async () => {
+    const app = appFor(await freshDb());
+    const FELT = `0x${'1'.repeat(64)}`;
+    const TOKEN = `0x0${'7'.repeat(63)}`;
+    const encode = (f: string, k: string[]) =>
+      Buffer.from(JSON.stringify({ f, k })).toString('base64url');
+    const cases: [string, string][] = [
+      // Beyond int8 either way.
+      ['/v1/markets?filter=new', encode('new', ['9999999999999999999', FELT])],
+      ['/v1/markets?filter=graduating', encode('graduating', ['-9999999999999999999', FELT])],
+      // A float8 overflow, a negative score and a negative volume.
+      ['/v1/markets?filter=trending', encode('trending', ['1e+999', FELT])],
+      ['/v1/markets?filter=trending', encode('trending', ['-1', FELT])],
+      ['/v1/markets?filter=top', encode('top', ['-5', FELT])],
+      // A block past the safe integers, a tx index past int4, a negative event index.
+      [`/v1/tokens/${TOKEN}/trades`, encode('trades', ['9007199254740993', '0', '0'])],
+      [`/v1/tokens/${TOKEN}/trades`, encode('trades', ['1', '9999999999', '0'])],
+      [`/v1/tokens/${TOKEN}/trades`, encode('trades', ['1', '0', '-1'])],
+    ];
+    for (const [path, cursor] of cases) {
+      const sep = path.includes('?') ? '&' : '?';
+      const { status, body } = await get(app, `${path}${sep}cursor=${cursor}`);
+      expect({ path, cursor, status }).toEqual({ path, cursor, status: 400 });
+      expect(body).toEqual({
+        error: { code: 'invalid_cursor', message: expect.stringMatching(SENTENCE) },
+      });
+    }
+  });
 });

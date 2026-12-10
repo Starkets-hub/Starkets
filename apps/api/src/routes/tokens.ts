@@ -328,7 +328,11 @@ export function tokensRoutes(ctx: ApiContext) {
       const before =
         cursor === undefined
           ? null
-          : decodeCursor(cursor, 'trades', [KEY.int, KEY.int, KEY.int]).map(Number);
+          : decodeCursor(cursor, 'trades', [
+              KEY.safeNonNegative,
+              KEY.int4NonNegative,
+              KEY.int4NonNegative,
+            ]).map(Number);
       const body = await read(ctx, async (scope) => {
         const row = await existing(scope, address);
         const decimals = quoteDecimals(scope, row.quote);
