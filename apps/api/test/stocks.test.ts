@@ -14,6 +14,7 @@ import {
   NOW,
   Q128,
   STOCK,
+  setIndexed,
 } from './support.ts';
 
 // The spec 5.8 line, its separators spelled as code points.
@@ -58,6 +59,7 @@ describe('GET /v1/stocks', () => {
       provenance: PROVENANCE,
       price_usd: '256',
       reference_price_usd: '250',
+      reference_published_at: NOW - 2,
       deviation_pct: '2.4',
       deviation_warn: false,
       market_state: { state: 'open', calendar_covered: true },
@@ -71,6 +73,41 @@ describe('GET /v1/stocks', () => {
     expect(Number(row?.entry_depth_usd) / depth).toBeCloseTo(1, 6);
     expect(Number(row?.stock_inventory) / (stock / 1e18)).toBeCloseTo(1, 6);
     expect(row?.entry_depth_usd).toMatch(/^\d+\.\d+$/);
+  });
+
+  it('withholds a reference older than 15 minutes while the market is open', async () => {
+    const db = await listed(2n * 10n ** 15n, true);
+    const at = (publishTime: number) =>
+      get(appFor(db, { hermesFetch: hermes('25000000000', publishTime) }), '/v1/stocks');
+    const edge = ((await at(NOW - 900)).body.data as StockRow[])[0];
+    expect(edge).toMatchObject({ reference_price_usd: '250', deviation_pct: '2.4' });
+    const old = ((await at(NOW - 901)).body.data as StockRow[])[0];
+    expect(old).toMatchObject({
+      market_state: { state: 'open' },
+      reference_price_usd: null,
+      reference_published_at: NOW - 901,
+      deviation_pct: null,
+      deviation_warn: false,
+    });
+  });
+
+  it('keeps the last close as the reference while the market is shut, with its age', async () => {
+    const db = await listed(2n * 10n ** 15n, true);
+    // Saturday 2026-01-17 12:00 UTC; Pyth last published at Friday's 16:00 New York close.
+    const saturday = Date.UTC(2026, 0, 17, 12) / 1000;
+    const fridayClose = Date.UTC(2026, 0, 16, 21) / 1000;
+    await setIndexed(db, { cursorBlock: 1000, headBlock: 1000, updatedAt: saturday });
+    const app = appFor(db, {
+      hermesFetch: hermes('25000000000', fridayClose),
+      now: () => saturday * 1000,
+    });
+    const row = ((await get(app, '/v1/stocks')).body.data as StockRow[])[0];
+    expect(row).toMatchObject({
+      market_state: { state: 'closed', reason: 'weekend' },
+      reference_price_usd: '250',
+      reference_published_at: fridayClose,
+      deviation_pct: '2.4',
+    });
   });
 
   it('is warming up below $2,000 of depth, or while the QuoteRegistry has it disabled', async () => {

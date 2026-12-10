@@ -150,7 +150,11 @@ export const MarketState = z
 
 export const StockReference = {
   reference_price_usd: Decimal.nullable().openapi({
-    description: 'Pyth reference price of one stock token; null when Pyth cannot be reached.',
+    description:
+      'Pyth reference price of one stock token. Null when Pyth cannot be reached, and while the market is open when its latest publication is more than 15 minutes old; while the market is shut it is the last close.',
+  }),
+  reference_published_at: UnixSeconds.nullable().openapi({
+    description: 'When Pyth published the reference, shown even when the price is withheld.',
   }),
   deviation_pct: Percent.nullable(),
   deviation_warn: z.boolean().openapi({ description: 'True from 5 percentage points either way.' }),

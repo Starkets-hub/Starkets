@@ -145,6 +145,7 @@ describe('GET /v1/tokens/:address', () => {
           calendar_covered: true,
         },
         reference_price_usd: '250',
+        reference_published_at: NOW - 2,
         deviation_pct: '2.4',
         deviation_warn: false,
       },
@@ -167,6 +168,7 @@ describe('GET /v1/tokens/:address', () => {
     expect((body.data as { stock: unknown }).stock).toMatchObject({
       market_state: { state: 'closed', reason: 'weekend', calendar_covered: false },
       reference_price_usd: null,
+      reference_published_at: null,
       deviation_pct: null,
       deviation_warn: false,
     });

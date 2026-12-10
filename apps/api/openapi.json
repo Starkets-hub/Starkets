@@ -742,11 +742,18 @@
             "type": "string"
           },
           "reference_price_usd": {
-            "description": "Pyth reference price of one stock token; null when Pyth cannot be reached.",
+            "description": "Pyth reference price of one stock token. Null when Pyth cannot be reached, and while the market is open when its latest publication is more than 15 minutes old; while the market is shut it is the last close.",
             "example": "0.000000000001",
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "reference_published_at": {
+            "description": "When Pyth published the reference, shown even when the price is withheld.",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -779,6 +786,7 @@
           "provenance",
           "price_usd",
           "reference_price_usd",
+          "reference_published_at",
           "deviation_pct",
           "deviation_warn",
           "market_state",
@@ -811,11 +819,18 @@
             "type": "string"
           },
           "reference_price_usd": {
-            "description": "Pyth reference price of one stock token; null when Pyth cannot be reached.",
+            "description": "Pyth reference price of one stock token. Null when Pyth cannot be reached, and while the market is open when its latest publication is more than 15 minutes old; while the market is shut it is the last close.",
             "example": "0.000000000001",
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "reference_published_at": {
+            "description": "When Pyth published the reference, shown even when the price is withheld.",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -828,6 +843,7 @@
           "provenance",
           "market_state",
           "reference_price_usd",
+          "reference_published_at",
           "deviation_pct",
           "deviation_warn"
         ],

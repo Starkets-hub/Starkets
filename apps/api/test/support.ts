@@ -100,12 +100,12 @@ export async function setIndexed(
 }
 
 /** Hermes answering AAPL at `price` (8 decimals), counting the requests it serves. */
-export function hermes(price = '25012345678'): FetchFn & { calls: number } {
+export function hermes(price = '25012345678', publishTime = NOW - 2): FetchFn & { calls: number } {
   const stub = async (url: string) => {
     stub.calls++;
     if (!url.includes(AAPL_FEED)) return new Response('{}', { status: 404 });
     const body = {
-      parsed: [{ id: AAPL_FEED, price: { price, expo: -8, publish_time: NOW - 2, conf: '1' } }],
+      parsed: [{ id: AAPL_FEED, price: { price, expo: -8, publish_time: publishTime, conf: '1' } }],
     };
     return new Response(JSON.stringify(body), { status: 200 });
   };
