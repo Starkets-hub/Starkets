@@ -14,6 +14,7 @@ import { GRAD_TICK_DELTA } from '@starkets/chain';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Db, DbTx } from '../client.ts';
 import { queryRows } from '../client.ts';
+import { quoteIn, quoteNotIn } from './quote-filter.ts';
 
 type Reader = Db | DbTx;
 
@@ -35,6 +36,11 @@ export interface MarketPageQuery {
   sort: MarketSort;
   /** Quote tokens to keep; null keeps every quote. */
   quotes: readonly string[] | null;
+  /**
+   * Quote tokens to leave out, inside the query, so a page is as full as the list allows and
+   * the cursor never walks past rows a later page would need.
+   */
+  excludeQuotes?: readonly string[];
   /** The sort key of the last row of the previous page; null for the first page. */
   after: readonly [string, string] | null;
   limit: number;
@@ -54,14 +60,6 @@ export interface MarketPageRow {
 
 const visible = sql`not exists (
   select 1 from moderation m where m.token = t.address and m.status = 'hidden')`;
-
-function quoteFilter(quotes: readonly string[] | null): SQL {
-  if (quotes === null) return sql`true`;
-  return sql`t.quote in (${sql.join(
-    quotes.map((q) => sql`${q}`),
-    sql`, `,
-  )})`;
-}
 
 /**
  * Closed 1h `usd` candle volume and open-hour swap volume, one row per contribution. With
@@ -98,7 +96,7 @@ function volumeRows(fromBucket: number, nowSec: number, decay: boolean): SQL {
  */
 export async function marketPage(db: Reader, q: MarketPageQuery): Promise<MarketPageRow[]> {
   if (q.quotes !== null && q.quotes.length === 0) return [];
-  const base = sql`${visible} and ${quoteFilter(q.quotes)}`;
+  const base = sql`${visible} and ${quoteIn(q.quotes)} and ${quoteNotIn(q.excludeQuotes ?? [])}`;
   const [k1, k2] = q.after ?? [null, null];
   let query: SQL;
   switch (q.sort) {
