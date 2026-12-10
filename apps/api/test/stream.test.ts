@@ -24,6 +24,7 @@ import {
 } from './stream-support.ts';
 import {
   addCandle,
+  addQuoteConfig,
   addReferencePool,
   addSwap,
   addToken,
@@ -43,6 +44,7 @@ import {
   STOCK,
   setIndexed,
   TRUSTED_GEO,
+  USDC,
   usd,
 } from './support.ts';
 
@@ -138,6 +140,39 @@ describe('trades', () => {
     await commit(live, 1003, [A]);
     const next = await c.push(tradesOf(A));
     expect((next.data as { tx_hash: string }[]).map((t) => t.tx_hash)).toEqual([fourth]);
+  });
+
+  it('pushes a socket joining a live channel only trades after its subscription', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const early = await live.open();
+    await early.subscribe(tradesOf(A));
+    // Indexed, not yet notified: the channel has not pushed it, and the next socket's read sees it.
+    const before = await addSwap(live.db, { token: A, ts: NOW - 9, block: 1001 });
+    await setIndexed(live.db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    const late = await live.open();
+    await late.subscribe(tradesOf(A));
+
+    const after = await addSwap(live.db, { token: A, ts: NOW - 8, block: 1002 });
+    await commit(live, 1002, [A]);
+    const hashes = (m: { data?: unknown }) =>
+      (m.data as { tx_hash: string }[]).map((t) => t.tx_hash);
+    expect(hashes(await early.push(tradesOf(A)))).toEqual([before, after]);
+    expect(hashes(await late.push(tradesOf(A)))).toEqual([after]);
+  });
+
+  it('sends resync instead of more than 100 trades, then pushes from there', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    for (let i = 0; i < 101; i++) {
+      await addSwap(live.db, { token: A, ts: NOW - 200 + i, block: 1001, txIndex: i });
+    }
+    await commit(live, 1001, [A]);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+
+    const next = await addSwap(live.db, { token: A, ts: NOW - 5, block: 1002 });
+    await commit(live, 1002, [A]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: next }]);
   });
 
   it('sends nothing on a channel the client unsubscribed from', async () => {
@@ -460,6 +495,40 @@ describe('subscriptions', () => {
     const open = await live.open('SG');
     expect(await open.subscribe(tradesOf(S))).toEqual({ channel: tradesOf(S), op: 'subscribed' });
     expect(live.stream.stats.channels).toBe(2);
+  });
+
+  it('cuts restricted sockets off a channel whose quote became a stock, and keeps the rest', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const open = await live.open('SG');
+    const us = await live.open('US');
+    for (const c of [open, us]) {
+      await c.subscribe(tradesOf(A));
+      await c.subscribe('markets');
+    }
+
+    // The QuoteRegistry now lists USDC, A's quote, as a stock.
+    await addQuoteConfig(live.db, USDC, {
+      event: 'executed',
+      isStock: true,
+      enabled: true,
+      block: 1001,
+    });
+    const trade = await addSwap(live.db, { token: A, ts: NOW - 5, block: 1001 });
+    await commit(live, 1001, [A]);
+    expect(await us.next((m) => m.channel === tradesOf(A))).toEqual({
+      channel: tradesOf(A),
+      error: { code: 'stocks_unavailable', message: STOCKS_NOTICE },
+    });
+    expect((await open.push(tradesOf(A))).data).toMatchObject([{ tx_hash: trade }]);
+    expect((await open.push('markets')).data).toMatchObject([{ token: A }]);
+
+    // Unsubscribed: later trades do not reach it, and markets leaves out every USDC-quoted token.
+    await addSwap(live.db, { token: A, ts: NOW - 4, block: 1002 });
+    await commit(live, 1002, [A, B]);
+    await open.push(tradesOf(A));
+    await settle(live, us);
+    expect(us.on(tradesOf(A))).toEqual([]);
+    expect(us.on('markets').map((m) => m.data)).toEqual([]);
   });
 
   it('refuses the 51st distinct subscription; duplicates count once', async () => {
