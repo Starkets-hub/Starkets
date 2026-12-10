@@ -8,6 +8,7 @@ import { loadNetwork } from '@starkets/chain';
 import * as schema from '@starkets/db';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { createApp } from './app.ts';
+import { parseGeoPolicy } from './config.ts';
 
 export const OPENAPI_PATH = fileURLToPath(new URL('../openapi.json', import.meta.url));
 
@@ -17,6 +18,7 @@ const DESCRIPTION = [
   'Conventions:',
   '- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,',
   '  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.',
+  '  `/v1/geo` reads no indexed data and answers `{ data }` alone.',
   '- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.',
   '- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in',
   '  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.',
@@ -29,6 +31,17 @@ const DESCRIPTION = [
   '  directly reveals visitor IP addresses to their hosts.',
   '- Each request runs with a 5 s database statement timeout.',
   '',
+  'Regions (`GET /v1/geo` says what the region of a request may use):',
+  '- The country is read from the `CF-IPCountry` header, and only when the server runs with',
+  '  `TRUST_CF_HEADER=true`. Set that only behind Cloudflare, which sets the header on every',
+  '  request, or behind an edge that strips any client-sent `CF-IPCountry`: otherwise a client',
+  '  picks its own country. Without it every country is unknown.',
+  '- A sanctioned country gets 451 `region_unavailable` on every route but `GET /v1/geo`.',
+  '- Where stock-paired markets are restricted, and when the country is unknown, stock routes',
+  '  and stock-paired tokens answer 451 `stocks_unavailable`, and lists leave stock-paired',
+  '  markets out.',
+  '- Every answer carries `Vary: CF-IPCountry` and `Cache-Control: private, no-store`.',
+  '',
   'Points are a non-transferable loyalty score with no promised value.',
 ].join('\n');
 
@@ -39,11 +52,13 @@ export function buildOpenApiDocument() {
     network: loadNetwork('sepolia', {}),
     hermesFetch: () => Promise.reject(new Error('the document build never fetches')),
     ipfsGateway: 'https://ipfs.io/ipfs/',
+    geo: parseGeoPolicy({}),
   });
   return app.getOpenAPI31Document({
     openapi: '3.1.0',
     info: { title: 'Starkets API', version: '1.0.0', description: DESCRIPTION },
     tags: [
+      { name: 'geo' },
       { name: 'health' },
       { name: 'markets' },
       { name: 'tokens' },

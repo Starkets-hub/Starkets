@@ -1,12 +1,19 @@
 /**
  * `GET /v1/markets`: the market lists, keyset-paginated. Hidden tokens never appear; flagged
- * ones appear with their status and flags.
+ * ones appear with their status and flags. Where the stock tier is closed, stock-paired markets
+ * never appear either.
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import { MARKET_SORTS, type MarketSort, marketPage } from '@starkets/db/queries';
-import { type ApiContext, nowSec } from '../context.ts';
+import {
+  MARKET_SORTS,
+  type MarketPageQuery,
+  type MarketSort,
+  marketPage,
+} from '@starkets/db/queries';
+import { type ApiContext, isStockPaired, nowSec } from '../context.ts';
 import { decodeCursor, encodeCursor, KEY, type KeyPart } from '../cursor.ts';
 import { ApiError } from '../errors.ts';
+import { geoOf } from '../geo.ts';
 import { read } from '../read.ts';
 import { router } from '../router.ts';
 import {
@@ -50,6 +57,8 @@ const route = createRoute({
     'Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the',
     'clock moving on never repeats or skips a row; their cursors expire an hour after the first',
     'page with 400 `cursor_expired`.',
+    'Where stock-paired markets are restricted (see `/v1/geo`), every list leaves them out, and',
+    '`pair=stocks` and `filter=stock` are empty.',
   ].join(' '),
   request: {
     query: z.object({
@@ -62,10 +71,26 @@ const route = createRoute({
   responses: { ...ok(pageEnvelope(TokenItem), 'One page of the list.'), ...errorResponses },
 });
 
-/** Quote tokens a pair and a list keep; null keeps all. */
-function quotesFor(ctx: ApiContext, pair: Pair, sort: MarketSort): string[] | null {
-  const stocks = ctx.network.stocks.map((s) => s.address);
-  let quotes: string[] | null;
+/**
+ * Quote tokens a pair and a list keep (null keeps all), and those they leave out. With the stock
+ * tier closed, stock-paired markets are left out inside the query, never after it: a page is
+ * then as full as the list allows, and its cursor never steps past a market a later page needs.
+ */
+function quotesFor(
+  ctx: ApiContext,
+  pair: Pair,
+  sort: MarketSort,
+  stocksAllowed: boolean,
+): Pick<MarketPageQuery, 'quotes' | 'excludeQuotes'> {
+  const quotes = listedQuotes(ctx, pair, sort);
+  if (stocksAllowed) return { quotes };
+  if (quotes === null) return { quotes, excludeQuotes: ctx.stockQuotes };
+  return { quotes: quotes.filter((q) => !isStockPaired(ctx, q)) };
+}
+
+function listedQuotes(ctx: ApiContext, pair: Pair, sort: MarketSort): readonly string[] | null {
+  const stocks = ctx.stockQuotes;
+  let quotes: readonly string[] | null;
   if (pair === 'all') quotes = null;
   else if (pair === 'stocks') quotes = stocks;
   else
@@ -131,7 +156,7 @@ export function marketsRoutes(ctx: ApiContext) {
     const body = await read(ctx, async (scope) => {
       const rows = await marketPage(scope.tx, {
         sort: filter,
-        quotes: quotesFor(ctx, pair, filter),
+        ...quotesFor(ctx, pair, filter, geoOf(c).stocks),
         after: after === null ? null : after.key,
         limit: limit + 1,
         nowSec: rankedAt,

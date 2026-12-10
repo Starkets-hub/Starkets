@@ -1,7 +1,8 @@
 /**
  * Synthetic rows and an app over them. Times are unix seconds around `NOW`, a weekday
  * afternoon in New York; the stubbed Hermes answers for the one listed stock, and no test
- * touches the network.
+ * touches the network. The app trusts `CF-IPCountry` as it does behind Cloudflare, and `get`
+ * asks from `OPEN_COUNTRY` unless a test says otherwise.
  */
 import {
   fromDecimalString,
@@ -32,6 +33,7 @@ import {
 import type { FetchFn } from '@starkets/market';
 import { afterEach } from 'vitest';
 import { type ApiDeps, createApp } from '../src/app.ts';
+import { parseGeoPolicy } from '../src/config.ts';
 
 /** 2026-01-14T19:30:00Z, a Wednesday: 14:30 in New York, the NYSE core session is open. */
 export const NOW = 1_768_419_000;
@@ -113,6 +115,12 @@ export function hermes(price = '25012345678', publishTime = NOW - 2): FetchFn & 
   return stub;
 }
 
+/** The default lists, with `CF-IPCountry` trusted as behind Cloudflare. */
+export const TRUSTED_GEO = parseGeoPolicy({ TRUST_CF_HEADER: 'true' });
+
+/** A country where the whole API, stocks included, is open. */
+export const OPEN_COUNTRY = 'SG';
+
 export function appFor(db: Db, deps: Partial<ApiDeps> = {}) {
   return createApp({
     db,
@@ -120,17 +128,27 @@ export function appFor(db: Db, deps: Partial<ApiDeps> = {}) {
     now: () => NOW * 1000,
     hermesFetch: hermes(),
     ipfsGateway: IPFS_GATEWAY,
+    geo: TRUSTED_GEO,
     ...deps,
   });
 }
 
-/** GETs `path` and parses the JSON body. */
+/** GETs `path` with `headers`, from `OPEN_COUNTRY` by default, and parses the JSON body. */
 export async function get(
   app: ReturnType<typeof createApp>,
   path: string,
-): Promise<{ status: number; body: Record<string, unknown> & { data?: unknown } }> {
-  const res = await app.request(path);
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  headers: Record<string, string> = { 'CF-IPCountry': OPEN_COUNTRY },
+): Promise<{
+  status: number;
+  headers: Headers;
+  body: Record<string, unknown> & { data?: unknown };
+}> {
+  const res = await app.request(path, { headers });
+  return {
+    status: res.status,
+    headers: res.headers,
+    body: (await res.json()) as Record<string, unknown>,
+  };
 }
 
 export interface SeedToken {

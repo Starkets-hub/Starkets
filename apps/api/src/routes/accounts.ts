@@ -1,12 +1,15 @@
 /**
  * `GET /v1/accounts/{address}`: a profile. Each list is capped, so an account sent many tokens
  * cannot make the request unbounded; created tokens leave hidden ones out, while holdings and
- * claimable fees keep them, since they are the account's own assets.
+ * claimable fees keep them, since they are the account's own assets. Where the stock tier is
+ * closed, every list leaves stock-paired tokens out; Points stay whole, an aggregate that opens
+ * no market.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import { mulDiv, normalizeAddress } from '@starkets/chain';
 import { claimable, createdTokens, holdings, tokenRows } from '@starkets/db/queries';
 import { type ApiContext, nowSec } from '../context.ts';
+import { geoOf } from '../geo.ts';
 import { read } from '../read.ts';
 import { router } from '../router.ts';
 import {
@@ -41,7 +44,7 @@ const Account = z
     points: AccountPoints,
   })
   .openapi('Account', {
-    description: `Holdings largest balance first, created tokens newest first, at most ${ACCOUNT_LIST_LIMIT} of each.`,
+    description: `Holdings largest balance first, created tokens newest first, at most ${ACCOUNT_LIST_LIMIT} of each. Where stock-paired markets are restricted (see \`/v1/geo\`), holdings, created tokens and claimable fees leave stock-paired tokens out.`,
   });
 
 const route = createRoute({
@@ -57,8 +60,9 @@ export function accountsRoutes(ctx: ApiContext) {
   return router().openapi(route, async (c) => {
     const account = normalizeAddress(c.req.valid('param').address);
     const now = nowSec(ctx);
+    const lists = geoOf(c).stocks ? {} : { excludeQuotes: ctx.stockQuotes };
     const body = await read(ctx, async (scope) => {
-      const held = await holdings(scope.tx, account, ACCOUNT_LIST_LIMIT);
+      const held = await holdings(scope.tx, account, ACCOUNT_LIST_LIMIT, lists);
       const rows = new Map(
         (
           await tokenRows(
@@ -81,11 +85,11 @@ export function accountsRoutes(ctx: ApiContext) {
       }
       const created = await tokenItems(
         scope,
-        await createdTokens(scope.tx, account, ACCOUNT_LIST_LIMIT),
+        await createdTokens(scope.tx, account, ACCOUNT_LIST_LIMIT, lists),
         now,
         ctx.ipfsGateway,
       );
-      const owed = await claimable(scope.tx, account, ACCOUNT_LIST_LIMIT);
+      const owed = await claimable(scope.tx, account, ACCOUNT_LIST_LIMIT, lists);
       return {
         data: {
           holdings: holdingsOut,

@@ -15,6 +15,7 @@ const app = createApp({
   network: loadNetwork(config.network, process.env),
   hermesFetch: (url, init) => fetch(url, init),
   ipfsGateway: config.ipfsGateway,
+  geo: config.geo,
 });
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {

@@ -1,6 +1,7 @@
 /**
  * `GET /v1/tokens/{address}` and its trades, holders, chart and earnings. An address that is
- * not a launch token is a 404; a hidden token still answers, without its metadata.
+ * not a launch token is a 404; a hidden token still answers, without its metadata. Where the
+ * stock tier is closed, a stock-paired token answers 451, hidden or not.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import { normalizeAddress } from '@starkets/chain';
@@ -16,9 +17,11 @@ import {
   tokenRow,
   trades,
 } from '@starkets/db/queries';
-import { type ApiContext, nowSec } from '../context.ts';
+import type { Context } from 'hono';
+import { type ApiContext, isStockPaired, nowSec } from '../context.ts';
 import { decodeCursor, encodeCursor, KEY } from '../cursor.ts';
-import { ApiError } from '../errors.ts';
+import { ApiError, stocksUnavailable } from '../errors.ts';
+import { geoOf } from '../geo.ts';
 import { fillCandles, MAX_BUCKETS } from '../ohlc.ts';
 import { type ReadScope, read } from '../read.ts';
 import { router } from '../router.ts';
@@ -55,10 +58,19 @@ const tokenNotFound = () =>
     'No launch token is indexed at this address; check the address or retry once its launch is indexed.',
   );
 
-/** The token's row, or a 404. */
-async function existing(scope: ReadScope, address: string): Promise<TokenRow> {
+/**
+ * The token's row, or a 404; a 451 for a stock-paired token where the stock tier is closed,
+ * decided on this one lookup and before anything else of the token is read.
+ */
+async function existing(
+  ctx: ApiContext,
+  c: Context,
+  scope: ReadScope,
+  address: string,
+): Promise<TokenRow> {
   const row = await tokenRow(scope.tx, address);
   if (row === null) throw tokenNotFound();
+  if (!geoOf(c).stocks && isStockPaired(ctx, row.quote)) throw stocksUnavailable();
   return row;
 }
 
@@ -289,7 +301,7 @@ export function tokensRoutes(ctx: ApiContext) {
       const address = normalizeAddress(c.req.valid('param').address);
       const now = nowSec(ctx);
       const { data, meta, stock, stockUsdRay } = await read(ctx, async (scope) => {
-        const row = await existing(scope, address);
+        const row = await existing(ctx, c, scope, address);
         const stats = await marketStats(scope.tx, [address], now);
         const item = await tokenItem(scope, row, stats.get(address), ctx.ipfsGateway);
         const hidden = statusOf(row) === 'hidden';
@@ -334,7 +346,7 @@ export function tokensRoutes(ctx: ApiContext) {
               KEY.int4NonNegative,
             ]).map(Number);
       const body = await read(ctx, async (scope) => {
-        const row = await existing(scope, address);
+        const row = await existing(ctx, c, scope, address);
         const decimals = quoteDecimals(scope, row.quote);
         const rows = await trades(
           scope.tx,
@@ -372,7 +384,7 @@ export function tokensRoutes(ctx: ApiContext) {
       const address = normalizeAddress(c.req.valid('param').address);
       const { limit } = c.req.valid('query');
       const body = await read(ctx, async (scope) => {
-        const row = await existing(scope, address);
+        const row = await existing(ctx, c, scope, address);
         const labels = await holderLabels(ctx, scope);
         const supply = TOTAL_SUPPLY - row.burned;
         const rows = await holders(scope.tx, address, limit);
@@ -411,7 +423,7 @@ export function tokensRoutes(ctx: ApiContext) {
       const lastTo = Math.min(to, now);
       const last = lastTo - (lastTo % step);
       const body = await read(ctx, async (scope) => {
-        await existing(scope, address);
+        await existing(ctx, c, scope, address);
         const series = { token: address, currency: q.currency, interval: q.interval };
         const rows = last < first ? [] : await candleRange(scope.tx, series, first, last);
         const previous = last < first ? null : await candleBefore(scope.tx, series, first);
@@ -433,7 +445,7 @@ export function tokensRoutes(ctx: ApiContext) {
     .openapi(earningsRoute, async (c) => {
       const address = normalizeAddress(c.req.valid('param').address);
       const body = await read(ctx, async (scope) => {
-        const row = await existing(scope, address);
+        const row = await existing(ctx, c, scope, address);
         const qd = quoteDecimals(scope, row.quote);
         const meme = (v: bigint) => units(v, MEME_DECIMALS);
         const quote = (v: bigint) => units(v, qd);

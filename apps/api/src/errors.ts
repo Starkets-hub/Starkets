@@ -1,7 +1,8 @@
 /**
  * Every failure answers `{ error: { code, message } }`. The message is one English sentence that
  * names the cause and the fix (spec 5.9.5); internals such as stack traces, SQL or driver text
- * never reach a response.
+ * never reach a response. The two 451 answers are the exception: their messages are fixed
+ * notices, and offer no way around the restriction.
  */
 import type { Hook } from '@hono/zod-openapi';
 import type { Context, Env, ErrorHandler, NotFoundHandler } from 'hono';
@@ -19,6 +20,8 @@ export const ERROR_CODES = [
   'database_unavailable',
   'query_timeout',
   'internal_error',
+  'region_unavailable',
+  'stocks_unavailable',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -43,6 +46,17 @@ export const notIndexed = () =>
 
 export const databaseUnavailable = () =>
   new ApiError(503, 'database_unavailable', 'The database is unreachable; retry in a few seconds.');
+
+/** The site tier (spec 7): the whole API but `GET /v1/geo`, for a sanctioned country. */
+export const regionUnavailable = () =>
+  new ApiError(451, 'region_unavailable', 'Starkets is not available in your region.');
+
+/**
+ * The stock tier (spec 7): stocks and stock-paired tokens. A code of its own, so a client can
+ * tell a closed stock page from a closed site without reading the notice.
+ */
+export const stocksUnavailable = () =>
+  new ApiError(451, 'stocks_unavailable', 'Stock-paired markets are not available in your region.');
 
 const queryTimeout = () =>
   new ApiError(

@@ -5,7 +5,9 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { type ApiDeps, createContext } from './context.ts';
 import { notFound, onError, validationHook } from './errors.ts';
+import { geoEdge } from './geo.ts';
 import { accountsRoutes } from './routes/accounts.ts';
+import { geoRoutes } from './routes/geo.ts';
 import { healthRoutes } from './routes/health.ts';
 import { marketsRoutes } from './routes/markets.ts';
 import { pointsRoutes } from './routes/points.ts';
@@ -21,9 +23,10 @@ export function createApp(deps: ApiDeps) {
   app.onError(onError);
   app.notFound(notFound);
 
-  // Request middleware (the geoblocking of Task 11) is added here with `app.use`, before any
-  // route, so it sees every request.
+  // Before any route, so it sees every request, unknown paths included.
+  app.use(geoEdge(deps.geo));
 
+  app.route('/', geoRoutes());
   app.route('/', healthRoutes(ctx));
   app.route('/', marketsRoutes(ctx));
   app.route('/', tokensRoutes(ctx));

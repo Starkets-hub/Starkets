@@ -43,4 +43,28 @@ describe('openapi.json', () => {
     expect(markets).toContain('the current UTC hour and the 5 closed hours before it');
     expect(markets).not.toContain('last 6 hours');
   });
+
+  it('documents the geo edge: /v1/geo, the 451 on every other route and the header trust', () => {
+    type Operation = { responses: Record<string, unknown> };
+    const doc = JSON.parse(renderOpenApi()) as {
+      paths: Record<string, Record<string, Operation>>;
+      info: { description: string };
+      components: {
+        schemas: { Error: { properties: { error: { properties: { code: { enum: string[] } } } } } };
+      };
+    };
+    expect(Object.keys(doc.paths['/v1/geo']?.get?.responses ?? {})).toEqual(['200', '500']);
+    for (const [path, ops] of Object.entries(doc.paths)) {
+      if (path === '/v1/geo') continue;
+      for (const op of Object.values(ops)) {
+        expect([path, Object.keys(op.responses)]).toEqual([path, expect.arrayContaining(['451'])]);
+      }
+    }
+    expect(doc.components.schemas.Error.properties.error.properties.code.enum).toEqual(
+      expect.arrayContaining(['region_unavailable', 'stocks_unavailable']),
+    );
+    expect(doc.info.description).toContain('TRUST_CF_HEADER=true');
+    expect(doc.info.description).toContain('Cloudflare');
+    expect(doc.info.description).toContain('Cache-Control: private, no-store');
+  });
 });

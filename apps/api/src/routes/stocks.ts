@@ -1,6 +1,6 @@
 /**
  * `GET /v1/stocks` and `GET /v1/stocks/{ticker}/lp-leaderboard`: every listed stock with its
- * entry pool depth, and the LPs of that pool.
+ * entry pool depth, and the LPs of that pool. Both are closed by the stock tier of the geo edge.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import type { StockAsset } from '@starkets/chain';
@@ -13,6 +13,7 @@ import {
 import { entryDepth, poolQuotes } from '@starkets/market';
 import type { ApiContext } from '../context.ts';
 import { ApiError } from '../errors.ts';
+import { stocksTier } from '../geo.ts';
 import { type ReadScope, read } from '../read.ts';
 import { router } from '../router.ts';
 import {
@@ -59,6 +60,7 @@ const stocksRoute = createRoute({
   path: '/v1/stocks',
   tags: ['stocks'],
   summary: 'Listed stocks and their entry pools',
+  middleware: stocksTier,
   responses: {
     ...ok(envelope(z.array(Stock)), 'One row per configured stock.'),
     ...errorResponses,
@@ -81,6 +83,7 @@ const leaderboardRoute = createRoute({
   tags: ['stocks'],
   summary: 'LPs of a stock entry pool by LP Points',
   description: 'Points are a non-transferable loyalty score with no promised value.',
+  middleware: stocksTier,
   request: {
     params: z.object({
       ticker: z

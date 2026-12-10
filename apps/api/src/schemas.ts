@@ -193,7 +193,8 @@ export const ErrorBody = z
     error: z.object({
       code: z.enum(ERROR_CODES),
       message: z.string().openapi({
-        description: 'One English sentence naming the cause and the fix.',
+        description:
+          'One English sentence naming the cause and the fix; a 451 carries a fixed notice instead.',
       }),
     }),
   })
@@ -204,10 +205,17 @@ const errorResponse = (description: string) => ({
   description,
 });
 
-/** The error responses every route may give. */
+export const internalErrorResponse = {
+  500: errorResponse('The server failed unexpectedly; the cause is logged, never returned.'),
+} as const;
+
+/** The error responses every route but `/v1/geo` may give. */
 export const errorResponses = {
   400: errorResponse('A parameter is malformed or out of range.'),
-  500: errorResponse('The server failed unexpectedly; the cause is logged, never returned.'),
+  ...internalErrorResponse,
+  451: errorResponse(
+    'Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens.',
+  ),
   503: errorResponse('The database is unreachable, the query timed out, or nothing is indexed.'),
 } as const;
 

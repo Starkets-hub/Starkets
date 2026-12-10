@@ -3,7 +3,7 @@
     "parameters": {},
     "schemas": {
       "Account": {
-        "description": "Holdings largest balance first, created tokens newest first, at most 100 of each.",
+        "description": "Holdings largest balance first, created tokens newest first, at most 100 of each. Where stock-paired markets are restricted (see `/v1/geo`), holdings, created tokens and claimable fees leave stock-paired tokens out.",
         "properties": {
           "claimable": {
             "items": {
@@ -364,12 +364,14 @@
                   "not_indexed",
                   "database_unavailable",
                   "query_timeout",
-                  "internal_error"
+                  "internal_error",
+                  "region_unavailable",
+                  "stocks_unavailable"
                 ],
                 "type": "string"
               },
               "message": {
-                "description": "One English sentence naming the cause and the fix.",
+                "description": "One English sentence naming the cause and the fix; a 451 carries a fixed notice instead.",
                 "type": "string"
               }
             },
@@ -382,6 +384,32 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "Geo": {
+        "properties": {
+          "country": {
+            "description": "ISO 3166-1 alpha-2 code from `CF-IPCountry`; null when unknown or when the server does not trust the header.",
+            "example": "SG",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site_allowed": {
+            "description": "False in a sanctioned country: every other route answers 451.",
+            "type": "boolean"
+          },
+          "stocks_allowed": {
+            "description": "False where stock-paired markets are restricted, and when the country is unknown: stock routes and stock-paired tokens answer 451, and lists leave stock-paired markets out.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "country",
+          "site_allowed",
+          "stocks_allowed"
         ],
         "type": "object"
       },
@@ -1129,7 +1157,7 @@
     }
   },
   "info": {
-    "description": "Public read API of Starkets, a stock-paired launchpad on Starknet.\n\nConventions:\n- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,\n  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.\n- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.\n- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in\n  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.\n- Percentages and ratios are decimal strings too, truncated towards zero at six fractional\n  digits: `*_pct` and `pct` fields in percent (12.5 means 12.5%), `graduation_progress` from 0 to 1.\n- A USD value is null when its quote asset has no fresh USD price; the request still succeeds.\n- Addresses are answered as 0x and 64 lowercase hex digits; any valid spelling is accepted.\n- Times are unix seconds.\n- Token images are third-party URLs. Load them through your own image proxy: fetching them\n  directly reveals visitor IP addresses to their hosts.\n- Each request runs with a 5 s database statement timeout.\n\nPoints are a non-transferable loyalty score with no promised value.",
+    "description": "Public read API of Starkets, a stock-paired launchpad on Starknet.\n\nConventions:\n- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,\n  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.\n  `/v1/geo` reads no indexed data and answers `{ data }` alone.\n- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.\n- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in\n  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.\n- Percentages and ratios are decimal strings too, truncated towards zero at six fractional\n  digits: `*_pct` and `pct` fields in percent (12.5 means 12.5%), `graduation_progress` from 0 to 1.\n- A USD value is null when its quote asset has no fresh USD price; the request still succeeds.\n- Addresses are answered as 0x and 64 lowercase hex digits; any valid spelling is accepted.\n- Times are unix seconds.\n- Token images are third-party URLs. Load them through your own image proxy: fetching them\n  directly reveals visitor IP addresses to their hosts.\n- Each request runs with a 5 s database statement timeout.\n\nRegions (`GET /v1/geo` says what the region of a request may use):\n- The country is read from the `CF-IPCountry` header, and only when the server runs with\n  `TRUST_CF_HEADER=true`. Set that only behind Cloudflare, which sets the header on every\n  request, or behind an edge that strips any client-sent `CF-IPCountry`: otherwise a client\n  picks its own country. Without it every country is unknown.\n- A sanctioned country gets 451 `region_unavailable` on every route but `GET /v1/geo`.\n- Where stock-paired markets are restricted, and when the country is unknown, stock routes\n  and stock-paired tokens answer 451 `stocks_unavailable`, and lists leave stock-paired\n  markets out.\n- Every answer carries `Vary: CF-IPCountry` and `Cache-Control: private, no-store`.\n\nPoints are a non-transferable loyalty score with no promised value.",
     "title": "Starkets API",
     "version": "1.0.0"
   },
@@ -1182,6 +1210,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1206,6 +1244,45 @@
         "summary": "Holdings, created tokens, claimable fees and Points of an account",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/v1/geo": {
+      "get": {
+        "description": "Answers in every region. It reads no indexed data, so its body is `{ data }` without `meta`.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Geo"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The country and its tiers."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          }
+        },
+        "summary": "The region of the request and what it may use",
+        "tags": [
+          "geo"
         ]
       }
     },
@@ -1244,6 +1321,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1273,7 +1360,7 @@
     },
     "/v1/markets": {
       "get": {
-        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the current UTC hour and the 5 closed hours before it (each closed hour aged from its middle, each trade of the current hour from its time); `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it. Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the clock moving on never repeats or skips a row; their cursors expire an hour after the first page with 400 `cursor_expired`.",
+        "description": "Sorts: `new` by launch time; `trending` by the sum of `volume_usd * 0.5^(age_minutes / 60)` over the current UTC hour and the 5 closed hours before it (each closed hour aged from its middle, each trade of the current hour from its time); `top` by 24 h USD volume; `graduating` by graduation progress, for tokens not yet graduated with progress of at least 0.25; `graduated` by graduation time; `stock` stock-paired markets by launch time. `trending` and `top` list only tokens traded in their window. 24 h figures cover the current UTC hour and the 23 before it. Later pages of `top` and `trending` rank, and show 24 h figures, as of the first page, so the clock moving on never repeats or skips a row; their cursors expire an hour after the first page with 400 `cursor_expired`. Where stock-paired markets are restricted (see `/v1/geo`), every list leaves them out, and `pair=stocks` and `filter=stock` are empty.",
         "parameters": [
           {
             "in": "query",
@@ -1366,6 +1453,16 @@
               }
             },
             "description": "A parameter is malformed or out of range."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
           },
           "500": {
             "content": {
@@ -1460,6 +1557,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1535,6 +1642,16 @@
             },
             "description": "A parameter is malformed or out of range."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1596,6 +1713,16 @@
               }
             },
             "description": "A parameter is malformed or out of range."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
           },
           "500": {
             "content": {
@@ -1661,6 +1788,16 @@
               }
             },
             "description": "A parameter is malformed or out of range."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
           },
           "500": {
             "content": {
@@ -1762,6 +1899,16 @@
             },
             "description": "No such token or stock."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1846,6 +1993,16 @@
             },
             "description": "No such token or stock."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1929,6 +2086,16 @@
               }
             },
             "description": "No such token or stock."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
           },
           "500": {
             "content": {
@@ -2028,6 +2195,16 @@
               }
             },
             "description": "No such token or stock."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
           },
           "500": {
             "content": {
@@ -2165,6 +2342,16 @@
             },
             "description": "No such token or stock."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2274,6 +2461,16 @@
             },
             "description": "No such token or stock."
           },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2303,6 +2500,9 @@
     }
   },
   "tags": [
+    {
+      "name": "geo"
+    },
     {
       "name": "health"
     },
