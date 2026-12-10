@@ -6,7 +6,9 @@
  * notification the stream refreshes every affected channel that has a subscriber, once per
  * channel, inside one read, and sends the result to that channel's sockets: no query ever runs
  * per socket. Notifications that arrive while a refresh runs only mark their channels; one more
- * refresh then covers them all.
+ * refresh then covers them all. When that read fails, each channel is refreshed in a read of its
+ * own, so one channel that cannot be read never silences the others; a channel that failed waits
+ * out a back-off before its next refresh, and one that fails on its own 3 times is given up.
  *
  * A channel remembers what it last pushed (the last trade's chain position, the latest candle)
  * and the indexed block its data is synced to. A notification for a block at or below the last
@@ -517,9 +519,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     }
   }
 
-  /** Releases a socket: its heartbeat, its subscriptions and, unless gone already, the socket. */
   /**
-   * Forgets the socket. `close` sends it a close frame; `terminate` then tears it down at once,
+   * Forgets the socket: its heartbeat and its subscriptions. `close` sends it a close frame; `terminate` then tears it down at once,
    * for a peer that is gone or does not read (its close frame would wait behind unread bytes).
    */
   function release(
