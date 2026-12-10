@@ -330,6 +330,50 @@ describe('notifications', () => {
     expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
   });
 
+  it('resyncs on a rollback after a reconnect, even above the block heard before', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await addSwap(live.db, { token: A, ts: NOW - 30, block: 1001 });
+    await commit(live, 1001, [A]);
+    await c.push(tradesOf(A));
+
+    // 1002 to 1010 are indexed while the listen connection is down: their notifications are lost.
+    for (let block = 1002; block <= 1010; block++) {
+      await addSwap(live.db, { token: A, ts: NOW - 30 + (block - 1001), block });
+    }
+    await setIndexed(live.db, { cursorBlock: 1010, headBlock: 1010, updatedAt: NOW - 5 });
+    live.notifier.reconnect();
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+    await live.stream.idle();
+
+    // A rollback to 1005: above the 1001 heard before the loss, below what the resync reseeded.
+    await live.db.delete(swaps).where(gt(swaps.blockNumber, 1005));
+    await commit(live, 1005, null);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+  });
+
+  it('resyncs every channel on an unreadable payload, then on a rollback above it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    await commit(live, 1001, [A]);
+    await c.push('markets');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await setIndexed(live.db, { cursorBlock: 1010, headBlock: 1010, updatedAt: NOW - 5 });
+    await live.db.execute(sql`select pg_notify(${NOTIFY_CHANNEL}, 'not a payload')`);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+    expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/unreadable/));
+    warn.mockRestore();
+    await live.stream.idle();
+
+    await commit(live, 1005, null);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+  });
+
   it('coalesces a burst of notifications into at most two refreshes', async () => {
     const live = await liveStream({ db: await seeded() });
     const c = await live.open();

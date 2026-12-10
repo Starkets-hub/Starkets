@@ -725,7 +725,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     const note = parseNote(payload);
     if (note === null) {
       console.warn('stream: unreadable notification payload; resyncing every channel');
-      onReconnect();
+      lost();
       return;
     }
     // A block at or below the last one heard is a rollback; before any is heard, assume one.
@@ -744,12 +744,20 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     schedule();
   }
 
-  /** Notifications were lost while the listen connection was down: everyone resyncs. */
-  function onReconnect(): void {
+  /**
+   * Notifications were lost (the listen connection was down, or a payload was unreadable):
+   * everyone resyncs. The block heard before is forgotten too: a rollback among the lost
+   * notifications may be followed by one above it, which must still count as a rollback. The
+   * price is at most one spurious resync per channel.
+   */
+  function lost(): void {
     if (closed) return;
+    heard = null;
     for (const name of channels.keys()) mark(name, Number.NEGATIVE_INFINITY, null);
     schedule();
   }
+
+  const onReconnect = lost;
 
   // -- requests ---------------------------------------------------------------------------
 
