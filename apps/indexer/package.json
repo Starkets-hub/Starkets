@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./testing": "./test/testing.ts"
+  },
   "scripts": {
     "moderate": "node src/moderation-cli.ts",
     "test": "vitest run",
