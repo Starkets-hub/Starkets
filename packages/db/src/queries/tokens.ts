@@ -2,7 +2,7 @@
  * Launch token reads: the stored row with its pool state and moderation, its trades, holders
  * and fee earnings. Amounts stay raw `bigint` token units; the API applies decimals.
  */
-import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Db, DbTx } from '../client.ts';
 import {
@@ -18,6 +18,7 @@ import {
   type TokenFlag,
   type TokenMetadata,
   tokens,
+  ZERO_FELT,
 } from '../schema.ts';
 
 type Reader = Db | DbTx;
@@ -156,12 +157,18 @@ export interface HolderRow {
  * indexer and skipped here; the zero address never has a row.
  */
 export async function holders(db: Reader, token: string, limit: number): Promise<HolderRow[]> {
-  return db
-    .select({ account: balances.account, amount: balances.amount })
-    .from(balances)
-    .where(and(eq(balances.token, token), gt(balances.amount, 0n)))
-    .orderBy(desc(balances.amount), asc(balances.account))
-    .limit(limit);
+  return (
+    db
+      .select({ account: balances.account, amount: balances.amount })
+      .from(balances)
+      // The CHECK on `balances` already keeps 0x0 out; the filter states the rule where it is read,
+      // so a burn address can never surface as a holder even if that constraint is ever relaxed.
+      .where(
+        and(eq(balances.token, token), gt(balances.amount, 0n), ne(balances.account, ZERO_FELT)),
+      )
+      .orderBy(desc(balances.amount), asc(balances.account))
+      .limit(limit)
+  );
 }
 
 /** Totals of each `FeeSplit` field over every fee collection of a token, in raw units. */
