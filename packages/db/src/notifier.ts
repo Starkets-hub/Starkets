@@ -56,7 +56,10 @@ interface Listener {
 export function notifierOver(open: () => ListenClient): ClosableNotifier {
   let client = open();
   const listeners = new Set<Listener>();
-  /** Listens and reconnects, one at a time, so a reconnect never misses a channel. */
+  /**
+   * Listens, unlistens and reconnects, one at a time: a reconnect never misses a channel, and an
+   * unlisten asked for mid-reconnect stops the listen on the new connection too.
+   */
   let queue: Promise<unknown> = Promise.resolve();
   const ending = new Set<Promise<void>>();
 
@@ -94,9 +97,10 @@ export function notifierOver(open: () => ListenClient): ClosableNotifier {
         const l: Listener = { channel, onPayload, onReconnect, unlisten: async () => {} };
         l.unlisten = await attach(client, l);
         listeners.add(l);
-        return async () => {
-          if (listeners.delete(l)) await l.unlisten();
-        };
+        return () =>
+          serial(async () => {
+            if (listeners.delete(l)) await l.unlisten();
+          });
       }),
 
     reconnect: () =>

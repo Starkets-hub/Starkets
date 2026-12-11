@@ -114,6 +114,41 @@ describe('notifierOver reconnect', () => {
     expect(second.ended).toBe(1);
   });
 
+  it('stops a listen asked to stop mid-reconnect on the new connection too, leaking none', async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let entered: () => void = () => {};
+    const listening = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const first = fakeClient();
+    const second = fakeClient();
+    const slowListen = second.listen.bind(second);
+    second.listen = async (channel, fn, onlisten) => {
+      entered();
+      await gate;
+      return slowListen(channel, fn, onlisten);
+    };
+    const clients = [first, second];
+    let opened = 0;
+    const notifier = notifierOver(() => clients[opened++] as ReturnType<typeof fakeClient>);
+    const unlisten = await notifier.listen('starkets_events', () => {}, vi.fn());
+
+    // Shutdown stops the listen while a reconnect is still listening on the new connection.
+    const reconnecting = notifier.reconnect();
+    await listening;
+    const stopping = unlisten();
+    open();
+    await reconnecting;
+    await stopping;
+    expect(second.channels).toEqual(['starkets_events']);
+    expect(second.unlistened).toBe(1);
+    await notifier.close();
+    expect([first.ended, second.ended]).toEqual([1, 1]);
+  });
+
   it('keeps the old connection when the new one cannot listen, and reports nothing', async () => {
     const clients = [fakeClient(), fakeClient(true)];
     let opened = 0;
