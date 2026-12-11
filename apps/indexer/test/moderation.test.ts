@@ -1,7 +1,18 @@
+import type { PGlite } from '@electric-sql/pglite';
 import { type ClosableDb, createTestDb, moderation, tokens } from '@starkets/db';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
-import { type ModerationIo, parseModerationArgs, runModerationCli } from '../src/moderation.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyModeration,
+  MODERATION_CHANNEL,
+  type ModerationCommand,
+  type ModerationIo,
+  type ModerationNotice,
+  moderationPayload,
+  parseModerationArgs,
+  runModerationCli,
+} from '../src/moderation.ts';
+import { NOTIFY_CHANNEL } from '../src/poller.ts';
 import { felt } from './fake-rpc.ts';
 
 const TOKEN = felt(0xabc);
@@ -129,5 +140,67 @@ describe('runModerationCli', () => {
       `metadata refetch queued for ${TOKEN}: host is back`,
       `nothing to refetch for ${TOKEN} (metadata not marked unavailable): again`,
     ]);
+  });
+});
+
+describe('moderation notifications', () => {
+  async function listening() {
+    const db = await createTestDb();
+    dbs.push(db);
+    const client = (db as unknown as { $client: PGlite }).$client;
+    const notices: unknown[] = [];
+    const chain: string[] = [];
+    await client.listen(MODERATION_CHANNEL, (p) => notices.push(JSON.parse(p)));
+    await client.listen(NOTIFY_CHANNEL, (p) => chain.push(p));
+    return { db, notices, chain };
+  }
+
+  it('announces each change on its own channel, never on the chain channel', async () => {
+    const { db, notices, chain } = await listening();
+    const run = (action: ModerationCommand['action']) =>
+      applyModeration(db, { token: TOKEN, action, reason: 'r' }, 1_800_000_000);
+
+    await run('hidden');
+    await run('flagged');
+    await run('clear');
+    // Nothing left to clear or refetch: no change, so nothing is announced.
+    await run('clear');
+    await run('refetch');
+
+    await vi.waitFor(() => expect(notices).toHaveLength(3));
+    const expected: ModerationNotice[] = [
+      { token: TOKEN, action: 'hidden' },
+      { token: TOKEN, action: 'flagged' },
+      { token: TOKEN, action: 'clear' },
+    ];
+    expect(notices).toEqual(expected);
+    expect(chain).toEqual([]);
+  });
+
+  it('builds the payload as JSON with the token and the action only', () => {
+    expect(JSON.parse(moderationPayload({ token: TOKEN, action: 'refetch' }))).toEqual({
+      token: TOKEN,
+      action: 'refetch',
+    });
+    expect(MODERATION_CHANNEL).toBe('starkets_moderation');
+    expect(MODERATION_CHANNEL).not.toBe(NOTIFY_CHANNEL);
+  });
+
+  it('announces nothing when the write rolls back', async () => {
+    const { db, notices } = await listening();
+    await expect(
+      db.transaction(async (tx) => {
+        await applyModeration(
+          tx as unknown as typeof db,
+          { token: TOKEN, action: 'hidden', reason: 'r' },
+          1,
+        );
+        throw new Error('abort');
+      }),
+    ).rejects.toThrow('abort');
+    // A committed change after it, so the wait below has something to see.
+    await applyModeration(db, { token: TOKEN, action: 'flagged', reason: 'r' }, 2);
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices).toEqual([{ token: TOKEN, action: 'flagged' }]);
   });
 });

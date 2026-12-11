@@ -10,6 +10,9 @@
  * `refetch` removes `metadata_unavailable` from the token's flags, so the metadata worker starts a
  * fresh schedule of attempts on its next pass (for a creator who fixed their URI's host). It
  * touches nothing else; the reason is printed, not stored.
+ *
+ * Every change is announced with `NOTIFY` on `MODERATION_CHANNEL`, sent inside the transaction
+ * of the write, so listeners hear of it only once it commits (see `ModerationNotice`).
  */
 import { normalizeAddress } from '@starkets/chain';
 import {
@@ -19,7 +22,7 @@ import {
   moderation,
   tokens,
 } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { removeTokenFlag } from './token-flags.ts';
 
 export const MODERATION_USAGE =
@@ -41,6 +44,31 @@ export interface ModerationResult extends ModerationCommand {
   changed: boolean;
   /** Whether `tokens` has the token. */
   indexed: boolean;
+}
+
+/**
+ * Postgres channel that announces moderation changes, for the API's live stream. It is separate
+ * from the poller's chain channel (`NOTIFY_CHANNEL` in `poller.ts`) on purpose: that channel
+ * carries rising blocks from a single sender, and a notice without a block, sent by another
+ * process, must not be read as a rollback there.
+ */
+export const MODERATION_CHANNEL = 'starkets_moderation';
+
+/**
+ * The `MODERATION_CHANNEL` payload, as JSON: the token whose moderation changed and the action
+ * applied. Listeners re-read the token's state rather than trust the action: `hidden` takes it
+ * out of public lists, `flagged` and `clear` change how it is shown, and `refetch` means its
+ * metadata will be fetched again. Sent only when the command changed something.
+ */
+export interface ModerationNotice {
+  /** Normalised address. */
+  token: string;
+  action: ModerationAction;
+}
+
+/** The `MODERATION_CHANNEL` payload for `notice`; well under the 8000-byte NOTIFY limit. */
+export function moderationPayload(notice: ModerationNotice): string {
+  return JSON.stringify({ token: notice.token, action: notice.action });
 }
 
 /** Bad input; the message says what to fix. */
@@ -75,38 +103,49 @@ export function parseModerationArgs(argv: readonly string[]): ModerationCommand 
   return { token, action, reason };
 }
 
-/** Applies `command`; `nowSeconds` is the decision's `updated_at`. */
+/**
+ * Applies `command` in one transaction, which also sends its `MODERATION_CHANNEL` notice when it
+ * changed something; `nowSeconds` is the decision's `updated_at`.
+ */
 export async function applyModeration(
   db: Db,
   command: ModerationCommand,
   nowSeconds: number,
 ): Promise<ModerationResult> {
   const { token, action, reason } = command;
-  const known = await db
-    .select({ address: tokens.address })
-    .from(tokens)
-    .where(eq(tokens.address, token));
-  const indexed = known.length > 0;
-  if (action === 'clear') {
-    const deleted = await db
-      .delete(moderation)
-      .where(eq(moderation.token, token))
-      .returning({ token: moderation.token });
-    return { ...command, changed: deleted.length > 0, indexed };
-  }
-  if (action === 'refetch') {
-    const changed = await removeTokenFlag(db, token, 'metadata_unavailable');
+  return db.transaction(async (tx) => {
+    const known = await tx
+      .select({ address: tokens.address })
+      .from(tokens)
+      .where(eq(tokens.address, token));
+    const indexed = known.length > 0;
+    let changed: boolean;
+    if (action === 'clear') {
+      const deleted = await tx
+        .delete(moderation)
+        .where(eq(moderation.token, token))
+        .returning({ token: moderation.token });
+      changed = deleted.length > 0;
+    } else if (action === 'refetch') {
+      changed = await removeTokenFlag(tx, token, 'metadata_unavailable');
+    } else {
+      const status: ModerationStatus = action;
+      await tx
+        .insert(moderation)
+        .values({ token, status, reason, updatedAt: nowSeconds })
+        .onConflictDoUpdate({
+          target: moderation.token,
+          set: { status, reason, updatedAt: nowSeconds },
+        });
+      changed = true;
+    }
+    if (changed) {
+      // Delivered on commit only, so a listener never hears of a change that rolled back.
+      const payload = moderationPayload({ token, action });
+      await tx.execute(sql`select pg_notify(${MODERATION_CHANNEL}, ${payload})`);
+    }
     return { ...command, changed, indexed };
-  }
-  const status: ModerationStatus = action;
-  await db
-    .insert(moderation)
-    .values({ token, status, reason, updatedAt: nowSeconds })
-    .onConflictDoUpdate({
-      target: moderation.token,
-      set: { status, reason, updatedAt: nowSeconds },
-    });
-  return { ...command, changed: true, indexed };
+  });
 }
 
 /** The one line the CLI prints. */

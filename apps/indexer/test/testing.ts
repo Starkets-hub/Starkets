@@ -2,7 +2,8 @@
  * Test support for other workspace packages: a database holding the Sepolia smoke launch exactly
  * as the real poller and handlers index it. Exposed as `@starkets/indexer/testing` so the API
  * tests read genuine indexed rows; nothing outside tests may import it. The notification
- * channel and payload are exposed too, so the stream tests notify exactly as the poller does.
+ * channels and payloads are exposed too, so the stream tests notify exactly as the poller and
+ * the moderation CLI do.
  */
 import { loadNetwork, type Network } from '@starkets/chain';
 import { type ClosableDb, createTestDb } from '@starkets/db';
@@ -14,6 +15,11 @@ import { SMOKE_TOKEN } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
 import { DEPLOYER, SMOKE_BLOCKS, SMOKE_POOL_ID, STRK, smokeChain } from './smoke.ts';
 
+export {
+  MODERATION_CHANNEL,
+  type ModerationNotice,
+  moderationPayload,
+} from '../src/moderation.ts';
 export { NOTIFY_CHANNEL, notifyPayload } from '../src/poller.ts';
 export { DEPLOYER, SMOKE_BLOCKS, SMOKE_POOL_ID, SMOKE_TOKEN, STRK };
 
