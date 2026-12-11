@@ -15,7 +15,11 @@
  * one heard is a rollback: every affected channel synced at or above that block is told to
  * resync and continues from the current tip. So is every channel when the listen connection
  * comes back, since notifications sent meanwhile are lost. A client never gets duplicates or
- * rows of a rolled-back branch without a resync before them.
+ * rows of a rolled-back branch without a resync before them. A listen connection that dies
+ * without closing is found by the listen watchdog (`listen-watchdog.ts`), which reconnects it.
+ *
+ * Moderation decisions and new metadata arrive on a second channel, with no block: `markets`
+ * reads the named token again and pushes its item, or `removed` once it is hidden.
  *
  * The region of a socket is decided once, at the upgrade (the geo edge already refused the
  * sanctioned countries). Where stocks are restricted, a stock-paired token's channels are
@@ -35,7 +39,9 @@ import {
   CANDLE_INTERVALS,
   type CandleCurrency,
   type CandleInterval,
+  MODERATION_CHANNEL,
   type Notifier,
+  parseModerationNotice,
 } from '@starkets/db';
 import {
   type CandleRow,
@@ -68,9 +74,14 @@ import { type Trade, tradeItem } from './views/trade.ts';
  * The indexer's chain channel (its `NOTIFY_CHANNEL`). The indexer notifies on two channels, and
  * only this one carries blocks: its poller is the only sender on it, and the blocks it announces
  * only rise except on a rollback, whose block is the fork. A notification at or below the last
- * block heard is therefore read as a rollback to it. Moderation changes come from the moderation
- * CLI on a channel of their own (its `MODERATION_CHANNEL`, `starkets_moderation`, with payload
- * `{token, action}` and no block), so they can never be mistaken for a rollback here.
+ * block heard is therefore read as a rollback to it, and only these notifications set `heard`
+ * and feed the listen watchdog.
+ *
+ * The other is `MODERATION_CHANNEL` (`starkets_moderation`, from `@starkets/db`), with two
+ * senders, the moderation CLI and the metadata worker, and payload `{token, action}` with no
+ * block: it only makes the `markets` channel read that token again, so it can never be mistaken
+ * for a rollback, and a malformed notice there is ignored rather than taken as lost
+ * notifications.
  */
 export const STREAM_NOTIFY_CHANNEL = 'starkets_events';
 
@@ -106,6 +117,8 @@ const SHARED_FAILURES: ReadonlySet<ErrorCode> = new Set(['database_unavailable',
 const FAILURE_LOG_MS = 60_000;
 /** Passes the duration percentile covers: the most recent ones. */
 export const PASS_WINDOW = 256;
+/** At most one report of a malformed moderation notice per this long. */
+const MODERATION_LOG_MS = 60_000;
 
 const CLOSE_GOING_AWAY = 1001;
 const CLOSE_TRY_AGAIN_LATER = 1013;
@@ -530,6 +543,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   let closed = false;
   let refreshes = 0;
   const passTimes = new RollingWindow(PASS_WINDOW);
+  let lastModerationReportAt = Number.NEGATIVE_INFINITY;
+  let unreportedModeration = 0;
+  let reconnectQueued = false;
 
   // -- sending ----------------------------------------------------------------------------
 
@@ -1122,7 +1138,70 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     schedule();
   }
 
-  const onReconnect = lost;
+  /**
+   * The listen connection came back. Both channels listen on it and both report it, one right
+   * after the other: one `lost()` covers them, so each channel resyncs once. It runs before
+   * anything the new connection delivers.
+   */
+  function onReconnect(): void {
+    if (reconnectQueued) return;
+    reconnectQueued = true;
+    queueMicrotask(() => {
+      reconnectQueued = false;
+      lost();
+    });
+  }
+
+  /**
+   * A notice on `MODERATION_CHANNEL`: a token was hidden, flagged or cleared, or its metadata
+   * changed. `markets` reads the token again, which pushes its item, or `removed` when it is now
+   * hidden, each as the socket's region allows. The notice has no block: `heard`, rollbacks and
+   * the watchdog are left alone. A malformed one is ignored, with one line at most a minute.
+   */
+  function onModeration(payload: string): void {
+    if (closed) return;
+    const notice = parseModerationNotice(payload);
+    if (notice === null) {
+      const now = ctx.nowMs();
+      if (now - lastModerationReportAt < MODERATION_LOG_MS) {
+        unreportedModeration++;
+        return;
+      }
+      lastModerationReportAt = now;
+      const more =
+        unreportedModeration > 0 ? ` (and ${unreportedModeration} more since the last report)` : '';
+      unreportedModeration = 0;
+      console.warn(`stream: malformed moderation notification ignored${more}`);
+      return;
+    }
+    // A `markets` subscription reading its seed may have missed it: it marks itself at the join.
+    for (const watch of watches) {
+      if (watch.spec.kind !== 'markets') continue;
+      watch.touched = true;
+      watch.tokens?.add(notice.token);
+    }
+    if (channels.has('markets')) mark('markets', null, new Set([notice.token]));
+    schedule();
+  }
+
+  /** Listens on both channels; resolves to the function that stops both. */
+  async function listenAll(): Promise<() => Promise<void>> {
+    const stopChain = await deps.notifier.listen(STREAM_NOTIFY_CHANNEL, onPayload, onReconnect);
+    try {
+      const stopModeration = await deps.notifier.listen(
+        MODERATION_CHANNEL,
+        onModeration,
+        onReconnect,
+      );
+      return async () => {
+        await stopModeration();
+        await stopChain();
+      };
+    } catch (err) {
+      await stopChain().catch(() => {});
+      throw err;
+    }
+  }
 
   // -- requests ---------------------------------------------------------------------------
 
@@ -1169,7 +1248,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   return {
     async start() {
       if (closed) return;
-      starting ??= deps.notifier.listen(STREAM_NOTIFY_CHANNEL, onPayload, onReconnect).then(
+      starting ??= listenAll().then(
         async (stop) => {
           if (closed) {
             await stop();
@@ -1355,7 +1434,8 @@ const DESCRIPTION = [
   '- `markets`: market items (the `TokenItem` of `/v1/markets`) of tokens whose data changed.',
   '  Hidden tokens never appear; flagged ones appear with their status and flags. A changed',
   '  token that is now hidden is named in `{"channel":"markets","op":"removed","tokens":[...]}`:',
-  '  drop it from the list.',
+  '  drop it from the list. Moderation is pushed as it happens: a token hidden is `removed`, and',
+  '  a token flagged or cleared, or whose metadata (its image) arrived, is pushed as an item.',
   '- `trades:<token>`: new trades of a launch token (the `Trade` of',
   '  `/v1/tokens/{address}/trades`), oldest first in chain order, only those after the',
   '  subscription: there is no backfill.',
@@ -1412,6 +1492,13 @@ const DESCRIPTION = [
   'restricted, and when the country is unknown, subscribing to the `trades:` or `candles:` channel',
   'of a stock-paired token is answered `stocks_unavailable` and subscribes nothing, and `markets`',
   'pushes leave stock-paired items out, `removed` included.',
+  '',
+  'Operators: each server process listens for the indexer on one database connection of its own,',
+  '`DATABASE_LISTEN_URL` (by default `DATABASE_URL`). It must be a direct or session-mode',
+  'connection: through a transaction-mode PgBouncer, LISTEN is accepted and never delivers. A',
+  'listen connection that stops delivering while blocks commit is reconnected after',
+  '`STREAM_LISTEN_WATCHDOG_SECONDS`, and every channel then resyncs. `GET /v1/health` reports the',
+  "stream's figures.",
 ].join('\n');
 
 const route = createRoute({

@@ -3,8 +3,21 @@
  * with real `NOTIFY` exactly as the indexer commits. The heartbeat runs on a manual clock.
  */
 import type { PGlite } from '@electric-sql/pglite';
-import { type ClosableDb, type Db, pools, swaps } from '@starkets/db';
-import { NOTIFY_CHANNEL, notifyPayload } from '@starkets/indexer/testing';
+import {
+  type ClosableDb,
+  type Db,
+  moderationPayload,
+  pools,
+  swaps,
+  type TokenMetadata,
+  tokens,
+} from '@starkets/db';
+import {
+  applyModeration,
+  MODERATION_CHANNEL,
+  NOTIFY_CHANNEL,
+  notifyPayload,
+} from '@starkets/indexer/testing';
 import { eq, gt, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { createContext } from '../src/context.ts';
@@ -351,6 +364,209 @@ describe('markets', () => {
     await commit(live, 1003, [A]);
     expect((await us.push('markets')).data).toMatchObject([{ token: A }]);
     expect(us.on('markets')).toEqual([]);
+  });
+});
+
+describe('moderation notifications', () => {
+  const removed = (tokens: string[]) => ({ channel: 'markets', op: 'removed', tokens });
+
+  /** The moderation CLI's write, with its notice sent on commit. */
+  const moderateLive = (
+    live: Live,
+    token: string,
+    action: 'hidden' | 'flagged' | 'clear' | 'refetch',
+  ) => applyModeration(live.db, { token, action, reason: 'test' }, NOW);
+
+  /** The metadata worker's write: the metadata, and its notice in the same transaction. */
+  async function storeMetadata(db: Db, token: string, metadata: TokenMetadata) {
+    await db.transaction(async (tx) => {
+      await tx.update(tokens).set({ metadata }).where(eq(tokens.address, token));
+      const payload = moderationPayload({ token, action: 'metadata' });
+      await tx.execute(sql`select pg_notify(${MODERATION_CHANNEL}, ${payload})`);
+    });
+  }
+
+  const marketItem = async (live: Live, token: string) => {
+    const list = (await get(live.app, '/v1/markets?limit=100')).body.data as { token: string }[];
+    return list.find((i) => i.token === token);
+  };
+
+  it('tells markets subscribers a hidden token is removed, naming it only where they could have it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const open = await live.open('SG');
+    const us = await live.open('US');
+    await open.subscribe('markets');
+    await us.subscribe('markets');
+
+    await moderateLive(live, A, 'hidden');
+    expect(await open.push('markets')).toEqual(removed([A]));
+    expect(await us.push('markets')).toEqual(removed([A]));
+
+    // Stock-paired: the restricted client never had it, so it is never named there.
+    await moderateLive(live, S, 'hidden');
+    expect(await open.push('markets')).toEqual(removed([S]));
+    await settle(live, us);
+    await settle(live, open);
+    expect(us.on('markets')).toEqual([]);
+    expect(open.on('markets')).toEqual([]);
+    // No block came with them: the chain state is untouched.
+    expect(live.stream.stats).toMatchObject({ heard: null, heardAt: null });
+  });
+
+  it('pushes the item, as the market list shows it, when a token is flagged or cleared', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const open = await live.open('SG');
+    const us = await live.open('US');
+    await open.subscribe('markets');
+    await us.subscribe('markets');
+
+    await moderateLive(live, B, 'flagged');
+    const push = await open.push('markets');
+    expect(push).toEqual({ channel: 'markets', data: [await marketItem(live, B)] });
+    expect(push.data).toMatchObject([{ token: B, status: 'flagged' }]);
+    expect(await us.push('markets')).toEqual(push);
+
+    // Hidden, then cleared: the token comes back as a visible item.
+    await moderateLive(live, B, 'hidden');
+    expect(await open.push('markets')).toEqual(removed([B]));
+    expect(await us.push('markets')).toEqual(removed([B]));
+    await moderateLive(live, B, 'clear');
+    expect((await open.push('markets')).data).toMatchObject([{ token: B, status: 'visible' }]);
+    expect((await us.push('markets')).data).toMatchObject([{ token: B, status: 'visible' }]);
+
+    // A stock-paired token: only the client allowed stocks gets its item.
+    await moderateLive(live, S, 'flagged');
+    expect((await open.push('markets')).data).toMatchObject([{ token: S, status: 'flagged' }]);
+    await settle(live, us);
+    expect(us.on('markets')).toEqual([]);
+  });
+
+  it('pushes the item again once the metadata worker stored metadata or a refetch was queued', async () => {
+    const db = await seeded();
+    await db
+      .update(tokens)
+      .set({ flags: ['metadata_unavailable'] })
+      .where(eq(tokens.address, D));
+    const live = await liveStream({ db });
+    const c = await live.open();
+    await c.subscribe('markets');
+
+    const cid = 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy';
+    await storeMetadata(db, A, { description: 'gm', image: `ipfs://${cid}/a.png` });
+    const push = await c.push('markets');
+    expect(push).toEqual({ channel: 'markets', data: [await marketItem(live, A)] });
+    expect(push.data).toMatchObject([{ token: A, image: `${IPFS_GATEWAY}${cid}/a.png` }]);
+
+    await moderateLive(live, D, 'refetch');
+    expect((await c.push('markets')).data).toMatchObject([{ token: D, flags: [] }]);
+    expect(live.stream.stats.heard).toBeNull();
+  });
+
+  it('ignores a malformed notice with one rate-limited line, and never resyncs for it', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    await commit(live, 1001, [A]);
+    await c.push('markets');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const payload of [
+      'not a payload',
+      JSON.stringify({ token: A, action: 'deleted' }),
+      JSON.stringify({ token: A, action: 'hidden', block: 999 }),
+      JSON.stringify({ token: '0xabc', action: 'hidden' }),
+    ]) {
+      await live.db.execute(sql`select pg_notify(${MODERATION_CHANNEL}, ${payload})`);
+    }
+    await settle(live, c);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/moderation notification.*ignored/));
+    warn.mockRestore();
+    expect(c.on('markets')).toEqual([]);
+    expect(c.on(tradesOf(A))).toEqual([]);
+    expect(live.stream.stats.heard).toBe(1001);
+
+    // Nothing was taken as lost: the next block pushes its trade, with no resync before it.
+    const trade = await addSwap(live.db, { token: A, ts: NOW - 5, block: 1002 });
+    await commit(live, 1002, [A]);
+    expect(await c.push(tradesOf(A))).toEqual({
+      channel: tradesOf(A),
+      data: [expect.objectContaining({ tx_hash: trade })],
+    });
+  });
+
+  it('leaves rollback detection to the chain channel: notices between blocks change nothing', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    for (const block of [1001, 1002, 1003]) {
+      await addSwap(live.db, { token: A, ts: NOW - 40 + (block - 1000), block });
+    }
+    await commit(live, 1003, [A]);
+    expect((await c.push(tradesOf(A))).data).toHaveLength(3);
+    await c.push('markets');
+    const { heardAt } = live.stream.stats;
+
+    await moderateLive(live, A, 'flagged');
+    await storeMetadata(live.db, A, { image: 'https://img.example/a.png' });
+    expect((await c.push('markets')).data).toMatchObject([{ token: A, status: 'flagged' }]);
+    expect((await c.push('markets')).data).toMatchObject([
+      { token: A, image: expect.stringContaining('img.example') },
+    ]);
+    expect(live.stream.stats).toMatchObject({ heard: 1003, heardAt });
+
+    // The next block is no rollback: its trade arrives without a resync.
+    const next = await addSwap(live.db, { token: A, ts: NOW - 30, block: 1004 });
+    await commit(live, 1004, [A]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: next }]);
+
+    // A rollback still is one.
+    await moderateLive(live, A, 'clear');
+    await c.push('markets');
+    await live.db.delete(swaps).where(gt(swaps.blockNumber, 1002));
+    await commit(live, 1002, null);
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+  });
+
+  it('applies a notice heard while a markets subscription read its seed', async () => {
+    const db = await seeded();
+    const g = gated(db);
+    const { stream } = await directStream(g.db);
+    const socket = stub(0);
+    const connection = stream.connect(socket, OPEN_TIER);
+    const hold = g.hold();
+    connection.receive(JSON.stringify({ op: 'subscribe', channel: 'markets' }));
+    await hold.reached;
+
+    await applyModeration(db, { token: A, action: 'hidden', reason: 'r' }, NOW);
+    // Delivered in order: once this chain notice is heard, the moderation one was too.
+    await notifyRaw(db, 1000, []);
+    await vi.waitFor(() => expect(stream.stats.heard).toBe(1000));
+    hold.release();
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThanOrEqual(2));
+    await stream.idle();
+    expect(socket.sent.map((m) => JSON.parse(m))).toEqual([
+      { channel: 'markets', op: 'subscribed' },
+      removed([A]),
+    ]);
+    await stream.close();
+  });
+
+  it('resyncs each channel once when the listen connection comes back, on both channels', async () => {
+    const live = await liveStream({ db: await seeded() });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    expect(live.notifier.listening).toBe(2);
+
+    await live.notifier.reconnect();
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+    expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
+    await settle(live, c);
+    expect(c.on(tradesOf(A))).toEqual([]);
+    expect(c.on('markets')).toEqual([]);
   });
 });
 

@@ -104,6 +104,11 @@ describe('openapi.json', () => {
       'protocol-level ping',
       'Cloudflare',
       'self-heals',
+      'Moderation is pushed as it happens',
+      '`DATABASE_LISTEN_URL`',
+      'session-mode',
+      'transaction-mode PgBouncer, LISTEN is accepted and never delivers',
+      '`STREAM_LISTEN_WATCHDOG_SECONDS`',
     ]) {
       expect([phrase, text.includes(phrase)]).toEqual([phrase, true]);
     }
