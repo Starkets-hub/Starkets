@@ -40,16 +40,22 @@ import {
 import {
   type CandleRow,
   candleBefore,
+  indexerProgress,
   type TradeKey,
   tokenRow,
   trades,
   tradesAfter,
 } from '@starkets/db/queries';
 import type { MiddlewareHandler } from 'hono';
-import { DEFAULT_STREAM_MAX_CONNECTIONS, DEFAULT_STREAM_SEED_CONCURRENCY } from './config.ts';
+import {
+  DEFAULT_LISTEN_WATCHDOG_SECONDS,
+  DEFAULT_STREAM_MAX_CONNECTIONS,
+  DEFAULT_STREAM_SEED_CONCURRENCY,
+} from './config.ts';
 import { type ApiContext, nowSec } from './context.ts';
 import { ApiError, type ErrorCode, errorBody, stocksUnavailable, toApiError } from './errors.ts';
 import { type GeoTier, geoOf } from './geo.ts';
+import { createListenWatchdog } from './listen-watchdog.ts';
 import { isStockPaired, type ReadScope, read } from './read.ts';
 import { router } from './router.ts';
 import { addressParam, enumSchema, errorResponse, internalErrorResponse } from './schemas.ts';
@@ -143,6 +149,12 @@ export interface StreamDeps {
   maxConnections?: number;
   /** Subscription reads run at once; `DEFAULT_STREAM_SEED_CONCURRENCY` when absent. */
   seedConcurrency?: number;
+  /**
+   * How long the indexer's cursor may stand away from the last notification's block before the
+   * listen connection is taken for dead and reconnected (see `listen-watchdog.ts`), in
+   * milliseconds. `DEFAULT_LISTEN_WATCHDOG_SECONDS` when absent; null turns the watchdog off.
+   */
+  listenWatchdogMs?: number | null;
 }
 
 /** One socket's side of the stream: the transport feeds it messages and its close. */
@@ -458,6 +470,22 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   const timers = deps.timers ?? systemTimers;
   const maxConnections = deps.maxConnections ?? DEFAULT_STREAM_MAX_CONNECTIONS;
   const seedConcurrency = deps.seedConcurrency ?? DEFAULT_STREAM_SEED_CONCURRENCY;
+  const watchdogMs =
+    deps.listenWatchdogMs === undefined
+      ? DEFAULT_LISTEN_WATCHDOG_SECONDS * 1000
+      : deps.listenWatchdogMs;
+  /** Reconnects a listen connection that stopped delivering without closing. */
+  const watchdog =
+    watchdogMs === null
+      ? null
+      : createListenWatchdog({
+          timers,
+          quietMs: watchdogMs,
+          readCursor: async () =>
+            (await indexerProgress(ctx.db, ctx.network.name))?.cursorBlock ?? null,
+          // The notifier calls `onReconnect` once it listens again: everyone resyncs.
+          reconnect: () => deps.notifier.reconnect(),
+        });
   /** Subscription reads running, and those waiting for a slot. */
   let seedsRunning = 0;
   const seedQueue: ((granted: boolean) => void)[] = [];
@@ -1027,9 +1055,11 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     const note = parseNote(payload);
     if (note === null) {
       console.warn('stream: unreadable notification payload; resyncing every channel');
+      watchdog?.heard(null);
       lost();
       return;
     }
+    watchdog?.heard(note.block);
     // A block at or below the last one heard is a rollback; before any is heard, assume one.
     const resyncFrom = heard === null || note.block <= heard ? note.block : null;
     heard = note.block;
@@ -1133,6 +1163,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
             return;
           }
           unlisten = stop;
+          watchdog?.start();
           // Nothing notified before the listen was heard: channels, and subscription reads in
           // flight whose snapshot may predate it, resync. With neither, this marks nothing.
           lost();
@@ -1214,6 +1245,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     async close() {
       if (closed) return;
       closed = true;
+      watchdog?.stop();
       for (const { timer } of backoff.values()) if (timer !== null) timers.clearTimeout(timer);
       backoff.clear();
       for (const conn of [...connections]) drop(conn, CLOSE_GOING_AWAY, SHUTDOWN_REASON);

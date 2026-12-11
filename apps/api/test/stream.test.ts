@@ -1073,6 +1073,123 @@ describe('failures', () => {
   });
 });
 
+describe('listen watchdog', () => {
+  /** Runs the clock 5 s at a time until `done` holds, letting each cursor read finish. */
+  async function clockUntil(timers: ManualTimers, done: () => void) {
+    await vi.waitFor(
+      () => {
+        timers.advance(5_000);
+        done();
+      },
+      { timeout: 10_000, interval: 5 },
+    );
+  }
+
+  /** Runs the clock for `ms`, 5 s at a time, letting each cursor read finish. */
+  async function clockFor(timers: ManualTimers, ms: number) {
+    for (let t = 0; t < ms; t += 5_000) {
+      timers.advance(5_000);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+
+  it('reconnects a listen connection that missed a committed block, and every channel resyncs', async () => {
+    const timers = new ManualTimers();
+    const live = await liveStream({
+      db: await seeded(),
+      timers,
+      stream: { listenWatchdogMs: 60_000 },
+    });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+    await c.subscribe('markets');
+    await commit(live, 1001, [A]);
+    await c.push('markets');
+
+    // Block 1002 commits, and its notification is lost on the way.
+    const missed = await addSwap(live.db, { token: A, ts: NOW - 7, block: 1002 });
+    await setIndexed(live.db, { cursorBlock: 1002, headBlock: 1002, updatedAt: NOW - 5 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await clockUntil(timers, () => expect(live.notifier.reconnects).toBe(1));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/block 1002.*no notification.*60 s/));
+    warn.mockRestore();
+    expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
+    expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
+    await settle(live, c);
+
+    // From the reseeded position, the next block pushes as usual.
+    const later = await addSwap(live.db, { token: A, ts: NOW - 6, block: 1003 });
+    await commit(live, 1003, [A]);
+    const push = await c.push(tradesOf(A));
+    expect(push.data).toMatchObject([{ tx_hash: later }]);
+    expect(JSON.stringify(push)).not.toContain(missed);
+  });
+
+  it('stays quiet while the indexer is idle or its notifications arrive', async () => {
+    const timers = new ManualTimers();
+    const live = await liveStream({
+      db: await seeded(),
+      timers,
+      stream: { listenWatchdogMs: 60_000 },
+    });
+    const c = await live.open();
+    await c.subscribe(tradesOf(A));
+
+    // Ten idle minutes: no block, so no cursor move.
+    await clockFor(timers, 10 * 60_000);
+    // Then blocks keep committing, each heard.
+    for (let block = 1001; block <= 1030; block++) {
+      await commit(live, block, [A]);
+      await clockFor(timers, 10_000);
+    }
+    await settle(live, c);
+    expect(live.notifier.reconnects).toBe(0);
+    expect(c.on(tradesOf(A)).filter((m) => m.op === 'resync')).toEqual([]);
+
+    // The watchdog was running all along: the first unheard block trips it.
+    await setIndexed(live.db, { cursorBlock: 1031, headBlock: 1031, updatedAt: NOW - 5 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await clockUntil(timers, () => expect(live.notifier.reconnects).toBe(1));
+    vi.restoreAllMocks();
+  });
+
+  it('starts only once listening, and holds no timer after close', async () => {
+    const db = await seeded();
+    const { stream, timers } = await directStream(db, { listenWatchdogMs: 60_000 }, false);
+    expect(timers.active).toBe(0);
+    await stream.start();
+    expect(timers.active).toBe(1);
+    await stream.close();
+    expect(timers.active).toBe(0);
+  });
+
+  it('is on by default, with the documented quiet time', async () => {
+    const db = await seeded();
+    const timers = new ManualTimers();
+    const notifier = pgliteNotifier((db as unknown as { $client: PGlite }).$client);
+    const ctx = createContext({
+      db,
+      network,
+      now: () => NOW * 1000,
+      hermesFetch: hermes(),
+      ipfsGateway: IPFS_GATEWAY,
+      geo: TRUSTED_GEO,
+    });
+    // No `listenWatchdogMs`: the default applies.
+    const stream = createStream(ctx, { notifier, timers });
+    await stream.start();
+    expect(timers.active).toBe(1);
+    await clockFor(timers, 5_000);
+    await setIndexed(db, { cursorBlock: 1001, headBlock: 1001, updatedAt: NOW - 5 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await clockFor(timers, 60_000);
+    expect(notifier.reconnects).toBe(0);
+    await clockUntil(timers, () => expect(notifier.reconnects).toBe(1));
+    vi.restoreAllMocks();
+    await stream.close();
+  });
+});
+
 describe('notifications during a first subscription read', () => {
   const channel = tradesOf(A);
 
@@ -1257,7 +1374,7 @@ async function directStream(db: Db, options: Partial<StreamDeps> = {}, listen = 
     ipfsGateway: IPFS_GATEWAY,
     geo: TRUSTED_GEO,
   });
-  const stream = createStream(ctx, { notifier, timers, ...options });
+  const stream = createStream(ctx, { notifier, timers, listenWatchdogMs: null, ...options });
   if (listen) await stream.start();
   return { stream, timers, notifier };
 }

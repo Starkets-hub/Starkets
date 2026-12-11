@@ -31,6 +31,7 @@ const app = createApp({
     notifier,
     maxConnections: config.stream.maxConnections,
     seedConcurrency: config.stream.seedConcurrency,
+    listenWatchdogMs: config.stream.listenWatchdogSeconds * 1000,
   },
 });
 if (app.stream === null) throw new Error('the app was built without its stream');

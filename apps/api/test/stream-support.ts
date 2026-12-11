@@ -220,7 +220,11 @@ export async function liveStream(
   const pglite = (db as unknown as { $client: PGlite }).$client;
   const notifier = pgliteNotifier(pglite);
   const timers = options.timers ?? new ManualTimers();
-  const app = appFor(db, { ...options.deps, stream: { notifier, timers, ...options.stream } });
+  // The listen watchdog reads the database on the clock: only the tests about it turn it on.
+  const app = appFor(db, {
+    ...options.deps,
+    stream: { notifier, timers, listenWatchdogMs: null, ...options.stream },
+  });
   const stream = app.stream;
   if (stream === null) throw new Error('the app was built without its stream');
   await stream.start();
