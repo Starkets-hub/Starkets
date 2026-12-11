@@ -433,6 +433,29 @@ describe('poller', () => {
     expect(sleeps).toEqual([250]);
     expect(handler.log).toEqual(expectedEvents(chain, network, [SMOKE_TOKEN]));
   });
+
+  it('reports every step it completes to onStep, before pausing', async () => {
+    const chain = smokeChain();
+    const db = await freshDb();
+    const controller = new AbortController();
+    const seen: string[] = [];
+
+    await runPoller({
+      rpc: rpcFor(chain),
+      db,
+      network,
+      handlers: [new RecordingHandler(network)],
+      maxRange: 4,
+      signal: controller.signal,
+      onStep: (r) => seen.push(r.kind),
+      sleep: async () => {
+        seen.push('sleep');
+        controller.abort();
+      },
+    });
+
+    expect(seen).toEqual(['range', 'range', 'range', 'idle', 'sleep']);
+  });
 });
 
 describe('prepare', () => {

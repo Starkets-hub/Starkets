@@ -151,6 +151,8 @@ export interface RunPollerOptions extends PollerOptions {
    */
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Called with the result of every completed step, before any pause: for logs and stall checks. */
+  onStep?: (result: StepResult) => void;
 }
 
 export type StepResult =
@@ -485,7 +487,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
  * thrown: the process should exit and restart from the committed cursor.
  */
 export async function runPoller(opts: RunPollerOptions): Promise<void> {
-  const { pollMs = 1000, signal, sleep = defaultSleep } = opts;
+  const { pollMs = 1000, signal, sleep = defaultSleep, onStep } = opts;
   const poller = createPoller(opts);
   // A function, so each check reads the signal afresh after an await.
   const aborted = () => signal?.aborted === true;
@@ -497,6 +499,7 @@ export async function runPoller(opts: RunPollerOptions): Promise<void> {
       if (aborted()) return;
       throw e;
     }
+    onStep?.(r);
     if (r.kind !== 'idle' && r.kind !== 'behind') continue;
     try {
       await sleep(pollMs, signal);
