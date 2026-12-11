@@ -88,6 +88,29 @@ describe('parseApiConfig', () => {
     }
   });
 
+  it('refuses a DATABASE_URL that is not a postgres URL, never echoing its secrets', () => {
+    const cases: [string, string][] = [
+      ['mysql://starkets:hunter2@db.internal/starkets', 'mysql://db.internal/***'],
+      ['https://db.internal/?password=hunter2', 'https://db.internal/***'],
+      ['hunter2 is not a URL', '(not a URL)'],
+    ];
+    for (const [DATABASE_URL, shown] of cases) {
+      let message = '';
+      try {
+        parseApiConfig({ DATABASE_URL });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toBe(
+        `DATABASE_URL must be a postgres:// or postgresql:// URL; got ${shown}.`,
+      );
+      expect(message).not.toContain('hunter2');
+    }
+    expect(parseApiConfig({ DATABASE_URL: 'postgresql://api@db.internal/x' }).databaseUrl).toBe(
+      'postgresql://api@db.internal/x',
+    );
+  });
+
   it('refuses a listen watchdog outside 10 to 3600 seconds', () => {
     for (const STREAM_LISTEN_WATCHDOG_SECONDS of ['0', '9', '3601', '1.5', 'never']) {
       expect(() => parseApiConfig({ DATABASE_URL: DB, STREAM_LISTEN_WATCHDOG_SECONDS })).toThrow(

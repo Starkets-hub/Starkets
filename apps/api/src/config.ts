@@ -167,12 +167,17 @@ function wholeNumber(env: Env, key: string, fallback: number, max: number, min =
   return n;
 }
 
+/** Whether `url` parses as a `postgres://` or `postgresql://` URL. */
+function isPostgresUrl(url: string): boolean {
+  const protocol = URL.canParse(url) ? new URL(url).protocol : '';
+  return protocol === 'postgres:' || protocol === 'postgresql:';
+}
+
 /** `DATABASE_LISTEN_URL`, checked, or `fallback` when unset. */
 function listenUrl(env: Env, fallback: string): string {
   const url = value(env, 'DATABASE_LISTEN_URL');
   if (url === undefined) return fallback;
-  const protocol = URL.canParse(url) ? new URL(url).protocol : '';
-  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+  if (!isPostgresUrl(url)) {
     throw new Error(
       `DATABASE_LISTEN_URL must be a postgres:// or postgresql:// URL; got ${maskUrl(url)}.`,
     );
@@ -189,6 +194,11 @@ export function parseApiConfig(env: Env): ApiConfig {
   const databaseUrl = value(env, 'DATABASE_URL');
   if (databaseUrl === undefined) {
     throw new Error('DATABASE_URL is not set; set it to the PostgreSQL URL the indexer writes to.');
+  }
+  if (!isPostgresUrl(databaseUrl)) {
+    throw new Error(
+      `DATABASE_URL must be a postgres:// or postgresql:// URL; got ${maskUrl(databaseUrl)}.`,
+    );
   }
   const network = value(env, 'STARKETS_NETWORK') ?? 'sepolia';
   if (network !== 'sepolia' && network !== 'mainnet') {
