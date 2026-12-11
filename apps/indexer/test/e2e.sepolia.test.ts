@@ -35,12 +35,13 @@ const CLAIMED_QUOTE = 2996999999999999n;
 const OPEN = { 'CF-IPCountry': 'SG' };
 
 describe.skipIf(!ENABLED)('Sepolia end to end (E2E_SEPOLIA=1)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'starkets-e2e-sepolia-'));
+  // Made in the test, not here: a skipped suite's body still runs while tests are collected.
+  let dir: string | null = null;
   const open: ClosableDb[] = [];
 
   afterAll(async () => {
     for (const db of open) await db.close().catch(() => {});
-    rmSync(dir, { recursive: true, force: true });
+    if (dir !== null) rmSync(dir, { recursive: true, force: true });
   });
 
   it(
@@ -57,7 +58,9 @@ describe.skipIf(!ENABLED)('Sepolia end to end (E2E_SEPOLIA=1)', () => {
       expect(network.deploymentBlock).toBe(START_BLOCK);
       expect(SMOKE_BLOCKS.claim).toBe(CLAIM_BLOCK);
 
-      const db = await createTestDb(dir);
+      const data = mkdtempSync(join(tmpdir(), 'starkets-e2e-sepolia-'));
+      dir = data;
+      const db = await createTestDb(data);
       const lockDb = await createTestDb();
       open.push(db, lockDb);
       const signals = new EventEmitter();
@@ -109,7 +112,7 @@ describe.skipIf(!ENABLED)('Sepolia end to end (E2E_SEPOLIA=1)', () => {
       expect(lines).toContain(`Indexing sepolia from block ${START_BLOCK}.`);
 
       // The API, in process, over the same database reopened from its directory.
-      const apiDb = await createTestDb(dir);
+      const apiDb = await createTestDb(data);
       open.push(apiDb);
       const [claim] = await apiDb.select().from(claims);
       expect(claim).toMatchObject({ blockNumber: CLAIM_BLOCK, quoteAmount: CLAIMED_QUOTE });
