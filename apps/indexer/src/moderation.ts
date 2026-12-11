@@ -12,18 +12,24 @@
  * touches nothing else; the reason is printed, not stored.
  *
  * Every change is announced with `NOTIFY` on `MODERATION_CHANNEL`, sent inside the transaction
- * of the write, so listeners hear of it only once it commits (see `ModerationNotice`).
+ * of the write, so listeners hear of it only once it commits (see `ModerationNotice` in
+ * `@starkets/db`, which defines the channel and its payload for the indexer and the API alike).
  */
 import { normalizeAddress } from '@starkets/chain';
 import {
   type Db,
+  MODERATION_CHANNEL,
   MODERATION_STATUSES,
   type ModerationStatus,
   moderation,
+  moderationPayload,
   tokens,
 } from '@starkets/db';
 import { eq, sql } from 'drizzle-orm';
 import { removeTokenFlag } from './token-flags.ts';
+
+// The channel and its payload are shared with the API through `@starkets/db`.
+export { MODERATION_CHANNEL, type ModerationNotice, moderationPayload } from '@starkets/db';
 
 export const MODERATION_USAGE =
   'usage: pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"';
@@ -44,31 +50,6 @@ export interface ModerationResult extends ModerationCommand {
   changed: boolean;
   /** Whether `tokens` has the token. */
   indexed: boolean;
-}
-
-/**
- * Postgres channel that announces moderation changes, for the API's live stream. It is separate
- * from the poller's chain channel (`NOTIFY_CHANNEL` in `poller.ts`) on purpose: that channel
- * carries rising blocks from a single sender, and a notice without a block, sent by another
- * process, must not be read as a rollback there.
- */
-export const MODERATION_CHANNEL = 'starkets_moderation';
-
-/**
- * The `MODERATION_CHANNEL` payload, as JSON: the token whose moderation changed and the action
- * applied. Listeners re-read the token's state rather than trust the action: `hidden` takes it
- * out of public lists, `flagged` and `clear` change how it is shown, and `refetch` means its
- * metadata will be fetched again. Sent only when the command changed something.
- */
-export interface ModerationNotice {
-  /** Normalised address. */
-  token: string;
-  action: ModerationAction;
-}
-
-/** The `MODERATION_CHANNEL` payload for `notice`; well under the 8000-byte NOTIFY limit. */
-export function moderationPayload(notice: ModerationNotice): string {
-  return JSON.stringify({ token: notice.token, action: notice.action });
 }
 
 /** Bad input; the message says what to fix. */
