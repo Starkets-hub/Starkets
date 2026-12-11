@@ -24,8 +24,12 @@ try {
   process.exit(2);
 }
 
-const db = createDb(config.databaseUrl);
-const lockSession = createSessionDb(config.databaseUrl);
+// Every statement has a deadline, so a connection that went silent can neither hold up
+// shutdown nor hide the loss of the writer lock (see `.env.example`).
+const db = createDb(config.databaseUrl, { queryTimeoutSeconds: config.queryTimeoutSeconds });
+const lockSession = createSessionDb(config.databaseUrl, {
+  queryTimeoutSeconds: config.lockTimeoutSeconds,
+});
 const code = await runIndexer({
   config,
   db,
@@ -34,6 +38,8 @@ const code = await runIndexer({
     closed: lockSession.closed,
     close: () => lockSession.close(),
   },
+  // The driver gives up a silent statement after the timeout plus its 5 s cancel wait.
+  lockOptions: { checkTimeoutMs: (config.lockTimeoutSeconds + 5) * 1000 },
   createRpc: (options) => createRpc(config.network.rpcUrl, options),
   fetchPinned: pinnedHttpsFetch,
   resolveHost: dnsResolveHost,

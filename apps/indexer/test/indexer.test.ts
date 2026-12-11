@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type IndexerConfig, parseIndexerConfig } from '../src/config.ts';
 import { type IndexerDeps, type IndexerLog, runIndexer, type Sleep } from '../src/indexer.ts';
 import { createRpc } from '../src/rpc.ts';
+import { WRITER_LOCK_CHECK_TIMEOUT_MS } from '../src/writer-lock.ts';
 import { i129, u256 } from './events.ts';
 import { FakeChain, felt } from './fake-rpc.ts';
 
@@ -397,6 +398,31 @@ describe('runIndexer', () => {
       'error: Writer lock lost (the lock connection closed); stopping indexing.',
     );
     expect(h.events).toEqual(['db close (sleeps in flight: 0)', 'lock close']);
+  });
+
+  it('stops indexing and exits 1 when the lock connection goes silent', async () => {
+    let calls = 0;
+    // Takes the lock, then never answers again: a half-open connection.
+    const silent = {
+      execute: () => {
+        calls += 1;
+        return calls === 1 ? Promise.resolve([{ ok: true }]) : new Promise(() => {});
+      },
+    } as unknown as Db;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const h = await start({ lockDb: silent });
+      await vi.waitFor(() => expect(calls).toBe(2));
+      await vi.advanceTimersByTimeAsync(WRITER_LOCK_CHECK_TIMEOUT_MS);
+      vi.useRealTimers();
+      expect(await h.run).toBe(1);
+      expect(h.lines).toContain(
+        'error: Writer lock lost (the lock connection failed: the lock check got no answer within 10 s); stopping indexing.',
+      );
+      expect(h.events).toEqual(['db close (sleeps in flight: 0)', 'lock close']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops at once when the lock is lost during startup seeding, before any range is read', async () => {

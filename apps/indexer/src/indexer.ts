@@ -85,7 +85,7 @@ export interface IndexerDeps {
   sleep?: Sleep;
   /** Test seam for a Points run; default `runPointsEpochs`. */
   runPointsEpochs?: typeof runPointsEpochs;
-  /** Test seam for the lock watch interval. */
+  /** How often the lock is checked, and how long a check may go unanswered. */
   lockOptions?: Omit<WriterLockOptions, 'sleep'>;
   log?: IndexerLog;
 }
