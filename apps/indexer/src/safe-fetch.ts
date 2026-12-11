@@ -92,6 +92,11 @@ export interface SafeFetchOptions {
   gateway: URL;
   /** Default `METADATA_LIMITS.timeoutMs`. */
   timeoutMs?: number;
+  /**
+   * Cancels the fetch, like its time limit does: at shutdown. A fetch it cut short rejects with
+   * the signal's reason, not a `MetadataFetchError`, since the URI itself did not fail.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -122,7 +127,10 @@ export async function fetchMetadataJson(
   uri: string,
   options: SafeFetchOptions,
 ): Promise<Record<string, unknown>> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? METADATA_LIMITS.timeoutMs);
+  const limit = AbortSignal.timeout(options.timeoutMs ?? METADATA_LIMITS.timeoutMs);
+  const cancel = options.signal;
+  // Every wait below ends at the time limit or at the caller's cancel, whichever comes first.
+  const timeout = cancel === undefined ? limit : AbortSignal.any([cancel, limit]);
   try {
     let url = metadataUrl(uri, options.gateway);
     for (let redirects = 0; ; redirects += 1) {
@@ -146,6 +154,7 @@ export async function fetchMetadataJson(
       return parseJsonObject(await readCapped(response, timeout));
     }
   } catch (err) {
+    if (cancel?.aborted === true) throw cancel.reason;
     if (err instanceof MetadataFetchError) throw err;
     if (timeout.aborted) {
       throw new MetadataFetchError('timeout', `no complete answer within the time limit`);
@@ -271,7 +280,11 @@ function discard(response: Response): void {
  * resolver that ignores the signal cannot hold the fetch past its deadline.
  */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    // Abandoned: its own outcome no longer matters, and must not surface as unhandled.
+    promise.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });

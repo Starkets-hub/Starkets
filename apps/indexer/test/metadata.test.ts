@@ -374,6 +374,44 @@ describe('metadata worker', () => {
   });
 });
 
+describe('metadata worker shutdown', () => {
+  it('abandons a fetch in flight when its run signal aborts, without counting a failure', async () => {
+    const db = await testDb();
+    const token = await addToken(db, 'https://meta.example.com/token.json');
+    const errors: unknown[] = [];
+    const stop = new AbortController();
+    let requests = 0;
+    let hang = true;
+    const w = createMetadataWorker({
+      db,
+      // First a transport that answers only when its request signal aborts, then a working one.
+      fetchPinned: (_url, request) => {
+        requests += 1;
+        if (!hang) return jsonResponse({ description: 'back' });
+        return new Promise((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(request.signal.reason));
+          stop.abort();
+        });
+      },
+      resolveHost: publicDns,
+      gateway: GATEWAY,
+      clock: () => T0,
+      // Far longer than the test: only the run signal can end the fetch.
+      timeoutMs: 600_000,
+      onError: (err) => errors.push(err),
+    });
+    await w.run(stop.signal);
+    expect(requests).toBe(1);
+    expect(errors).toEqual([]);
+    const row = await tokenRow(db, token);
+    expect(row?.metadata).toBeNull();
+    expect(row?.flags).not.toContain('metadata_unavailable');
+    // Not counted as a failure: the next pass tries the token again at once, not in a minute.
+    hang = false;
+    expect((await w.runOnce()).stored).toEqual([token]);
+  });
+});
+
 describe('impersonation at launch', () => {
   it('flags NVIDIA Moon / NVDAON as impersonation_risk inside the launch transaction', async () => {
     const { chain, views } = smokeChain(sepolia, 'launch');

@@ -62,7 +62,10 @@ export interface MetadataPass {
 export interface MetadataWorker {
   /** One pass over the tokens that are due. Not reentrant: run one pass at a time. */
   runOnce(): Promise<MetadataPass>;
-  /** Runs passes until `signal` aborts. A failed pass is reported and the loop goes on. */
+  /**
+   * Runs passes until `signal` aborts, which also cancels the fetches in flight. A failed pass
+   * is reported and the loop goes on.
+   */
   run(signal: AbortSignal): Promise<void>;
 }
 
@@ -93,6 +96,8 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   };
   const retries = new Map<string, RetryState>();
+  /** The signal of the running `run`, which also cancels the fetches in flight. */
+  let stopping: AbortSignal | undefined;
 
   // Guards every write: the row is still the launch that was fetched, and still unfetched.
   const unchanged = (c: Candidate) => [
@@ -132,9 +137,12 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
 
   async function attempt(c: Candidate): Promise<Outcome> {
     if (c.metadataUri === '') return store(c, {});
+    const options = stopping === undefined ? fetchOptions : { ...fetchOptions, signal: stopping };
     try {
-      return await store(c, sanitizeMetadata(await fetchMetadataJson(c.metadataUri, fetchOptions)));
+      return await store(c, sanitizeMetadata(await fetchMetadataJson(c.metadataUri, options)));
     } catch (err) {
+      // Cut short by shutdown: neither a success nor a failure of the URI, so nothing is kept.
+      if (stopping?.aborted === true) return 'gone';
       if (err instanceof MetadataFetchError) return failed(c, err);
       throw err;
     }
@@ -177,15 +185,20 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
     runOnce: async () => (await pass()).summary,
 
     async run(signal) {
-      while (!signal.aborted) {
-        let full = false;
-        try {
-          full = (await pass()).full;
-        } catch (err) {
-          onError(err);
+      stopping = signal;
+      try {
+        while (!signal.aborted) {
+          let full = false;
+          try {
+            full = (await pass()).full;
+          } catch (err) {
+            if (!signal.aborted) onError(err);
+          }
+          // A full batch means a backlog: go straight on to the next one.
+          if (!full && !signal.aborted) await sleep(pollIntervalMs, signal);
         }
-        // A full batch means a backlog: go straight on to the next one.
-        if (!full && !signal.aborted) await sleep(pollIntervalMs, signal);
+      } finally {
+        stopping = undefined;
       }
     },
   };
