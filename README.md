@@ -65,7 +65,7 @@ set -a; . ./.env; set +a
 | `STREAM_SEED_CONCURRENCY`                | API           | `4`                               | Subscription reads at once, out of the 10-connection query pool. |
 | `STREAM_LISTEN_WATCHDOG_SECONDS`         | API           | `60`                              | See "Live stream" below (10 to 3600).                            |
 
-An invalid value stops the process at startup with one sentence that names the variable. URLs in logs and errors show only their scheme and host.
+An invalid value stops the indexer at startup (exit 2) with one sentence that names the variable; the API currently stops with an error and its stack trace instead. URLs in logs and errors show only their scheme and host.
 
 ### Migrate, then start
 
@@ -111,15 +111,15 @@ The listen watchdog reads the indexer's cursor every 5 s. When blocks commit wit
 
 `503` when the database is unreachable or the indexer has never committed. Otherwise `200` with:
 
-| Field                                                        | Meaning                                                               | When it looks wrong                                                                                                                    |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `status`                                                     | `degraded` when the indexer last wrote more than 30 s ago, else `ok`. | Check the indexer is running and its last log lines (RPC retries, a stall, an exit).                                                   |
-| `lag_seconds`, `lag_blocks`, `indexed_block`, `head_block`   | How far behind the chain the indexer is.                              | `lag_blocks` growing while `lag_seconds` stays small: the RPC node lags or the indexer is catching up.                                 |
-| `stream.listening`                                           | The stream's LISTEN is in place.                                      | `false` for more than a few seconds: the listen URL is unreachable; see the "cannot listen yet" line.                                  |
-| `stream.watchdog_reconnects`                                 | Reconnects the watchdog made.                                         | Rising steadily: notifications do not get through; check `DATABASE_LISTEN_URL` for a transaction-mode pooler.                          |
-| `stream.last_notification_age_seconds`                       | Age of the last block notification.                                   | Growing while `lag_seconds` stays small: notifications are lost; the watchdog reconnects within one quiet time plus 10 s.              |
-| `stream.connections`, `stream.channels`, `stream.seed_reads` | Sockets, subscribed channels, subscription reads now.                 | `connections` near `STREAM_MAX_CONNECTIONS`: add API processes. `seed_reads` stuck at `STREAM_SEED_CONCURRENCY`: the database is slow. |
-| `stream.last_pass_ms`, `stream.pass_p95_ms`                  | Cost of one fan-out pass.                                             | p95 in seconds: the database or the number of channels is the bottleneck.                                                              |
+| Field                                                        | Meaning                                                                                                                       | When it looks wrong                                                                                                                    |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                                     | `degraded` when the indexer last wrote more than 30 s ago, else `ok`.                                                         | Check the indexer is running and its last log lines (RPC retries, a stall, an exit).                                                   |
+| `lag_seconds`, `lag_blocks`, `indexed_block`, `head_block`   | How far behind the chain the indexer is.                                                                                      | `lag_blocks` growing while `lag_seconds` stays small: the RPC node lags or the indexer is catching up.                                 |
+| `stream.listening`                                           | The stream's LISTEN is in place (first listen only; drops show in `last_notification_age_seconds` and `watchdog_reconnects`). | `false` for more than a few seconds: the listen URL is unreachable; see the "cannot listen yet" line.                                  |
+| `stream.watchdog_reconnects`                                 | Reconnects the watchdog made.                                                                                                 | Rising steadily: notifications do not get through; check `DATABASE_LISTEN_URL` for a transaction-mode pooler.                          |
+| `stream.last_notification_age_seconds`                       | Age of the last block notification.                                                                                           | Growing while `lag_seconds` stays small: notifications are lost; the watchdog reconnects within one quiet time plus 10 s.              |
+| `stream.connections`, `stream.channels`, `stream.seed_reads` | Sockets, subscribed channels, subscription reads now.                                                                         | `connections` near `STREAM_MAX_CONNECTIONS`: add API processes. `seed_reads` stuck at `STREAM_SEED_CONCURRENCY`: the database is slow. |
+| `stream.last_pass_ms`, `stream.pass_p95_ms`                  | Cost of one fan-out pass.                                                                                                     | p95 in seconds: the database or the number of channels is the bottleneck.                                                              |
 
 The `stream` figures are informational: they never change `status` or the HTTP code.
 
@@ -169,12 +169,19 @@ Both are skipped unless their flag is set; `pnpm test` runs neither.
 E2E_SEPOLIA=1 pnpm --filter indexer test e2e
 
 # Real PostgreSQL 17 in a throwaway Docker container (needs the local image postgres:17-alpine;
-# it is never pulled). The container is named starkets-e2e-<random>, bound to 127.0.0.1 and
-# removed afterwards.
+# it is never pulled, and without Docker or the image the suite is skipped with one line). The
+# container is named starkets-e2e-<random>, bound to 127.0.0.1 and removed afterwards, also on
+# Ctrl-C or SIGTERM.
 E2E_POSTGRES=1 pnpm --filter api test e2e.postgres
 ```
 
-In PowerShell, set the flag first: `$env:E2E_SEPOLIA = '1'`, then run the command without the prefix.
+In shells without the `VAR=value command` prefix, export or set the flag first, then run the command without it.
+
+If a run was killed outright and left a container behind, remove it (this matches only the suite's own containers):
+
+```
+docker rm --force --volumes $(docker ps --all --quiet --filter name=^starkets-e2e-)
+```
 
 ## Phase 0 setup
 
