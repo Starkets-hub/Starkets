@@ -9,7 +9,7 @@ import { serve } from '@hono/node-server';
 import { loadNetwork } from '@starkets/chain';
 import { createDb, createNotifier } from '@starkets/db';
 import { createApp } from './app.ts';
-import { geoStartupWarning, maskUrl, parseApiConfig } from './config.ts';
+import { geoStartupWarning, parseApiConfig, reasonOf } from './config.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;
@@ -49,11 +49,7 @@ function listen(): void {
   stream.start().catch((err: unknown) => {
     if (stopping) return;
     // A driver error may quote the connection string: only its scheme and host are logged.
-    const reason = (err instanceof Error ? err.message : String(err)).replace(
-      /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi,
-      (url) => maskUrl(url),
-    );
-    console.error(`Live stream cannot listen yet (${reason}); retrying in 5 s.`);
+    console.error(`Live stream cannot listen yet (${reasonOf(err)}); retrying in 5 s.`);
     retry = setTimeout(listen, LISTEN_RETRY_MS);
   });
 }
