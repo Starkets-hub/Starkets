@@ -71,8 +71,10 @@ export async function writeProtocolConfig(
 }
 
 /**
- * Startup seeding: reads and stores the FeeRouter state at `blockNumber` (the indexed cursor)
- * when the network has no row yet. Returns whether it wrote one.
+ * Startup seeding: reads and stores the FeeRouter state at `blockNumber` when the network has no
+ * row yet. Returns whether it wrote one. The indexer passes `max(cursor, deploymentBlock)`: the
+ * indexed cursor, except on a fresh database, whose cursor is the block below the deployment,
+ * where the FeeRouter does not exist yet.
  */
 export async function seedProtocolConfig(
   db: Db,
