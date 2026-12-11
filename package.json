@@ -9,6 +9,7 @@
   "scripts": {
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
+    "db:migrate": "pnpm --filter @starkets/db migrate",
     "lint": "biome check",
     "format": "biome check --write"
   },
