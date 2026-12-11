@@ -1,0 +1,69 @@
+/**
+ * Log-safe text for the indexer and the API: URLs reduced to their scheme and host, and errors
+ * as one line. A driver or transport error can quote a connection string or an RPC URL with its
+ * password or key, so nothing either process logs about an error may bypass `reasonOf`.
+ */
+
+/**
+ * A URL in running text: the scheme, then (when there is an `@` before the next whitespace) a
+ * userinfo running to the LAST such `@`, so a raw password holding `@`, `(`, `)`, `<`, `>`, `"`,
+ * `'`, `/` or `%` is consumed whole; then the host, then the rest of the URL up to whitespace or
+ * a character that usually closes it in prose. Over-masking a path that holds an `@` is safe.
+ */
+const URL_IN_TEXT = /\b([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)([^\s"'<>()]*)/gi;
+
+/** Sentence punctuation that may follow a URL; never part of what is masked. */
+const TRAILING = /[.,;:!?]+$/;
+
+function masked(scheme: string, userinfo: string, host: string, rest: string): string {
+  const hidden = userinfo !== '' || (rest !== '' && rest !== '/');
+  return `${scheme}://${host}/${hidden ? '***' : ''}`;
+}
+
+/**
+ * `raw` reduced to its scheme and host, with `***` for anything after them (credentials, path,
+ * query, fragment), so a message can name a URL without its password or key. A value that is
+ * not a URL is never echoed: `(not a URL)`.
+ */
+export function maskUrl(raw: string): string {
+  const m = /^([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)(\S*)$/i.exec(raw);
+  if (m === null || m[3] === '') return '(not a URL)';
+  return masked(m[1] as string, m[2] ?? '', m[3] as string, m[4] as string);
+}
+
+/** Every URL in `text` masked as `maskUrl` does, keeping punctuation that follows it. */
+export function maskUrls(text: string): string {
+  return text.replace(URL_IN_TEXT, (url: string) => {
+    const tail = TRAILING.exec(url)?.[0] ?? '';
+    const body = url.slice(0, url.length - tail.length);
+    const m = /^([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)(.*)$/is.exec(body);
+    if (m === null) return `(not a URL)${tail}`;
+    return `${masked(m[1] as string, m[2] ?? '', m[3] as string, m[4] as string)}${tail}`;
+  });
+}
+
+/** The message of an error, an error-like object (a `message` string) or any other value. */
+function messageOf(err: unknown): string {
+  if (err instanceof AggregateError && err.message === '') {
+    return err.errors.map(messageOf).join('; ');
+  }
+  if (err instanceof Error) {
+    if (err.message !== '') return err.message;
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : err.name;
+  }
+  if (typeof err === 'object' && err !== null) {
+    const message = (err as { message?: unknown }).message;
+    return typeof message === 'string' ? message : Object.prototype.toString.call(err);
+  }
+  return String(err);
+}
+
+/**
+ * An error as one line for the logs: its message only (never its stack, its other fields or
+ * its cause, where a driver may keep the raw connection string), with line breaks folded into
+ * spaces and every URL masked by `maskUrls`.
+ */
+export function reasonOf(err: unknown): string {
+  return maskUrls(messageOf(err)).replace(/\s*[\r\n]+\s*/g, ' ');
+}

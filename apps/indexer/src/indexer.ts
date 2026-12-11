@@ -25,8 +25,8 @@
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import { NETWORK_CONFIGS } from '@starkets/chain';
-import type { ClosableDb } from '@starkets/db';
-import { type IndexerConfig, reasonOf } from './config.ts';
+import { type ClosableDb, reasonOf } from '@starkets/db';
+import type { IndexerConfig } from './config.ts';
 import { readIndexedCursor } from './cursor.ts';
 import { createHandlers } from './handlers/index.ts';
 import { seedProtocolConfig } from './handlers/protocol-config.ts';

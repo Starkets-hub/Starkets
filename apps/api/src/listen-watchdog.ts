@@ -20,7 +20,7 @@
  * pool cannot pause the watchdog for long; no further read starts until it settles, so the
  * watchdog never holds more than one pool connection.
  */
-import { reasonOf } from './config.ts';
+import { reasonOf } from '@starkets/db';
 
 /** How often the cursor is read: one indexed-row lookup per API process. */
 export const WATCHDOG_CHECK_MS = 5_000;

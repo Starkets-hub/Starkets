@@ -7,9 +7,9 @@
  */
 import { serve } from '@hono/node-server';
 import { loadNetwork } from '@starkets/chain';
-import { createDb, createNotifier } from '@starkets/db';
+import { createDb, createNotifier, reasonOf } from '@starkets/db';
 import { createApp } from './app.ts';
-import { geoStartupWarning, parseApiConfig, reasonOf } from './config.ts';
+import { geoStartupWarning, parseApiConfig } from './config.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;

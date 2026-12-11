@@ -5,6 +5,7 @@
  * shows only a URL's scheme and host (`maskUrl`), never the value as given.
  */
 import { loadNetwork, NETWORK_CONFIGS, type Network } from '@starkets/chain';
+import { maskUrl } from '@starkets/db';
 import { parseIpfsGateway } from './safe-fetch.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -64,35 +65,6 @@ const value = (env: Env, key: string): string | undefined => {
   const v = env[key];
   return v === undefined || v === '' ? undefined : v;
 };
-
-/**
- * `raw` reduced to its scheme and host, for messages: credentials, path, query and fragment,
- * where keys live, are replaced by `***`. A value that is no URL is not repeated at all.
- */
-export function maskUrl(raw: string): string {
-  if (!URL.canParse(raw)) return '(not a URL)';
-  const url = new URL(raw);
-  const host = url.host;
-  const hidden =
-    url.username !== '' ||
-    url.password !== '' ||
-    (url.pathname !== '/' && url.pathname !== '') ||
-    url.search !== '' ||
-    url.hash !== '';
-  return `${url.protocol}//${host}/${hidden ? '***' : ''}`;
-}
-
-/**
- * An error as one line for the logs: its message (a stack is never printed), with line breaks
- * folded into spaces and every URL in it reduced by `maskUrl`, since driver and transport
- * errors can quote a connection string or an RPC URL with its key.
- */
-export function reasonOf(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  return text
-    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi, (url) => maskUrl(url))
-    .replace(/\s*[\r\n]+\s*/g, ' ');
-}
 
 /** A whole number from `min` to `max` in `key`, or `fallback` when unset. */
 function wholeNumber(env: Env, key: string, fallback: number, min: number, max: number): number {

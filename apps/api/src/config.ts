@@ -5,6 +5,7 @@
  * a request; a URL in an error shows only its scheme and host (`maskUrl`).
  */
 import type { NetworkName } from '@starkets/chain';
+import { maskUrl } from '@starkets/db';
 
 type Env = Record<string, string | undefined>;
 
@@ -164,33 +165,6 @@ function wholeNumber(env: Env, key: string, fallback: number, max: number, min =
     );
   }
   return n;
-}
-
-/**
- * `raw` reduced to its scheme and host, with `***` for anything after them (credentials, path,
- * query), so an error can name a URL without its password. Not a URL: never echoed.
- */
-export function maskUrl(raw: string): string {
-  if (!URL.canParse(raw)) return '(not a URL)';
-  const url = new URL(raw);
-  const hidden =
-    url.username !== '' ||
-    url.password !== '' ||
-    (url.pathname !== '/' && url.pathname !== '') ||
-    url.search !== '' ||
-    url.hash !== '';
-  return `${url.protocol}//${url.host}/${hidden ? '***' : ''}`;
-}
-
-/**
- * An error as one line for the logs: its message, line breaks folded, and every URL in it
- * reduced by `maskUrl`, since a driver error can quote a connection string with its password.
- */
-export function reasonOf(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  return text
-    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi, (url) => maskUrl(url))
-    .replace(/\s*[\r\n]+\s*/g, ' ');
 }
 
 /** `DATABASE_LISTEN_URL`, checked, or `fallback` when unset. */

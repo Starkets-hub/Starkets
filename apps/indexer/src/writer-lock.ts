@@ -15,9 +15,8 @@
  * replace it.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { type Db, queryRows } from '@starkets/db';
+import { type Db, queryRows, reasonOf } from '@starkets/db';
 import { sql } from 'drizzle-orm';
-import { reasonOf } from './config.ts';
 
 /**
  * The advisory lock key of the indexer: the ASCII bytes of "stkindex" as one int8. Fixed, so

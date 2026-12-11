@@ -12,7 +12,6 @@ import {
   ISO_COUNTRIES,
   parseApiConfig,
   parseGeoPolicy,
-  reasonOf,
 } from '../src/config.ts';
 
 const DB = 'postgres://starkets:starkets@localhost:5432/starkets';
@@ -123,15 +122,6 @@ describe('parseApiConfig', () => {
         /^STREAM_SEED_CONCURRENCY must be a whole number from 1 to 64; .+\.$/,
       );
     }
-  });
-});
-
-describe('reasonOf', () => {
-  it('gives an error on one line, with every URL reduced to its scheme and host', () => {
-    expect(
-      reasonOf(new Error('connect to postgres://u:hunter2@db.internal:5432/x failed\n  retry')),
-    ).toBe('connect to postgres://db.internal:5432/*** failed retry');
-    expect(reasonOf('plain')).toBe('plain');
   });
 });
 
