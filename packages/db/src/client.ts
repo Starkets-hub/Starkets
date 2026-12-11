@@ -46,6 +46,25 @@ export interface CreateDbOptions {
   max?: number;
   /** Seconds to wait for a new connection; the postgres.js default (30) when absent. */
   connectTimeoutSeconds?: number;
+  /**
+   * Seconds one statement may wait and run (postgres.js `query_timeout`); none when absent. A
+   * statement past it is cancelled and rejects with `QUERY_TIMEOUT`; when a silent server does
+   * not answer the cancel within 5 s either, the connection is closed. The backstop for a
+   * connection that went silent, which TCP alone notices only after many minutes.
+   */
+  queryTimeoutSeconds?: number;
+}
+
+/** The postgres.js options `options` sets. */
+function timeouts(options: CreateDbOptions) {
+  return {
+    ...(options.connectTimeoutSeconds === undefined
+      ? {}
+      : { connect_timeout: options.connectTimeoutSeconds }),
+    ...(options.queryTimeoutSeconds === undefined
+      ? {}
+      : { query_timeout: options.queryTimeoutSeconds }),
+  };
 }
 
 /** Connects to PostgreSQL at `url` with postgres.js. Does not run migrations. */
@@ -53,9 +72,7 @@ export function createDb(url: string, options: CreateDbOptions = {}): ClosableDb
   const client = postgres(url, {
     max: options.max ?? 10,
     onnotice: () => {},
-    ...(options.connectTimeoutSeconds === undefined
-      ? {}
-      : { connect_timeout: options.connectTimeoutSeconds }),
+    ...timeouts(options),
   });
   const db = drizzle(client, { schema });
   return Object.assign(db, { close: () => client.end() });
@@ -81,9 +98,7 @@ export function createSessionDb(url: string, options: CreateDbOptions = {}): Ses
     max_lifetime: null,
     onnotice: () => {},
     onclose: () => settle(),
-    ...(options.connectTimeoutSeconds === undefined
-      ? {}
-      : { connect_timeout: options.connectTimeoutSeconds }),
+    ...timeouts(options),
   });
   const db = drizzle(client, { schema });
   return Object.assign(db, {
