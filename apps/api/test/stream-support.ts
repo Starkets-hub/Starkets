@@ -69,17 +69,19 @@ export class ManualTimers implements StreamTimers {
 
 /** PGlite `LISTEN`, and a way to play the listen connection dropping and coming back. */
 export function pgliteNotifier(client: PGlite) {
-  const reconnects = new Set<() => void>();
+  /** One entry per listen, as a real connection reports to each listener, however alike. */
+  const reconnects = new Set<{ onReconnect: () => void }>();
   const notifier = {
     listening: 0,
     /** Calls of `reconnect`. */
     reconnects: 0,
     async listen(channel: string, onPayload: (p: string) => void, onReconnect: () => void) {
       const stop = await client.listen(channel, onPayload);
-      reconnects.add(onReconnect);
+      const entry = { onReconnect };
+      reconnects.add(entry);
       notifier.listening++;
       return async () => {
-        reconnects.delete(onReconnect);
+        reconnects.delete(entry);
         notifier.listening--;
         await stop();
       };
@@ -87,7 +89,7 @@ export function pgliteNotifier(client: PGlite) {
     /** Plays the listen connection coming back: every listener hears of it, synchronously. */
     async reconnect() {
       notifier.reconnects++;
-      for (const r of [...reconnects]) r();
+      for (const r of [...reconnects]) r.onReconnect();
     },
   } satisfies Notifier & Record<string, unknown>;
   return notifier;
