@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createListenWatchdog,
   type ListenWatchdog,
+  POOLER_HINT_AFTER,
   WATCHDOG_CHECK_MS,
 } from '../src/listen-watchdog.ts';
 import { ManualTimers } from './stream-support.ts';
@@ -127,6 +128,52 @@ describe('listen watchdog', () => {
     expect(h.reconnects).toBe(1);
     await h.run(WATCHDOG_CHECK_MS);
     expect(h.reconnects).toBe(2);
+    h.watchdog.stop();
+  });
+
+  it('hints at a transaction-mode pooler after 3 reconnects in a row with nothing heard', async () => {
+    const h = harness();
+    h.watchdog.start();
+    await h.run(5_000);
+    const line = (block: number) =>
+      `stream: the indexer committed block ${block}, but no notification came for 60 s; reconnecting the listen connection.`;
+    const hint = (block: number, times: number) =>
+      `${line(block)} That is ${times} in a row with nothing heard: LISTEN may be going through a transaction-mode pooler; see DATABASE_LISTEN_URL.`;
+    /** After a check reads the cursor, it moves on, and its notification never arrives. */
+    async function unheard(block: number) {
+      await h.run(5_000);
+      h.state.cursor = block;
+      await h.run(QUIET_MS + WATCHDOG_CHECK_MS);
+    }
+    await unheard(101);
+    await unheard(102);
+    expect(h.logs).toEqual([line(101), line(102)]);
+    await unheard(103);
+    await unheard(104);
+    expect(POOLER_HINT_AFTER).toBe(3);
+    expect(h.logs.slice(2)).toEqual([hint(103, 3), hint(104, 4)]);
+    expect(h.watchdog.reconnects).toBe(4);
+
+    // A notification proves delivery: the count starts over.
+    h.watchdog.heard(104);
+    await unheard(105);
+    expect(h.logs.at(-1)).toBe(line(105));
+    expect(h.watchdog.reconnects).toBe(5);
+    h.watchdog.stop();
+  });
+
+  it('counts only the reconnects that succeeded', async () => {
+    const h = harness({
+      reconnect: async () => {
+        throw new Error('connect ECONNREFUSED');
+      },
+    });
+    h.watchdog.start();
+    await h.run(5_000);
+    h.state.cursor = 101;
+    await h.run(QUIET_MS + WATCHDOG_CHECK_MS);
+    expect(h.reconnects).toBe(1);
+    expect(h.watchdog.reconnects).toBe(0);
     h.watchdog.stop();
   });
 

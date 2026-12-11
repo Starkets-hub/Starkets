@@ -13,7 +13,8 @@
  *
  * After a reconnect it starts over from the cursor it reads next, so it reconnects again only
  * when the cursor moves once more and that, too, goes unheard. A reconnect that fails is tried
- * again `quietMs` later.
+ * again `quietMs` later. When `POOLER_HINT_AFTER` reconnects in a row hear nothing, the log line
+ * points at the likely cause: a transaction-mode pooler on the listen URL.
  *
  * A cursor read that gets no answer within `quietMs` counts as a failed read, so a stalled query
  * pool cannot pause the watchdog for long; no further read starts until it settles, so the
@@ -23,6 +24,12 @@ import { reasonOf } from './config.ts';
 
 /** How often the cursor is read: one indexed-row lookup per API process. */
 export const WATCHDOG_CHECK_MS = 5_000;
+/**
+ * Reconnects in a row with no notification heard between them after which the log line adds a
+ * hint: a listen that never delivers, however often it is reopened, is most likely going through
+ * a transaction-mode pooler, where LISTEN is accepted and never delivers.
+ */
+export const POOLER_HINT_AFTER = 3;
 /** At most one report of an unreadable cursor per this long. */
 const READ_FAILURE_LOG_MS = 60_000;
 
@@ -58,6 +65,8 @@ export interface ListenWatchdog {
   /** One check now; what the interval runs. Resolves once it is done. */
   check(): Promise<void>;
   stop(): void;
+  /** Reconnects it made that succeeded, since it was created. */
+  readonly reconnects: number;
 }
 
 export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatchdog {
@@ -74,6 +83,10 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
   /** Ends the wait for the read in flight: its deadline, or `stop`. */
   let abandon: ((reason: Error) => void) | null = null;
   let lastReadReportAt = Number.NEGATIVE_INFINITY;
+  /** Reconnects that succeeded. */
+  let reconnects = 0;
+  /** Times it fired since a notification was last heard. */
+  let unheardFires = 0;
   let unreportedReads = 0;
 
   function readFailed(err: unknown): void {
@@ -91,14 +104,20 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
   }
 
   async function fire(cursor: number): Promise<void> {
+    unheardFires++;
+    const hint =
+      unheardFires >= POOLER_HINT_AFTER
+        ? ` That is ${unheardFires} in a row with nothing heard: LISTEN may be going through a transaction-mode pooler; see DATABASE_LISTEN_URL.`
+        : '';
     log(
-      `stream: the indexer committed block ${cursor}, but no notification came for ${quietMs / 1000} s; reconnecting the listen connection.`,
+      `stream: the indexer committed block ${cursor}, but no notification came for ${quietMs / 1000} s; reconnecting the listen connection.${hint}`,
     );
     const before = expected;
     expected = null;
     movedAt = null;
     try {
       await reconnect();
+      reconnects++;
     } catch (err) {
       log(
         `stream: the listen reconnect failed (${reasonOf(err)}); trying again in ${quietMs / 1000} s.`,
@@ -187,6 +206,7 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
     heard(block) {
       expected = block;
       movedAt = null;
+      unheardFires = 0;
     },
     check,
     stop() {
@@ -194,6 +214,9 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
       timers.clearInterval(interval);
       interval = null;
       abandon?.(new Error('the watchdog stopped'));
+    },
+    get reconnects() {
+      return reconnects;
     },
   };
 }
