@@ -20,7 +20,8 @@ import {
   normalizeAddress,
 } from '@starkets/chain';
 import { blocks, type Db, type DbTx, indexerState, tokens } from '@starkets/db';
-import { eq, lt, sql } from 'drizzle-orm';
+import { lt, sql } from 'drizzle-orm';
+import { readIndexedCursor } from './cursor.ts';
 import { Lru } from './lru.ts';
 import { deleteAbove, findFork, REORG_WINDOW } from './reorg.ts';
 import {
@@ -256,15 +257,6 @@ export function createPoller(opts: PollerOptions): Poller {
     return launchTokens;
   }
 
-  async function readCursor(): Promise<{ cursor: number; cursorHash: string | null }> {
-    const [row] = await db
-      .select({ cursor: indexerState.cursorBlock, cursorHash: indexerState.cursorHash })
-      .from(indexerState)
-      .where(eq(indexerState.network, network.name));
-    // Before the first commit, start just below the deployment: nothing earlier can matter.
-    return row ?? { cursor: network.deploymentBlock - 1, cursorHash: null };
-  }
-
   async function writeCursor(tx: DbTx, cursor: number, cursorHash: string, head: number) {
     const fields = { cursorBlock: cursor, cursorHash, headBlock: head, updatedAt: now() };
     await tx
@@ -458,7 +450,7 @@ export function createPoller(opts: PollerOptions): Poller {
     async step() {
       const known = launchTokens ?? (await loadLaunchTokens());
       const head = await rpc.blockNumber();
-      const { cursor, cursorHash } = await readCursor();
+      const { block: cursor, hash: cursorHash } = await readIndexedCursor(db, network);
       // A head below the cursor is a lagging node or a chain that got shorter; either way,
       // wait until the chain passes the cursor, where the hash check settles which it was.
       if (head < cursor) return { kind: 'behind', head };

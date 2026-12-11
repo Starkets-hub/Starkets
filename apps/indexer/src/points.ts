@@ -22,9 +22,10 @@
  * Block timestamps are taken as non-decreasing along the chain, as the sequencer produces them.
  */
 import type { Network } from '@starkets/chain';
-import { blocks, type Db, type DbTx, indexerState, pointsLedger } from '@starkets/db';
+import { blocks, type Db, type DbTx, pointsLedger } from '@starkets/db';
 import { createQuoteUsdAt } from '@starkets/market';
 import { eq, gte, max, sql } from 'drizzle-orm';
+import { readIndexedCursor } from './cursor.ts';
 import { entryPools, lpEntries, lpHours } from './points-lp.ts';
 import { hourStart, POINTS_RULES } from './points-rules.ts';
 import { creatorEntries, swapHours, traderEntries } from './points-trader.ts';
@@ -47,11 +48,12 @@ interface Anchor {
 
 /** The committed cursor block of `network`, or null before the first range commits. */
 async function indexedCursor(db: Db, network: Network): Promise<Anchor | null> {
+  const cursor = await readIndexedCursor(db, network);
+  if (cursor.hash === null) return null;
   const [row] = await db
     .select({ number: blocks.number, hash: blocks.hash, ts: blocks.timestamp })
-    .from(indexerState)
-    .innerJoin(blocks, eq(blocks.number, indexerState.cursorBlock))
-    .where(eq(indexerState.network, network.name));
+    .from(blocks)
+    .where(eq(blocks.number, cursor.block));
   return row ?? null;
 }
 

@@ -22,10 +22,10 @@
  * same way, with exit code 1; the process should be restarted from the committed cursor.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { NETWORK_CONFIGS, type Network } from '@starkets/chain';
-import { type ClosableDb, indexerState } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import { NETWORK_CONFIGS } from '@starkets/chain';
+import type { ClosableDb } from '@starkets/db';
 import type { IndexerConfig } from './config.ts';
+import { readIndexedCursor } from './cursor.ts';
 import { createHandlers } from './handlers/index.ts';
 import { seedProtocolConfig } from './handlers/protocol-config.ts';
 import { createImpersonationCheck } from './impersonation.ts';
@@ -97,15 +97,6 @@ const defaultSleep: Sleep = (ms, signal) =>
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** The committed cursor of `network`, or the block below the deployment before the first range. */
-async function indexedCursor(db: ClosableDb, network: Network): Promise<number> {
-  const [row] = await db
-    .select({ cursor: indexerState.cursorBlock })
-    .from(indexerState)
-    .where(eq(indexerState.network, network.name));
-  return row?.cursor ?? network.deploymentBlock - 1;
-}
-
 /** Runs the indexer until a signal, a fatal error or the loss of the lock; resolves to the exit code. */
 export async function runIndexer(deps: IndexerDeps): Promise<number> {
   const { config, db, lockSession } = deps;
@@ -163,7 +154,7 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
       },
     });
 
-    const cursor = await indexedCursor(db, network);
+    const cursor = (await readIndexedCursor(db, network)).block;
     // The FeeRouter exists from the deployment block on, so a fresh database reads it there.
     if (await seedProtocolConfig(db, rpc, network, Math.max(cursor, network.deploymentBlock))) {
       log.info('Seeded the FeeRouter state.');
