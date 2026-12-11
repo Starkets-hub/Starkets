@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS_DIR } from '../src/index.ts';
+import { createTestDb, indexerState, MIGRATIONS_DIR } from '../src/index.ts';
 
 const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url));
 // drizzle-kit exports no subpaths; its CLI entry sits at the package root.
@@ -49,4 +50,27 @@ describe('committed migrations', () => {
       rmSync(out, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe('createTestDb on a data directory', () => {
+  it('keeps its rows across a reopen, and migrating again changes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'starkets-pglite-'));
+    try {
+      const first = await createTestDb(dir);
+      await first.insert(indexerState).values({
+        network: 'sepolia',
+        cursorBlock: 42,
+        cursorHash: null,
+        headBlock: 42,
+        updatedAt: 1,
+      });
+      await first.close();
+      const again = await createTestDb(dir);
+      const rows = await again.select().from(indexerState);
+      await again.close();
+      expect(rows).toEqual([expect.objectContaining({ network: 'sepolia', cursorBlock: 42 })]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

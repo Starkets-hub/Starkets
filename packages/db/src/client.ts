@@ -111,14 +111,15 @@ export function createSessionDb(url: string, options: CreateDbOptions = {}): Ses
 }
 
 /**
- * An in-memory PGlite database with every migration applied, for tests. PGlite is loaded on
- * demand, so production installs never need it.
+ * A PGlite database with every migration applied, for tests: in memory, or kept in `dataDir`
+ * (created if missing), where it survives a close and a reopen. PGlite is loaded on demand, so
+ * production installs never need it.
  */
-export async function createTestDb(): Promise<ClosableDb> {
+export async function createTestDb(dataDir?: string): Promise<ClosableDb> {
   const { PGlite } = await import('@electric-sql/pglite');
   const { drizzle: drizzlePglite } = await import('drizzle-orm/pglite');
   const { migrate } = await import('drizzle-orm/pglite/migrator');
-  const client = new PGlite();
+  const client = dataDir === undefined ? new PGlite() : new PGlite(dataDir);
   const db = drizzlePglite(client, { schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
   return Object.assign(db, { close: () => client.close() });
