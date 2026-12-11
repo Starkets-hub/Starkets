@@ -170,6 +170,41 @@ describe('notifierOver reconnect', () => {
     await notifier.close();
     expect(first.ended).toBe(1);
   });
+
+  it('bounds close by the end timeout when an old connection never finishes ending', async () => {
+    const stuck = fakeClient();
+    const endOptions: unknown[] = [];
+    // A half-open connection: its end never settles.
+    stuck.end = (options?: unknown) => {
+      endOptions.push(options);
+      return new Promise<void>(() => {});
+    };
+    const fresh = fakeClient();
+    const clients = [stuck, fresh];
+    let opened = 0;
+    const notifier = notifierOver(() => clients[opened++] as ReturnType<typeof fakeClient>, {
+      endTimeoutMs: 50,
+    });
+    await notifier.listen('starkets_events', () => {}, vi.fn());
+    await notifier.reconnect();
+
+    const started = Date.now();
+    await notifier.close();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // The driver is asked to destroy the connection at the same bound, rounded up to seconds.
+    expect(endOptions).toEqual([{ timeout: 1 }]);
+    expect(fresh.ended).toBe(1);
+  });
+
+  it('bounds close when the current connection never finishes ending', async () => {
+    const stuck = fakeClient();
+    stuck.end = () => new Promise<void>(() => {});
+    const notifier = notifierOver(() => stuck, { endTimeoutMs: 50 });
+    await notifier.listen('starkets_events', () => {}, vi.fn());
+    const started = Date.now();
+    await notifier.close();
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
 });
 
 describe('createNotifier (postgres.js)', () => {

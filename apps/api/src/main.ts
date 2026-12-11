@@ -5,8 +5,9 @@
  * must be a direct or session-mode connection: LISTEN never delivers through a transaction-mode
  * PgBouncer.
  *
- * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 2 on invalid configuration or a network
- * it cannot serve, before it connects anywhere.
+ * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 when that stop takes longer than
+ * `SHUTDOWN_DEADLINE_MS`, 2 on invalid configuration or a network it cannot serve, before it
+ * connects anywhere.
  */
 import { serve } from '@hono/node-server';
 import { loadNetwork, type Network } from '@starkets/chain';
@@ -69,10 +70,21 @@ function listen(): void {
 }
 listen();
 
+/**
+ * Longest a shutdown may take: the listen connections end within `NOTIFIER_END_TIMEOUT_MS`,
+ * and this backstop covers anything else that hangs (a pool connection, a lingering socket),
+ * so a SIGTERM always ends the process within a supervisor's usual grace period.
+ */
+const SHUTDOWN_DEADLINE_MS = 10_000;
+
 async function shutdown() {
   if (stopping) return;
   stopping = true;
   clearTimeout(retry);
+  setTimeout(() => {
+    console.error(`Shutdown took longer than ${SHUTDOWN_DEADLINE_MS / 1000} s; exiting now.`);
+    process.exit(1);
+  }, SHUTDOWN_DEADLINE_MS).unref();
   // Sockets close with 1001 first, then the stream stops listening.
   await stream
     .close()
