@@ -26,7 +26,10 @@ export function createFeeRouterHandler(deps: HandlerDeps): Handler {
   const { network } = deps;
   // State read at the range end in `prepare`, written with the range's first event.
   let pending: { state: ProtocolState; blockNumber: number } | null = null;
-  // Set when a rollback orphaned the stored state; the next range with events refreshes it.
+  // State read at the fork before a rollback that drops the stored row, restored by `rebuild`.
+  let atFork: { state: ProtocolState; blockNumber: number } | null = null;
+  // Set when a rollback dropped the stored state without one read at the fork to restore (a
+  // rebuild without `prepareRollback`); the next range with events reads it again.
   let stale = false;
 
   return {
@@ -83,19 +86,42 @@ export function createFeeRouterHandler(deps: HandlerDeps): Handler {
     },
 
     /**
+     * Reads the state at the fork when the stored row was read above it, so `rebuild` can put
+     * the fork's state in its place at once: `/v1/protocol` never goes without a row.
+     */
+    async prepareRollback(db, rpc, fork) {
+      atFork = null;
+      const [row] = await db
+        .select({ updatedBlock: protocolConfig.updatedBlock })
+        .from(protocolConfig)
+        .where(eq(protocolConfig.network, network.name));
+      if (row === undefined || row.updatedBlock <= fork) return;
+      atFork = { state: await readProtocolState(rpc, network, fork), blockNumber: fork };
+    },
+
+    /**
      * `protocol_config` is read from the chain, not derived, so it cannot be rebuilt from raw
      * rows. A row read above the fork describes a state the chain may no longer have: it is
-     * dropped (startup seeding restores a missing row) and re-read with the next range.
+     * replaced by the state `prepareRollback` read at the fork. Without one, it is dropped and
+     * read again with the next range that has events (startup seeding restores a missing row).
      */
     async rebuild(tx, fromBlock) {
       pending = null;
+      const restore = atFork?.blockNumber === fromBlock ? atFork : null;
+      atFork = null;
       const dropped = await tx
         .delete(protocolConfig)
         .where(
           and(eq(protocolConfig.network, network.name), gt(protocolConfig.updatedBlock, fromBlock)),
         )
         .returning({ network: protocolConfig.network });
-      if (dropped.length > 0) stale = true;
+      if (dropped.length === 0) return;
+      if (restore === null) {
+        stale = true;
+        return;
+      }
+      await writeProtocolConfig(tx, network, restore.state, restore.blockNumber);
+      stale = false;
     },
   };
 }

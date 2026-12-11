@@ -131,6 +131,14 @@ export interface Handler {
    */
   handle(tx: DbTx, ev: EmittedEvent, meta: EventMeta): Promise<void>;
   /**
+   * Called before a rollback to `fork` (the last block kept), outside its transaction: the only
+   * place a handler may do network I/O for a rollback. It reads what `rebuild` needs to restore
+   * state that is read from the chain rather than derived (a view call at `fork`). `db` is read
+   * only, to decide whether anything needs reading; a rollback that is retried is prepared
+   * again.
+   */
+  prepareRollback?(db: Db, rpc: Rpc, fork: number): Promise<void>;
+  /**
    * Called after a reorg, inside the rollback transaction, once raw rows, `tokens` rows and
    * block hashes above `fromBlock` (the fork block, the last one kept) are deleted. Must
    * rebuild every derived row so it reflects exactly the raw rows at or below `fromBlock`.
@@ -356,6 +364,7 @@ export function createPoller(opts: PollerOptions): Poller {
 
   async function rollBack(cursor: IndexedCursor, head: number): Promise<StepResult> {
     const fork = await findFork(db, rpc, cursor.block);
+    for (const h of handlers) await h.prepareRollback?.(db, rpc, fork.number);
     await db.transaction(async (tx) => {
       // First, so a rival writer's rollback or range never interleaves with this one.
       await claimCursor(tx, network, cursor, {

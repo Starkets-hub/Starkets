@@ -201,7 +201,7 @@ describe('fee router', () => {
     ]);
   });
 
-  it('drops a FeeRouter state that a reorg orphaned, and reads it again with the next range', async () => {
+  it('restores a FeeRouter state that a reorg orphaned in the rollback itself, read at the fork', async () => {
     const { chain } = smokeChain(network, 'launch');
     const { db, poller } = await pollerFor(chain);
     serveFeeRouter(chain, chain.head + 1);
@@ -209,19 +209,48 @@ describe('fee router', () => {
     chain.addBlock();
     await indexToHead(poller);
     const fork = chain.head - 2;
-    expect(await db.select().from(protocolConfig)).toHaveLength(1);
-
-    chain.fork(fork);
-    chain.addBlock({ events: [transferEvent(SMOKE_TOKEN, DEPLOYER, felt(0xa1), 1n)] });
-    chain.addBlock();
-    chain.addBlock();
-    expect(await poller.step()).toEqual({ kind: 'reorg', fork });
-    expect(await db.select().from(protocolConfig)).toEqual([]);
-
-    await indexToHead(poller);
     expect(await db.select().from(protocolConfig)).toEqual([
       expect.objectContaining({ treasury: felt(0x72), updatedBlock: chain.head }),
     ]);
+
+    // The new branch has no FeeRouter event, and no event at all after the fork.
+    chain.fork(fork);
+    chain.addEmptyBlocks(3);
+    expect(await poller.step()).toEqual({ kind: 'reorg', fork });
+    const restored = {
+      network: 'sepolia',
+      treasury: felt(0x71),
+      growth: felt(0x91),
+      platformToken: null,
+      stage: 1,
+      treasuryInflowUsdc: 0n,
+      stageThresholdUsdc: 50_000_000_000n,
+      updatedBlock: fork,
+    };
+    expect(await db.select().from(protocolConfig)).toEqual([restored]);
+
+    // Quiet ranges after it leave the restored state as it is.
+    await indexToHead(poller);
+    expect(await db.select().from(protocolConfig)).toEqual([restored]);
+  });
+
+  it('reads nothing on a rollback that leaves the stored FeeRouter state in place', async () => {
+    const { chain } = smokeChain(network, 'launch');
+    const { db, poller } = await pollerFor(chain);
+    serveFeeRouter(chain, chain.head + 1);
+    chain.addBlock({ events: [feeWalletsUpdated(network, felt(0x72), felt(0x92))] });
+    await indexToHead(poller);
+    chain.addEmptyBlocks(3);
+    await indexToHead(poller);
+    const [before] = await db.select().from(protocolConfig);
+    expect(before?.updatedBlock).toBe(chain.head - 3);
+    const calls = chain.calls.get('starknet_call') ?? 0;
+
+    chain.fork(chain.head - 1);
+    chain.addEmptyBlocks(2);
+    expect(await poller.step()).toMatchObject({ kind: 'reorg' });
+    expect(await db.select().from(protocolConfig)).toEqual([before]);
+    expect(chain.calls.get('starknet_call') ?? 0).toBe(calls);
   });
 
   it('reads the FeeRouter state again after a split, which moves the treasury inflow', async () => {
