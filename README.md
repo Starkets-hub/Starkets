@@ -29,6 +29,153 @@ pnpm typecheck
 
 `pnpm test` and `pnpm typecheck` run in every workspace package. `pnpm lint` runs Biome (lint, formatting and import order) and leaves `contracts/`, `phase0/` and `docs/` alone. `pnpm format` applies Biome's fixes. Every dependency is pinned to an exact version.
 
+## Runbook: indexer and API
+
+Two processes share one PostgreSQL database (the end-to-end suite runs PostgreSQL 17):
+
+- the **indexer** polls Starknet with `starknet_getEvents`, writes every table and announces each commit with `NOTIFY`;
+- the **API** only reads, serves REST and the live WebSocket stream (`GET /v1/stream`) on `PORT`, and pushes the indexer's notifications to subscribers.
+
+### Environment
+
+`.env.example` lists every variable with its default and what it is for. Nothing reads a `.env` file by itself: export the variables into the environment of each process, for example:
+
+```
+cp .env.example .env    # then edit it
+set -a; . ./.env; set +a
+```
+
+| Variable | Used by | Default | Notes |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | both, migrate | (required) | Direct or session-mode connection for the indexer (see below). |
+| `DATABASE_LISTEN_URL` | API | `DATABASE_URL` | Where the stream LISTENs; direct or session-mode only. |
+| `STARKETS_NETWORK` | both | `sepolia` | `mainnet` is refused until it has a deployment. |
+| `STARKNET_RPC_URL` | indexer | keyless public RPC of the network | May carry a key; never logged. |
+| `STARKETS_STRK_USD`, `STARKETS_ETH_USD` | both | `0.0595`, `1469.27` | Sepolia only: fixed quote prices. |
+| `IPFS_GATEWAY` | both | `https://ipfs.io/ipfs/` | Metadata fetches (indexer) and image links (API). |
+| `INDEXER_POLL_INTERVAL_MS` | indexer | `1000` | Pause after an idle or lagging poll (100 to 600000). |
+| `POINTS_EPOCH_INTERVAL_SECONDS` | indexer | `300` | Points epoch runs (10 to 86400). |
+| `INDEXER_QUERY_TIMEOUT_SECONDS` | indexer | `120` | Per-statement limit of the query pool (10 to 3600). |
+| `INDEXER_LOCK_TIMEOUT_SECONDS` | indexer | `5` | Per-statement limit of the lock connection (1 to 60). |
+| `PORT` | API | `3000` | HTTP and WebSocket port. |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS` | API | `5` | Past it a request answers 503. |
+| `TRUST_CF_HEADER` | API | `false` | See "Cloudflare" below. |
+| `GEO_SITE_BLOCKED`, `GEO_STOCKS_BLOCKED` | API | spec lists | Comma-separated ISO country codes. |
+| `STREAM_MAX_CONNECTIONS` | API | `10000` | Sockets per process; upgrades past it answer 503. |
+| `STREAM_SEED_CONCURRENCY` | API | `4` | Subscription reads at once, out of the 10-connection query pool. |
+| `STREAM_LISTEN_WATCHDOG_SECONDS` | API | `60` | See "Live stream" below (10 to 3600). |
+
+An invalid value stops the process at startup with one sentence that names the variable. URLs in logs and errors show only their scheme and host.
+
+### Migrate, then start
+
+```
+pnpm install
+pnpm db:migrate                       # applies the committed migrations; safe to run again
+pnpm --filter indexer start           # one per database
+pnpm --filter api start               # as many as needed, each on its own PORT
+```
+
+Run `pnpm db:migrate` before starting a new release. The indexer listens on no port. The API serves `http://<host>:<PORT>/v1/...` and the stream at `ws://<host>:<PORT>/v1/stream`; the OpenAPI document is `apps/api/openapi.json`.
+
+Size Postgres `max_connections` for: the indexer's pool (10) plus its lock connection (1), and per API process its query pool (10) plus one listen connection.
+
+### Indexer exit codes and restarts
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| 0 | Clean stop after SIGINT or SIGTERM (it finishes the open range first). | None. |
+| 1 | A failure: an RPC or database error, a lost writer lock, a cursor conflict with another writer, a refused lock, a second signal, an unhandled error. | Restart it (a supervisor with backoff); it resumes from the committed cursor and never skips a block. Read the last log line first. |
+| 2 | Invalid configuration. | Fix the variable named in the message. |
+
+### Single writer
+
+The indexer holds a session-level advisory lock (key `0x73746b696e646578`, "stkindex") on a dedicated connection for as long as it runs: one indexer per database, on every network. A second one exits 1 with:
+
+`Another Starkets indexer holds the writer lock on this database, so this one will not start; stop the other indexer first.`
+
+If the lock connection drops, or a lock check gets no answer within `INDEXER_LOCK_TIMEOUT_SECONDS` plus 5 s, it logs `Writer lock lost (...); stopping indexing.` and exits 1. Because the lock lives in a session, the indexer's `DATABASE_URL` must be a direct or session-mode connection, never a transaction-mode PgBouncer.
+
+### Live stream, `DATABASE_LISTEN_URL` and PgBouncer
+
+LISTEN needs a session of its own. Through a transaction-mode PgBouncer it is accepted and then never delivers, so when `DATABASE_URL` goes through such a pooler, set `DATABASE_LISTEN_URL` to a direct or session-mode connection. The API keeps serving REST while it cannot listen and retries every 5 s (`Live stream cannot listen yet (...); retrying in 5 s.`).
+
+The listen watchdog reads the indexer's cursor every 5 s. When blocks commit with no notification for `STREAM_LISTEN_WATCHDOG_SECONDS`, it opens a new listen connection and every subscriber resyncs. Its log lines:
+
+- `stream: the indexer committed block N, but no notification came for 60 s; reconnecting the listen connection.`
+- After 3 such reconnects in a row with nothing heard, the same line adds `That is N in a row with nothing heard: LISTEN may be going through a transaction-mode pooler; see DATABASE_LISTEN_URL.`
+- `stream: the listen reconnect failed (...); trying again in 60 s.`
+- `stream: the listen watchdog cannot read the indexer cursor (...); it keeps trying.` A read that gets no answer within the quiet time counts as failed.
+
+### Health (`GET /v1/health`)
+
+`503` when the database is unreachable or the indexer has never committed. Otherwise `200` with:
+
+| Field | Meaning | When it looks wrong |
+| --- | --- | --- |
+| `status` | `degraded` when the indexer last wrote more than 30 s ago, else `ok`. | Check the indexer is running and its last log lines (RPC retries, a stall, an exit). |
+| `lag_seconds`, `lag_blocks`, `indexed_block`, `head_block` | How far behind the chain the indexer is. | `lag_blocks` growing while `lag_seconds` stays small: the RPC node lags or the indexer is catching up. |
+| `stream.listening` | The stream's LISTEN is in place. | `false` for more than a few seconds: the listen URL is unreachable; see the "cannot listen yet" line. |
+| `stream.watchdog_reconnects` | Reconnects the watchdog made. | Rising steadily: notifications do not get through; check `DATABASE_LISTEN_URL` for a transaction-mode pooler. |
+| `stream.last_notification_age_seconds` | Age of the last block notification. | Growing while `lag_seconds` stays small: notifications are lost; the watchdog reconnects within one quiet time plus 10 s. |
+| `stream.connections`, `stream.channels`, `stream.seed_reads` | Sockets, subscribed channels, subscription reads now. | `connections` near `STREAM_MAX_CONNECTIONS`: add API processes. `seed_reads` stuck at `STREAM_SEED_CONCURRENCY`: the database is slow. |
+| `stream.last_pass_ms`, `stream.pass_p95_ms` | Cost of one fan-out pass. | p95 in seconds: the database or the number of channels is the bottleneck. |
+
+The `stream` figures are informational: they never change `status` or the HTTP code.
+
+### Indexer log lines worth an alert
+
+- `Indexer stalled: the RPC node has answered behind for N polls in a row (head H); ...`: the RPC node lags. Nothing is skipped; switch `STARKNET_RPC_URL` if it lasts.
+- `RPC <method> failed (...); retry N in S s.`: the RPC is failing; logged on the first retry and every tenth.
+- `Indexing stopped on an error (...); exiting.`: exit 1. If it is a query timeout during a rollback, raise `INDEXER_QUERY_TIMEOUT_SECONDS`: a rollback rebuilds balances from every transfer ever indexed, so its statements grow with the database.
+- `Points epochs failed (...); retrying in N s.`: retried on the next interval; the indexer keeps running.
+
+### Yearly NYSE calendar update
+
+Stock market hours use the NYSE holiday and early-close tables in `packages/market/src/calendar.ts`, which cover a fixed set of years. At startup the indexer warns when the current or next New York year is missing (`The NYSE holiday calendar does not cover ...`). Each year, once NYSE publishes the next year's calendar, add its holidays and early closes and extend the covered years, then release.
+
+### A quote with no price source
+
+A quote priced from a pool whose pool has no stored state yet logs at startup `<SYMBOL> has no USD price yet: its pool ... has no stored state or swap, so indexing halts at the first range that values <SYMBOL> until that pool is initialised.` The indexer never stores a wrong USD value: that range fails, the indexer exits 1, and a restart retries it, until the pool exists on chain. Fix the quote's pool in the network config, or initialise the pool.
+
+### Moderation
+
+```
+pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"
+```
+
+`hidden` takes the token out of every list and stream, `flagged` keeps it listed with its status, `clear` removes the decision, and `refetch` retries metadata that could not be fetched. Each change commits with a `NOTIFY` on the `starkets_moderation` channel (the metadata worker also notifies there when metadata arrives); `markets` stream subscribers see it at once: `removed` for a hidden token, an updated item otherwise. A malformed notice is logged as `stream: malformed moderation notification ignored` and changes nothing.
+
+### Cloudflare and the edge
+
+- Set `TRUST_CF_HEADER=true` only behind Cloudflare with IP Geolocation on, and only when the origin accepts nothing but Cloudflare (Cloudflare Tunnel, Authenticated Origin Pulls, or a firewall allowing Cloudflare's IP ranges). Otherwise anyone can send `CF-IPCountry` and choose a country. Without it every country is unknown: stock-paired markets are closed to all, and the site is open to all.
+- The same rules apply to WebSocket upgrades.
+- Per-IP limits are not enforced by the API: add Cloudflare rate-limiting rules on `/v1/*` requests and on `/v1/stream` upgrades per IP. `STREAM_MAX_CONNECTIONS` is the per-process ceiling only.
+- The stream pings every 25 s, inside Cloudflare's idle timeout.
+
+### Before mainnet
+
+- The indexer reads every Ekubo Core event on the network to find launch pools. That is cheap on Sepolia; on mainnet, narrow the Ekubo Core filter to the pools it follows before going live.
+- Launch token addresses are requested in batches of 256 per `starknet_getEvents` filter, so each range costs about one more request per 256 launched tokens.
+- Mainnet stock addresses, entry pools and price feeds are added to the network config when they are enrolled; the indexer refuses mainnet until it has a deployment.
+
+### End-to-end suites
+
+Both are skipped unless their flag is set; `pnpm test` runs neither.
+
+```
+# Live Sepolia, read-only: indexes the smoke launch into PGlite in a temporary directory and
+# checks the API's answers. Uses STARKNET_RPC_URL when set, else the public Sepolia RPC.
+E2E_SEPOLIA=1 pnpm --filter indexer test e2e
+
+# Real PostgreSQL 17 in a throwaway Docker container (needs the local image postgres:17-alpine;
+# it is never pulled). The container is named starkets-e2e-<random>, bound to 127.0.0.1 and
+# removed afterwards.
+E2E_POSTGRES=1 pnpm --filter api test e2e.postgres
+```
+
+In PowerShell, set the flag first: `$env:E2E_SEPOLIA = '1'`, then run the command without the prefix.
+
 ## Phase 0 setup
 
 ```
