@@ -69,12 +69,15 @@ async function anchorHolds(tx: DbTx, anchor: Anchor): Promise<boolean> {
  * Computes every UTC hour `[h, h + 3600)` that ends at or before both `upToBlockTs` and the
  * committed cursor block's timestamp and is not in the ledger yet, oldest first, one
  * transaction per epoch. Rows of amount 0 are never written. Returns the number of epochs that
- * wrote rows; a second run over the same data writes nothing and returns 0.
+ * wrote rows; a second run over the same data writes nothing and returns 0. Once `signal`
+ * aborts, the run stops before its next epoch: the epoch in flight commits, and the next run
+ * starts after it.
  */
 export async function runPointsEpochs(
   db: Db,
   network: Network,
   upToBlockTs: number,
+  signal?: AbortSignal,
 ): Promise<number> {
   const anchor = await indexedCursor(db, network);
   if (anchor === null) return 0;
@@ -92,6 +95,7 @@ export async function runPointsEpochs(
 
   let written = 0;
   for (const h of hours) {
+    if (signal?.aborted === true) break;
     const outcome = await db.transaction(async (tx) => {
       await lockPointsLedger(tx);
       if (!(await anchorHolds(tx, anchor))) return 'stale' as const;

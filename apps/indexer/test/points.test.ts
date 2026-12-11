@@ -4,7 +4,7 @@
  */
 import { pointsLedger, swaps, ZERO_FELT } from '@starkets/db';
 import { gt } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createPointsRollbackHandler,
   PointsForkUnknownError,
@@ -82,6 +82,28 @@ describe('trader Points', () => {
         `${BOB} trader 7200 volume 100000000`,
       ].sort(),
     );
+  });
+
+  it('stops between epochs once its signal aborts, leaving the rest for the next run', async () => {
+    const db = await seededDb();
+    for (const hour of [0, 1, 2]) {
+      await addSwap(db, { ts: T0 + hour * HOUR + 60, trader: ALICE, volumeUsdRay: usd('100') });
+    }
+    await indexedTo(db, T0 + 3 * HOUR);
+    const stop = new AbortController();
+    const transaction = db.transaction.bind(db);
+    let epochs = 0;
+    vi.spyOn(db, 'transaction').mockImplementation(async (fn, config) => {
+      const result = await transaction(fn, config);
+      epochs += 1;
+      if (epochs === 1) stop.abort();
+      return result;
+    });
+
+    expect(await runPointsEpochs(db, network, T0 + 3 * HOUR, stop.signal)).toBe(1);
+    expect(epochs).toBe(1);
+    vi.restoreAllMocks();
+    expect(await runPointsEpochs(db, network, T0 + 3 * HOUR)).toBe(2);
   });
 
   it('counts launch pools only: reference and entry pool swaps give nothing', async () => {

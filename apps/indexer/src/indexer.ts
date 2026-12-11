@@ -213,7 +213,7 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
       poller,
       worker.run(signal),
       runPointsScheduler({
-        run: () => pointsRun(db, network, Math.floor(clock() / 1000)),
+        run: () => pointsRun(db, network, Math.floor(clock() / 1000), signal),
         intervalMs: config.pointsIntervalMs,
         signal,
         sleep,
