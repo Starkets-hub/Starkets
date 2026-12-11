@@ -12,9 +12,21 @@
  * Every write is conditional on the row still being the one that was fetched (same address and
  * URI, metadata still NULL), so a reorg that removes or replaces the launch mid-fetch turns the
  * write into a no-op instead of an error or a stale value.
+ *
+ * Every write that changed a row is announced on `MODERATION_CHANNEL` with the action
+ * `metadata`, sent inside the write's transaction, so the API's live stream hears of it once it
+ * commits and pushes the token's market item again. Never on the chain channel: this worker is
+ * not the poller, and its notices carry no block.
  */
 import { setTimeout as sleepFor } from 'node:timers/promises';
-import { type Db, type TokenMetadata, tokens } from '@starkets/db';
+import {
+  type Db,
+  type DbTx,
+  MODERATION_CHANNEL,
+  moderationPayload,
+  type TokenMetadata,
+  tokens,
+} from '@starkets/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sanitizeMetadata } from './metadata-sanitize.ts';
 import {
@@ -150,12 +162,16 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
 
   async function store(c: Candidate, metadata: TokenMetadata): Promise<Outcome> {
     retries.delete(c.address);
-    const written = await db
-      .update(tokens)
-      .set({ metadata })
-      .where(and(eq(tokens.address, c.address), ...unchanged(c)))
-      .returning({ address: tokens.address });
-    return written.length > 0 ? 'stored' : 'gone';
+    const written = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(tokens)
+        .set({ metadata })
+        .where(and(eq(tokens.address, c.address), ...unchanged(c)))
+        .returning({ address: tokens.address });
+      if (rows.length > 0) await announce(tx, c.address);
+      return rows.length > 0;
+    });
+    return written ? 'stored' : 'gone';
   }
 
   async function failed(c: Candidate, err: MetadataFetchError): Promise<Outcome> {
@@ -166,7 +182,11 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
       return 'retrying';
     }
     retries.delete(c.address);
-    const flagged = await addTokenFlag(db, c.address, 'metadata_unavailable', ...unchanged(c));
+    const flagged = await db.transaction(async (tx) => {
+      const changed = await addTokenFlag(tx, c.address, 'metadata_unavailable', ...unchanged(c));
+      if (changed) await announce(tx, c.address);
+      return changed;
+    });
     return flagged ? 'unavailable' : 'gone';
   }
 
@@ -202,6 +222,12 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
       }
     },
   };
+}
+
+/** Tells listeners the token's metadata changed; delivered when `tx` commits, and only then. */
+async function announce(tx: DbTx, token: string): Promise<void> {
+  const payload = moderationPayload({ token, action: 'metadata' });
+  await tx.execute(sql`select pg_notify(${MODERATION_CHANNEL}, ${payload})`);
 }
 
 /**

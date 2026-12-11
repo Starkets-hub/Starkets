@@ -3,15 +3,24 @@
  * flagged, impersonation flagged at launch, and the moderation CLI on a real schema. DNS and
  * fetch are stubs and the clock is manual, so nothing leaves the process and nothing waits.
  */
+import type { PGlite } from '@electric-sql/pglite';
 import { loadNetwork } from '@starkets/chain';
-import { type ClosableDb, createTestDb, type Db, moderation, tokens } from '@starkets/db';
+import {
+  type ClosableDb,
+  createTestDb,
+  type Db,
+  MODERATION_CHANNEL,
+  type ModerationNotice,
+  moderation,
+  tokens,
+} from '@starkets/db';
 import { eq, sql } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHandlers } from '../src/handlers/index.ts';
 import { createImpersonationCheck } from '../src/impersonation.ts';
 import { createMetadataWorker, METADATA_RETRY_DELAYS_MS } from '../src/metadata-worker.ts';
 import { runModerationCli } from '../src/moderation.ts';
-import { createPoller } from '../src/poller.ts';
+import { createPoller, NOTIFY_CHANNEL } from '../src/poller.ts';
 import { staticQuoteUsd } from '../src/prices.ts';
 import { createRpc } from '../src/rpc.ts';
 import {
@@ -371,6 +380,95 @@ describe('metadata worker', () => {
     await db.execute(sql`alter table tokens_gone rename to tokens`);
     expect(sleeps).toEqual([5_000, 5_000]);
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe('metadata notifications', () => {
+  /** A database whose `MODERATION_CHANNEL` and chain channel notifications are recorded. */
+  async function listening() {
+    const db = await testDb();
+    const client = (db as unknown as { $client: PGlite }).$client;
+    const notices: unknown[] = [];
+    const chain: string[] = [];
+    await client.listen(MODERATION_CHANNEL, (p) => notices.push(JSON.parse(p)));
+    await client.listen(NOTIFY_CHANNEL, (p) => chain.push(p));
+    return { db, notices, chain };
+  }
+
+  it('announces stored metadata on the moderation channel, never on the chain channel', async () => {
+    const { db, notices, chain } = await listening();
+    const fetched = await addToken(db, `ipfs://${CID}/token.json`);
+    const empty = await addToken(db, '');
+    const { worker: w } = worker(db, () => jsonResponse({ description: 'hi' }));
+
+    expect((await w.runOnce()).stored).toEqual([fetched, empty]);
+    await vi.waitFor(() => expect(notices).toHaveLength(2));
+    const expected: ModerationNotice[] = [
+      { token: fetched, action: 'metadata' },
+      { token: empty, action: 'metadata' },
+    ];
+    // Fetches run concurrently, so the notices come in the order the writes committed.
+    expect(notices).toEqual(expect.arrayContaining(expected));
+    // A token with its metadata is done: no write, no notice.
+    await w.runOnce();
+    await db.execute(sql`select 1`);
+    expect(notices).toHaveLength(2);
+    expect(chain).toEqual([]);
+  });
+
+  it('announces a token marked metadata_unavailable, and nothing for a retry', async () => {
+    const { db, notices } = await listening();
+    const refused = await addToken(db, 'http://meta.example.com/token.json');
+    const slow = await addToken(db, 'https://meta.example.com/slow.json');
+    const { worker: w } = worker(db, (url) =>
+      url.pathname === '/slow.json' ? Promise.reject(new Error('reset')) : jsonResponse({}),
+    );
+
+    expect(await w.runOnce()).toEqual({ stored: [], retrying: [slow], unavailable: [refused] });
+    await vi.waitFor(() => expect(notices).toEqual([{ token: refused, action: 'metadata' }]));
+    await db.execute(sql`select 1`);
+    expect(notices).toHaveLength(1);
+  });
+
+  it('announces nothing when a reorg turned the write into a no-op', async () => {
+    const { db, notices } = await listening();
+    const token = await addToken(db, 'https://meta.example.com/token.json');
+    const { worker: w } = worker(db, async () => {
+      await db.delete(tokens).where(eq(tokens.address, token));
+      return new Response(JSON.stringify({ description: 'late' }), { status: 200 });
+    });
+    expect(await w.runOnce()).toEqual({ stored: [], retrying: [], unavailable: [] });
+    await db.execute(sql`select 1`);
+    expect(notices).toEqual([]);
+  });
+
+  it('sends the notice inside the write transaction: a failed notify leaves no write', async () => {
+    const db = await testDb();
+    const token = await addToken(db, '');
+    // Every transaction's `execute` (the notify) fails; the update before it must roll back.
+    const failingNotify = new Proxy(db, {
+      get(target, property) {
+        if (property === 'transaction') {
+          return (run: (tx: unknown) => Promise<unknown>) =>
+            target.transaction((tx) =>
+              run(
+                new Proxy(tx, {
+                  get(t, p) {
+                    if (p === 'execute') return () => Promise.reject(new Error('notify failed'));
+                    const value = Reflect.get(t, p, t);
+                    return typeof value === 'function' ? value.bind(t) : value;
+                  },
+                }),
+              ),
+            );
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { worker: w } = worker(failingNotify, () => jsonResponse({}));
+    await expect(w.runOnce()).rejects.toThrow('notify failed');
+    expect((await tokenRow(db, token))?.metadata).toBeNull();
   });
 });
 
