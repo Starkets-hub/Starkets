@@ -80,6 +80,18 @@ export function maskUrl(raw: string): string {
   return `${url.protocol}//${host}/${hidden ? '***' : ''}`;
 }
 
+/**
+ * An error as one line for the logs: its message (a stack is never printed), with line breaks
+ * folded into spaces and every URL in it reduced by `maskUrl`, since driver and transport
+ * errors can quote a connection string or an RPC URL with its key.
+ */
+export function reasonOf(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi, (url) => maskUrl(url))
+    .replace(/\s*[\r\n]+\s*/g, ' ');
+}
+
 /** A whole number from `min` to `max` in `key`, or `fallback` when unset. */
 function wholeNumber(env: Env, key: string, fallback: number, min: number, max: number): number {
   const text = value(env, key) ?? String(fallback);

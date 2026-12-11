@@ -26,7 +26,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { NETWORK_CONFIGS } from '@starkets/chain';
 import type { ClosableDb } from '@starkets/db';
-import type { IndexerConfig } from './config.ts';
+import { type IndexerConfig, reasonOf } from './config.ts';
 import { readIndexedCursor } from './cursor.ts';
 import { createHandlers } from './handlers/index.ts';
 import { seedProtocolConfig } from './handlers/protocol-config.ts';
@@ -99,7 +99,30 @@ const consoleLog: IndexerLog = {
 const defaultSleep: Sleep = (ms, signal) =>
   delay(ms, undefined, signal === undefined ? {} : { signal });
 
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** Where crashes are reported from: `process` in production, an emitter in tests. */
+export interface CrashSource {
+  on(event: 'unhandledRejection' | 'uncaughtException', listener: (err: unknown) => void): unknown;
+}
+
+/**
+ * Ends the process on a rejection or exception nothing handled, with one sanitized line and
+ * code 1: a restart resumes from the committed cursor, which beats running on in a state nobody
+ * planned for. Postgres rolls back whatever transaction was open.
+ */
+export function installCrashHandlers(
+  source: CrashSource,
+  error: (line: string) => void,
+  exit: (code: number) => void,
+): void {
+  source.on('unhandledRejection', (err) => {
+    error(`Unhandled rejection (${reasonOf(err)}); exiting.`);
+    exit(1);
+  });
+  source.on('uncaughtException', (err) => {
+    error(`Uncaught exception (${reasonOf(err)}); exiting.`);
+    exit(1);
+  });
+}
 
 /** Runs the indexer until a signal, a fatal error or the loss of the lock; resolves to the exit code. */
 export async function runIndexer(deps: IndexerDeps): Promise<number> {

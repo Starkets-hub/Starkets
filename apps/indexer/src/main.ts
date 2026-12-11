@@ -5,15 +5,21 @@
  * the pinned HTTPS fetcher with its DNS resolver (never the global `fetch`) and `process` as
  * the signal source.
  *
- * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 on a failure, a lost writer lock or a
- * second signal, 2 on invalid configuration.
+ * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 on a failure, a lost writer lock, a
+ * second signal or an unhandled rejection or exception, 2 on invalid configuration.
  */
 import { createDb, createSessionDb } from '@starkets/db';
 import { type IndexerConfig, parseIndexerConfig } from './config.ts';
 import { dnsResolveHost } from './dns-resolve.ts';
-import { runIndexer } from './indexer.ts';
+import { installCrashHandlers, runIndexer } from './indexer.ts';
 import { pinnedHttpsFetch } from './pinned-https.ts';
 import { createRpc } from './rpc.ts';
+
+installCrashHandlers(
+  process,
+  (line) => console.error(line),
+  (code) => process.exit(code),
+);
 
 let config: IndexerConfig;
 try {

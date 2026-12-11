@@ -25,7 +25,13 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type IndexerConfig, parseIndexerConfig } from '../src/config.ts';
-import { type IndexerDeps, type IndexerLog, runIndexer, type Sleep } from '../src/indexer.ts';
+import {
+  type IndexerDeps,
+  type IndexerLog,
+  installCrashHandlers,
+  runIndexer,
+  type Sleep,
+} from '../src/indexer.ts';
 import { createRpc } from '../src/rpc.ts';
 import { WRITER_LOCK_CHECK_TIMEOUT_MS } from '../src/writer-lock.ts';
 import { i129, u256 } from './events.ts';
@@ -497,5 +503,22 @@ describe('runIndexer', () => {
     expect(h.lines.at(-1)).toMatch(
       /^error: Indexing stopped on an error \(.*Invalid params\); exiting\.$/,
     );
+  });
+});
+
+describe('installCrashHandlers', () => {
+  it('logs one sanitized line and exits 1 on an unhandled rejection or exception', () => {
+    const source = new EventEmitter();
+    const lines: string[] = [];
+    const exit = vi.fn();
+    installCrashHandlers(source, (line) => lines.push(line), exit);
+
+    source.emit('unhandledRejection', new Error('boom at https://rpc.example.com/v2/hunter2'));
+    source.emit('uncaughtException', new Error('bad\nstack line'));
+    expect(lines).toEqual([
+      'Unhandled rejection (boom at https://rpc.example.com/***); exiting.',
+      'Uncaught exception (bad stack line); exiting.',
+    ]);
+    expect(exit.mock.calls).toEqual([[1], [1]]);
   });
 });

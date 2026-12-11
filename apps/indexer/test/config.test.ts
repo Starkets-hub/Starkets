@@ -6,6 +6,7 @@ import {
   DEFAULT_QUERY_TIMEOUT_SECONDS,
   maskUrl,
   parseIndexerConfig,
+  reasonOf,
 } from '../src/config.ts';
 
 const DB = 'postgres://starkets:s3cret@db.internal:5432/starkets';
@@ -108,5 +109,18 @@ describe('maskUrl', () => {
     expect(maskUrl('postgres://u:p@db/starkets')).toBe('postgres://db/***');
     expect(maskUrl('https://rpc.example.com/')).toBe('https://rpc.example.com/');
     expect(maskUrl('not a url with a key')).toBe('(not a URL)');
+  });
+});
+
+describe('reasonOf', () => {
+  it('gives one line with every URL masked', () => {
+    const err = new Error(
+      'connect failed for postgres://u:hunter2@db.internal/x\n    at https://rpc.example.com/v2/hunter2',
+    );
+    expect(reasonOf(err)).toBe(
+      'connect failed for postgres://db.internal/*** at https://rpc.example.com/***',
+    );
+    expect(reasonOf('plain')).toBe('plain');
+    expect(reasonOf(42)).toBe('42');
   });
 });
