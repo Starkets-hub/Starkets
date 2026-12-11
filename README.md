@@ -45,25 +45,25 @@ cp .env.example .env    # then edit it
 set -a; . ./.env; set +a
 ```
 
-| Variable | Used by | Default | Notes |
-| --- | --- | --- | --- |
-| `DATABASE_URL` | both, migrate | (required) | Direct or session-mode connection for the indexer (see below). |
-| `DATABASE_LISTEN_URL` | API | `DATABASE_URL` | Where the stream LISTENs; direct or session-mode only. |
-| `STARKETS_NETWORK` | both | `sepolia` | `mainnet` is refused until it has a deployment. |
-| `STARKNET_RPC_URL` | indexer | keyless public RPC of the network | May carry a key; never logged. |
-| `STARKETS_STRK_USD`, `STARKETS_ETH_USD` | both | `0.0595`, `1469.27` | Sepolia only: fixed quote prices. |
-| `IPFS_GATEWAY` | both | `https://ipfs.io/ipfs/` | Metadata fetches (indexer) and image links (API). |
-| `INDEXER_POLL_INTERVAL_MS` | indexer | `1000` | Pause after an idle or lagging poll (100 to 600000). |
-| `POINTS_EPOCH_INTERVAL_SECONDS` | indexer | `300` | Points epoch runs (10 to 86400). |
-| `INDEXER_QUERY_TIMEOUT_SECONDS` | indexer | `120` | Per-statement limit of the query pool (10 to 3600). |
-| `INDEXER_LOCK_TIMEOUT_SECONDS` | indexer | `5` | Per-statement limit of the lock connection (1 to 60). |
-| `PORT` | API | `3000` | HTTP and WebSocket port. |
-| `DATABASE_CONNECT_TIMEOUT_SECONDS` | API | `5` | Past it a request answers 503. |
-| `TRUST_CF_HEADER` | API | `false` | See "Cloudflare" below. |
-| `GEO_SITE_BLOCKED`, `GEO_STOCKS_BLOCKED` | API | spec lists | Comma-separated ISO country codes. |
-| `STREAM_MAX_CONNECTIONS` | API | `10000` | Sockets per process; upgrades past it answer 503. |
-| `STREAM_SEED_CONCURRENCY` | API | `4` | Subscription reads at once, out of the 10-connection query pool. |
-| `STREAM_LISTEN_WATCHDOG_SECONDS` | API | `60` | See "Live stream" below (10 to 3600). |
+| Variable                                 | Used by       | Default                           | Notes                                                            |
+| ---------------------------------------- | ------------- | --------------------------------- | ---------------------------------------------------------------- |
+| `DATABASE_URL`                           | both, migrate | (required)                        | Direct or session-mode connection for the indexer (see below).   |
+| `DATABASE_LISTEN_URL`                    | API           | `DATABASE_URL`                    | Where the stream LISTENs; direct or session-mode only.           |
+| `STARKETS_NETWORK`                       | both          | `sepolia`                         | `mainnet` is refused until it has a deployment.                  |
+| `STARKNET_RPC_URL`                       | indexer       | keyless public RPC of the network | May carry a key; never logged.                                   |
+| `STARKETS_STRK_USD`, `STARKETS_ETH_USD`  | both          | `0.0595`, `1469.27`               | Sepolia only: fixed quote prices.                                |
+| `IPFS_GATEWAY`                           | both          | `https://ipfs.io/ipfs/`           | Metadata fetches (indexer) and image links (API).                |
+| `INDEXER_POLL_INTERVAL_MS`               | indexer       | `1000`                            | Pause after an idle or lagging poll (100 to 600000).             |
+| `POINTS_EPOCH_INTERVAL_SECONDS`          | indexer       | `300`                             | Points epoch runs (10 to 86400).                                 |
+| `INDEXER_QUERY_TIMEOUT_SECONDS`          | indexer       | `120`                             | Per-statement limit of the query pool (10 to 3600).              |
+| `INDEXER_LOCK_TIMEOUT_SECONDS`           | indexer       | `5`                               | Per-statement limit of the lock connection (1 to 60).            |
+| `PORT`                                   | API           | `3000`                            | HTTP and WebSocket port.                                         |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS`       | API           | `5`                               | Past it a request answers 503.                                   |
+| `TRUST_CF_HEADER`                        | API           | `false`                           | See "Cloudflare" below.                                          |
+| `GEO_SITE_BLOCKED`, `GEO_STOCKS_BLOCKED` | API           | spec lists                        | Comma-separated ISO country codes.                               |
+| `STREAM_MAX_CONNECTIONS`                 | API           | `10000`                           | Sockets per process; upgrades past it answer 503.                |
+| `STREAM_SEED_CONCURRENCY`                | API           | `4`                               | Subscription reads at once, out of the 10-connection query pool. |
+| `STREAM_LISTEN_WATCHDOG_SECONDS`         | API           | `60`                              | See "Live stream" below (10 to 3600).                            |
 
 An invalid value stops the process at startup with one sentence that names the variable. URLs in logs and errors show only their scheme and host.
 
@@ -82,11 +82,11 @@ Size Postgres `max_connections` for: the indexer's pool (10) plus its lock conne
 
 ### Indexer exit codes and restarts
 
-| Code | Meaning | Action |
-| --- | --- | --- |
-| 0 | Clean stop after SIGINT or SIGTERM (it finishes the open range first). | None. |
-| 1 | A failure: an RPC or database error, a lost writer lock, a cursor conflict with another writer, a refused lock, a second signal, an unhandled error. | Restart it (a supervisor with backoff); it resumes from the committed cursor and never skips a block. Read the last log line first. |
-| 2 | Invalid configuration. | Fix the variable named in the message. |
+| Code | Meaning                                                                                                                                              | Action                                                                                                                              |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Clean stop after SIGINT or SIGTERM (it finishes the open range first).                                                                               | None.                                                                                                                               |
+| 1    | A failure: an RPC or database error, a lost writer lock, a cursor conflict with another writer, a refused lock, a second signal, an unhandled error. | Restart it (a supervisor with backoff); it resumes from the committed cursor and never skips a block. Read the last log line first. |
+| 2    | Invalid configuration.                                                                                                                               | Fix the variable named in the message.                                                                                              |
 
 ### Single writer
 
@@ -111,15 +111,15 @@ The listen watchdog reads the indexer's cursor every 5 s. When blocks commit wit
 
 `503` when the database is unreachable or the indexer has never committed. Otherwise `200` with:
 
-| Field | Meaning | When it looks wrong |
-| --- | --- | --- |
-| `status` | `degraded` when the indexer last wrote more than 30 s ago, else `ok`. | Check the indexer is running and its last log lines (RPC retries, a stall, an exit). |
-| `lag_seconds`, `lag_blocks`, `indexed_block`, `head_block` | How far behind the chain the indexer is. | `lag_blocks` growing while `lag_seconds` stays small: the RPC node lags or the indexer is catching up. |
-| `stream.listening` | The stream's LISTEN is in place. | `false` for more than a few seconds: the listen URL is unreachable; see the "cannot listen yet" line. |
-| `stream.watchdog_reconnects` | Reconnects the watchdog made. | Rising steadily: notifications do not get through; check `DATABASE_LISTEN_URL` for a transaction-mode pooler. |
-| `stream.last_notification_age_seconds` | Age of the last block notification. | Growing while `lag_seconds` stays small: notifications are lost; the watchdog reconnects within one quiet time plus 10 s. |
-| `stream.connections`, `stream.channels`, `stream.seed_reads` | Sockets, subscribed channels, subscription reads now. | `connections` near `STREAM_MAX_CONNECTIONS`: add API processes. `seed_reads` stuck at `STREAM_SEED_CONCURRENCY`: the database is slow. |
-| `stream.last_pass_ms`, `stream.pass_p95_ms` | Cost of one fan-out pass. | p95 in seconds: the database or the number of channels is the bottleneck. |
+| Field                                                        | Meaning                                                               | When it looks wrong                                                                                                                    |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                                     | `degraded` when the indexer last wrote more than 30 s ago, else `ok`. | Check the indexer is running and its last log lines (RPC retries, a stall, an exit).                                                   |
+| `lag_seconds`, `lag_blocks`, `indexed_block`, `head_block`   | How far behind the chain the indexer is.                              | `lag_blocks` growing while `lag_seconds` stays small: the RPC node lags or the indexer is catching up.                                 |
+| `stream.listening`                                           | The stream's LISTEN is in place.                                      | `false` for more than a few seconds: the listen URL is unreachable; see the "cannot listen yet" line.                                  |
+| `stream.watchdog_reconnects`                                 | Reconnects the watchdog made.                                         | Rising steadily: notifications do not get through; check `DATABASE_LISTEN_URL` for a transaction-mode pooler.                          |
+| `stream.last_notification_age_seconds`                       | Age of the last block notification.                                   | Growing while `lag_seconds` stays small: notifications are lost; the watchdog reconnects within one quiet time plus 10 s.              |
+| `stream.connections`, `stream.channels`, `stream.seed_reads` | Sockets, subscribed channels, subscription reads now.                 | `connections` near `STREAM_MAX_CONNECTIONS`: add API processes. `seed_reads` stuck at `STREAM_SEED_CONCURRENCY`: the database is slow. |
+| `stream.last_pass_ms`, `stream.pass_p95_ms`                  | Cost of one fan-out pass.                                             | p95 in seconds: the database or the number of channels is the bottleneck.                                                              |
 
 The `stream` figures are informational: they never change `status` or the HTTP code.
 
