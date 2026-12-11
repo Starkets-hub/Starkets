@@ -14,6 +14,10 @@
  * After a reconnect it starts over from the cursor it reads next, so it reconnects again only
  * when the cursor moves once more and that, too, goes unheard. A reconnect that fails is tried
  * again `quietMs` later.
+ *
+ * A cursor read that gets no answer within `quietMs` counts as a failed read, so a stalled query
+ * pool cannot pause the watchdog for long; no further read starts until it settles, so the
+ * watchdog never holds more than one pool connection.
  */
 import { reasonOf } from './config.ts';
 
@@ -25,6 +29,8 @@ const READ_FAILURE_LOG_MS = 60_000;
 /** The part of the stream's clock the watchdog uses. */
 export interface WatchdogTimers {
   now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(handle: unknown): void;
 }
@@ -63,6 +69,10 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
   /** When a check first saw the cursor away from `expected`. */
   let movedAt: number | null = null;
   let checking: Promise<void> | null = null;
+  /** The cursor read in flight, kept past its deadline until it settles. */
+  let reading: Promise<number | null> | null = null;
+  /** Ends the wait for the read in flight: its deadline, or `stop`. */
+  let abandon: ((reason: Error) => void) | null = null;
   let lastReadReportAt = Number.NEGATIVE_INFINITY;
   let unreportedReads = 0;
 
@@ -101,10 +111,44 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
     }
   }
 
+  /** The cursor, or a rejection once `quietMs` passed without an answer. */
+  function boundedRead(): Promise<number | null> {
+    if (reading !== null) {
+      // The last read still has no answer: another would only hold another connection.
+      return Promise.reject(new Error('the previous read has not answered yet'));
+    }
+    const read = readCursor();
+    reading = read;
+    const forget = () => {
+      if (reading === read) reading = null;
+    };
+    read.then(forget, forget);
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (settle: () => void) => {
+        if (done) return;
+        done = true;
+        timers.clearTimeout(timer);
+        if (abandon === giveUp) abandon = null;
+        settle();
+      };
+      const giveUp = (reason: Error) => finish(() => reject(reason));
+      const timer = timers.setTimeout(
+        () => giveUp(new Error(`the read got no answer within ${quietMs / 1000} s`)),
+        quietMs,
+      );
+      abandon = giveUp;
+      read.then(
+        (cursor) => finish(() => resolve(cursor)),
+        (err: unknown) => finish(() => reject(err)),
+      );
+    });
+  }
+
   async function runCheck(): Promise<void> {
     let cursor: number | null;
     try {
-      cursor = await readCursor();
+      cursor = await boundedRead();
     } catch (err) {
       // Stopped meanwhile (at shutdown the pool closes under the read): nothing to report.
       if (interval !== null) readFailed(err);
@@ -149,6 +193,7 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
       if (interval === null) return;
       timers.clearInterval(interval);
       interval = null;
+      abandon?.(new Error('the watchdog stopped'));
     },
   };
 }

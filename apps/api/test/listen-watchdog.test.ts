@@ -212,6 +212,70 @@ describe('listen watchdog', () => {
     watchdog.stop();
   });
 
+  it('counts a read unanswered for the quiet time as failed, and never stacks a second read', async () => {
+    const timers = new ManualTimers();
+    const logs: string[] = [];
+    let reads = 0;
+    let answer: (block: number) => void = () => {};
+    const watchdog = createListenWatchdog({
+      timers,
+      quietMs: QUIET_MS,
+      readCursor: () => {
+        reads++;
+        return new Promise<number>((resolve) => {
+          answer = resolve;
+        });
+      },
+      reconnect: async () => {},
+      log: (line) => logs.push(line),
+    });
+    watchdog.start();
+    timers.advance(WATCHDOG_CHECK_MS);
+    await flush();
+    timers.advance(QUIET_MS - 1);
+    await flush();
+    expect(logs).toEqual([]);
+    timers.advance(1);
+    await flush();
+    expect(logs).toEqual([
+      'stream: the listen watchdog cannot read the indexer cursor (the read got no answer within 60 s); it keeps trying.',
+    ]);
+
+    // Checks go on, but none reads while the first read still hangs: each would hold another
+    // pool connection. They count as failed reads, reported with the next line.
+    for (let i = 0; i < 10; i++) {
+      timers.advance(WATCHDOG_CHECK_MS);
+      await flush();
+    }
+    expect(reads).toBe(1);
+    expect(logs).toHaveLength(1);
+
+    // Once it answers, the next check reads afresh.
+    answer(100);
+    await flush();
+    timers.advance(WATCHDOG_CHECK_MS);
+    await flush();
+    expect(reads).toBe(2);
+    watchdog.stop();
+    expect(timers.active).toBe(0);
+  });
+
+  it('leaves no timer behind when stopped while a read is still being waited for', async () => {
+    const timers = new ManualTimers();
+    const watchdog = createListenWatchdog({
+      timers,
+      quietMs: QUIET_MS,
+      readCursor: () => new Promise<number>(() => {}),
+      reconnect: async () => {},
+      log: () => {},
+    });
+    watchdog.start();
+    timers.advance(WATCHDOG_CHECK_MS);
+    await flush();
+    watchdog.stop();
+    expect(timers.active).toBe(0);
+  });
+
   it('says nothing of a read that fails after it was stopped, as at shutdown', async () => {
     const timers = new ManualTimers();
     const logs: string[] = [];
