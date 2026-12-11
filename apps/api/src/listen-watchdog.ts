@@ -106,7 +106,8 @@ export function createListenWatchdog(options: ListenWatchdogOptions): ListenWatc
     try {
       cursor = await readCursor();
     } catch (err) {
-      readFailed(err);
+      // Stopped meanwhile (at shutdown the pool closes under the read): nothing to report.
+      if (interval !== null) readFailed(err);
       return;
     }
     if (interval === null || cursor === null) return;

@@ -212,6 +212,28 @@ describe('listen watchdog', () => {
     watchdog.stop();
   });
 
+  it('says nothing of a read that fails after it was stopped, as at shutdown', async () => {
+    const timers = new ManualTimers();
+    const logs: string[] = [];
+    let fail: (err: Error) => void = () => {};
+    const watchdog = createListenWatchdog({
+      timers,
+      quietMs: QUIET_MS,
+      readCursor: () =>
+        new Promise<number>((_resolve, reject) => {
+          fail = reject;
+        }),
+      reconnect: async () => {},
+      log: (line) => logs.push(line),
+    });
+    watchdog.start();
+    timers.advance(WATCHDOG_CHECK_MS);
+    watchdog.stop();
+    fail(new Error('the pool was closed'));
+    await flush();
+    expect(logs).toEqual([]);
+  });
+
   it('holds one timer while started and none once stopped', () => {
     const h = harness();
     h.watchdog.start();
