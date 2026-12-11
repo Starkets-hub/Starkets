@@ -3,7 +3,8 @@
  * as the real poller and handlers index it. Exposed as `@starkets/indexer/testing` so the API
  * tests read genuine indexed rows; nothing outside tests may import it. The notification
  * channels and payloads are exposed too, and the moderation CLI's write, so the stream tests
- * notify exactly as the poller and the moderation CLI do.
+ * notify exactly as the poller and the moderation CLI do. The indexer process itself, its writer
+ * lock and the fake chain are exposed for the API's real-Postgres smoke test.
  */
 import { loadNetwork, type Network } from '@starkets/chain';
 import { type ClosableDb, createTestDb } from '@starkets/db';
@@ -15,6 +16,8 @@ import { SMOKE_TOKEN } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
 import { DEPLOYER, SMOKE_BLOCKS, SMOKE_POOL_ID, STRK, smokeChain } from './smoke.ts';
 
+export { parseIndexerConfig } from '../src/config.ts';
+export { type IndexerLog, runIndexer } from '../src/indexer.ts';
 export {
   applyModeration,
   MODERATION_CHANNEL,
@@ -22,6 +25,11 @@ export {
   moderationPayload,
 } from '../src/moderation.ts';
 export { NOTIFY_CHANNEL, notifyPayload } from '../src/poller.ts';
+export { createRpc } from '../src/rpc.ts';
+export { acquireWriterLock, WRITER_LOCK_KEY, WriterLockHeldError } from '../src/writer-lock.ts';
+export { i129, u256 } from './events.ts';
+export { FakeChain, felt, fixtureTx } from './fake-rpc.ts';
+export { addAt, smokeChain } from './smoke.ts';
 export { DEPLOYER, SMOKE_BLOCKS, SMOKE_POOL_ID, SMOKE_TOKEN, STRK };
 
 export interface SmokeReplay {
