@@ -42,10 +42,12 @@ const MAX_POINTS_INTERVAL_SECONDS = 86_400;
  * silent (a failover, or a NAT that dropped the connection without a reset), which TCP would
  * otherwise leave waiting for many minutes and so block shutdown. It must stay above the slowest
  * legitimate statement: a range of at most 2000 blocks inserts its rows in statements of a few
- * milliseconds each, and the heaviest statements, a rollback's rebuild of derived rows above the
- * fork and an hourly Points epoch, take seconds even on a large database. Two minutes leaves a
- * wide margin, and a statement that does hit it fails its range, which is retried from the
- * committed cursor after a restart.
+ * milliseconds each. The heaviest statements are a rollback's rebuild and an hourly Points epoch,
+ * and the rebuild grows with the whole history, not with the rollback: `rebuildBalances` deletes
+ * every balance and sums every transfer ever indexed again. Two minutes covers that for a long
+ * time, but not forever: when a rollback fails on this timeout, raise
+ * `INDEXER_QUERY_TIMEOUT_SECONDS`. A statement that hits it fails its range or rollback, which is
+ * retried from the committed cursor after a restart.
  */
 export const DEFAULT_QUERY_TIMEOUT_SECONDS = 120;
 const MIN_QUERY_TIMEOUT_SECONDS = 10;
