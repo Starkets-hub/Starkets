@@ -93,9 +93,11 @@ describe.skipIf(!ENABLED)('Sepolia end to end (E2E_SEPOLIA=1)', () => {
           error: (l) => lines.push(`error: ${l}`),
         },
       });
-      void run.then(() => {
+      // A run that rejects stops the wait as one that resolves; `await run` below reports it.
+      const stop = () => {
         stopped = true;
-      });
+      };
+      run.then(stop, stop);
 
       // Indexed once the cursor reaches the stop block; the indexer then idles, and is stopped.
       const deadline = Date.now() + 8 * 60_000;
