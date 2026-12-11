@@ -38,7 +38,13 @@ export function maskUrls(text: string): string {
     const body = url.slice(0, url.length - tail.length);
     const m = /^([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)(.*)$/is.exec(body);
     if (m === null) return `(not a URL)${tail}`;
-    return `${masked(m[1] as string, m[2] ?? '', m[3] as string, m[4] as string)}${tail}`;
+    const scheme = m[1] as string;
+    const userinfo = m[2] ?? '';
+    const host = m[3] as string;
+    const rest = m[4] as string;
+    // A bare scheme names a kind of URL ("a postgres:// URL") and holds nothing to hide.
+    if (userinfo === '' && host === '' && rest === '') return url;
+    return `${masked(scheme, userinfo, host, rest)}${tail}`;
   });
 }
 

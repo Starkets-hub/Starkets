@@ -42,6 +42,11 @@ describe('maskUrls', () => {
     ).toBe('connect to postgres://db.test/*** failed (see https://rpc.example.com/***).');
     expect(maskUrls('got mysql://db.test/***.')).toBe('got mysql://db.test/***.');
     expect(maskUrls('at https://rpc.example.com, then')).toBe('at https://rpc.example.com/, then');
+    // A bare scheme is a kind of URL, not one.
+    expect(maskUrls('must be a postgres:// or postgresql:// URL.')).toBe(
+      'must be a postgres:// or postgresql:// URL.',
+    );
+    expect(maskUrls(`a postgres://:${SECRET}@ URL`)).toBe('a postgres:///*** URL');
   });
 
   it('consumes a raw password up to the last @ of the URL', () => {
