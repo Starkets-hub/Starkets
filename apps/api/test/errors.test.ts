@@ -3,8 +3,9 @@
  * cause and the fix, with no internals.
  */
 import { createTestDb, type Db } from '@starkets/db';
-import { describe, expect, it } from 'vitest';
-import { toApiError } from '../src/errors.ts';
+import { Hono } from 'hono';
+import { describe, expect, it, vi } from 'vitest';
+import { onError, toApiError } from '../src/errors.ts';
 import { appFor, freshDb, get, NOW } from './support.ts';
 
 /** One sentence: a cause, a semicolon, a fix, a full stop. */
@@ -174,6 +175,28 @@ describe('errors', () => {
     );
     expect(toApiError(withCode('57014')).code).toBe('query_timeout');
     expect(toApiError(withCode('42P01')).code).toBe('internal_error');
+  });
+
+  it('logs an internal error as its masked message and stack frames, never a password', async () => {
+    const app = new Hono();
+    app.get('/boom', () => {
+      throw new Error('query on postgres://api:hunter2(")@db.test/starkets broke');
+    });
+    app.onError(onError);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await app.request('/boom');
+      expect(res.status).toBe(500);
+      expect(error).toHaveBeenCalledTimes(1);
+      const args = error.mock.calls[0] as unknown[];
+      expect(args).toHaveLength(1);
+      const [first, ...frames] = String(args[0]).split('\n');
+      expect(first).toBe('internal_error: query on postgres://db.test/*** broke');
+      expect(frames.length).toBeGreaterThan(0);
+      expect(String(args[0])).not.toContain('hunter2');
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('pages from a tiny but valid trending score without failing', async () => {

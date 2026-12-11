@@ -5,6 +5,7 @@
  * notices, and offer no way around the restriction.
  */
 import type { Hook } from '@hono/zod-openapi';
+import { reasonWithStack } from '@starkets/db';
 import type { Context, Env, ErrorHandler, NotFoundHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
@@ -125,7 +126,7 @@ export const respondError = (c: Context, err: ApiError) => c.json(errorBody(err)
 
 export const onError: ErrorHandler = (err, c) => {
   const apiError = toApiError(err);
-  if (apiError.code === 'internal_error') console.error(err);
+  if (apiError.code === 'internal_error') console.error(`internal_error: ${reasonWithStack(err)}`);
   return respondError(c, apiError);
 };
 

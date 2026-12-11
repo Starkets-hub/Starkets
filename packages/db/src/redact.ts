@@ -73,3 +73,18 @@ function messageOf(err: unknown): string {
 export function reasonOf(err: unknown): string {
   return maskUrls(messageOf(err)).replace(/\s*[\r\n]+\s*/g, ' ');
 }
+
+/**
+ * `reasonOf(err)`, then the stack frames of an Error, for an unexpected failure worth tracing.
+ * Only the frame lines (`at ...`) are kept, masked too: the head of a stack repeats the raw
+ * message, which may quote a URL, so the masked reason stands in for it.
+ */
+export function reasonWithStack(err: unknown): string {
+  const reason = reasonOf(err);
+  if (!(err instanceof Error) || typeof err.stack !== 'string') return reason;
+  const frames = err.stack
+    .split('\n')
+    .filter((line) => /^\s+at /.test(line))
+    .map((line) => `    ${maskUrls(line.trim())}`);
+  return [reason, ...frames].join('\n');
+}

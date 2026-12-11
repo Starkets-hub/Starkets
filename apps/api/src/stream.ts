@@ -42,6 +42,7 @@ import {
   MODERATION_CHANNEL,
   type Notifier,
   parseModerationNotice,
+  reasonWithStack,
 } from '@starkets/db';
 import {
   type CandleRow,
@@ -572,7 +573,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
 
   function replyError(conn: Connection, err: unknown, channel?: string): void {
     const apiError = toApiError(err);
-    if (apiError.code === 'internal_error') console.error(err);
+    if (apiError.code === 'internal_error') {
+      console.error(`stream: internal_error: ${reasonWithStack(err)}`);
+    }
     reply(conn, channel === undefined ? errorBody(apiError) : { channel, ...errorBody(apiError) });
   }
 
@@ -1083,8 +1086,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     lastReportAt = now;
     const more = unreported > 0 ? ` (and ${unreported} more since the last report)` : '';
     unreported = 0;
-    if (apiError.code === 'internal_error') console.error(`stream: refresh failed${more}`, err);
-    else console.warn(`stream: refresh failed (${apiError.code})${more}; retrying`);
+    if (apiError.code === 'internal_error') {
+      console.error(`stream: refresh failed${more}: ${reasonWithStack(err)}`);
+    } else console.warn(`stream: refresh failed (${apiError.code})${more}; retrying`);
   }
 
   function onPayload(payload: string): void {

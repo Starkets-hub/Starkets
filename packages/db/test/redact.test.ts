@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maskUrl, maskUrls, reasonOf } from '../src/redact.ts';
+import { maskUrl, maskUrls, reasonOf, reasonWithStack } from '../src/redact.ts';
 
 const SECRET = 'hunter2';
 
@@ -105,5 +105,20 @@ describe('reasonOf', () => {
     expect(reasonOf(both)).toBe(
       'connect ECONNREFUSED ::1:5432; connect ECONNREFUSED 127.0.0.1:5432',
     );
+  });
+});
+
+describe('reasonWithStack', () => {
+  it('gives the masked reason, then the stack frames, never the raw message', () => {
+    const err = new Error(`connect to postgres://api:${SECRET}")@db.test/x failed`);
+    const lines = reasonWithStack(err).split('\n');
+    expect(lines[0]).toBe('connect to postgres://db.test/*** failed');
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines.slice(1)) expect(line).toMatch(/^ {4}at /);
+    expect(lines.join('\n')).not.toContain(SECRET);
+  });
+
+  it('gives the reason alone for a value that is not an Error', () => {
+    expect(reasonWithStack(`postgres://api:${SECRET}@db.test/x`)).toBe('postgres://db.test/***');
   });
 });
