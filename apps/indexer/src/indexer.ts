@@ -19,7 +19,9 @@
  * signal exits at once with code 1: Postgres rolls back whatever transaction was open.
  *
  * A fatal poller error, a startup failure or the loss of the writer lock stops everything the
- * same way, with exit code 1; the process should be restarted from the committed cursor.
+ * same way, with exit code 1; the process should be restarted from the committed cursor. The
+ * lock is watched from the moment it is taken until every task has stopped: a loss during
+ * startup aborts the seeding reads at once, and a loss while stopping still exits 1.
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import { NETWORK_CONFIGS } from '@starkets/chain';
@@ -81,6 +83,8 @@ export interface IndexerDeps {
   clock?: () => number;
   /** Shared by the poller, the metadata worker, the scheduler and the lock watch. */
   sleep?: Sleep;
+  /** Test seam for a Points run; default `runPointsEpochs`. */
+  runPointsEpochs?: typeof runPointsEpochs;
   /** Test seam for the lock watch interval. */
   lockOptions?: Omit<WriterLockOptions, 'sleep'>;
   log?: IndexerLog;
@@ -121,11 +125,16 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
   deps.signals.on('SIGTERM', onSignal('SIGTERM'));
 
   const sleep: Sleep = deps.sleep ?? defaultSleep;
+  const pointsRun = deps.runPointsEpochs ?? runPointsEpochs;
 
   let lock: WriterLock | null = null;
-  let code = 0;
+  let lostReason: string | null = null;
+  /** Set when indexing failed for a reason other than a signal or a lost lock. */
+  let failed = false;
   const tasks: Promise<unknown>[] = [];
-  try {
+
+  /** Startup, then indexing until the shared signal aborts or the poller fails. */
+  async function run(): Promise<void> {
     try {
       lock = await acquireWriterLock(lockSession, {
         ...deps.lockOptions,
@@ -134,9 +143,15 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
     } catch (err) {
       if (err instanceof WriterLockHeldError) log.error(err.message);
       else log.error(`Cannot take the writer lock (${reasonOf(err)}); the indexer will not start.`);
-      code = 1;
-      return code;
+      failed = true;
+      return;
     }
+    // From here on a lost lock stops everything at once, during startup too: the shared
+    // signal cuts short any RPC read or backoff, and nothing more is seeded or indexed.
+    void lock.lost.then((reason) => {
+      lostReason ??= reason;
+      controller.abort(new Error(`writer lock lost: ${reason}`));
+    });
     log.info(`Starkets indexer (${network.name}) holds the writer lock.`);
 
     const calendar = calendarWarning(new Date(clock()));
@@ -198,7 +213,7 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
       poller,
       worker.run(signal),
       runPointsScheduler({
-        run: () => runPointsEpochs(db, network, Math.floor(clock() / 1000)),
+        run: () => pointsRun(db, network, Math.floor(clock() / 1000)),
         intervalMs: config.pointsIntervalMs,
         signal,
         sleep,
@@ -206,41 +221,34 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
         error: (line) => log.error(line),
       }),
     );
-
-    const outcome = await Promise.race([
-      poller.then(
-        () => ({ kind: 'stopped' as const }),
-        (err: unknown) => ({ kind: 'failed' as const, err }),
-      ),
-      lock.lost.then((reason) => ({ kind: 'lost' as const, reason })),
-    ]);
-    if (outcome.kind === 'failed') {
-      log.error(`Indexing stopped on an error (${reasonOf(outcome.err)}); exiting.`);
-      code = 1;
-    } else if (outcome.kind === 'lost') {
-      log.error(`Writer lock lost (${outcome.reason}); stopping indexing.`);
-      code = 1;
-    }
-    return code;
-  } catch (err) {
-    // An abort during startup cuts short an RPC read; anything else is a failure.
-    if (!signal.aborted) {
-      log.error(`Indexer startup failed (${reasonOf(err)}); exiting.`);
-      code = 1;
-    }
-    return code;
-  } finally {
-    if (!signal.aborted) controller.abort(new Error('indexer stopping'));
-    // A range transaction in flight commits or rolls back before the database closes.
-    await Promise.allSettled(tasks);
-    lock?.stop();
-    await db
-      .close()
-      .catch((err: unknown) => log.error(`Closing the database failed (${reasonOf(err)}).`));
-    // Last: the lock is freed only once nothing of this process can write any more.
-    await lockSession
-      .close()
-      .catch((err: unknown) => log.error(`Closing the lock connection failed (${reasonOf(err)}).`));
-    if (code === 0) log.info('Indexer stopped.');
+    await poller;
   }
+
+  try {
+    await run();
+  } catch (err) {
+    // An abort cuts short a startup read; a lost lock is reported below. Anything else fails.
+    if (!signal.aborted) {
+      log.error(`Indexing stopped on an error (${reasonOf(err)}); exiting.`);
+      failed = true;
+    }
+  }
+  if (!signal.aborted) controller.abort(new Error('indexer stopping'));
+  // A range transaction in flight commits or rolls back before the database closes, and the
+  // lock stays watched until nothing of this process can write any more.
+  await Promise.allSettled(tasks);
+  (lock as WriterLock | null)?.stop();
+  // Read after the wait: a lock lost at any point before it was let go counts.
+  const lost = lostReason as string | null;
+  if (lost !== null) log.error(`Writer lock lost (${lost}); stopping indexing.`);
+  await db
+    .close()
+    .catch((err: unknown) => log.error(`Closing the database failed (${reasonOf(err)}).`));
+  // Last: the lock is freed only once nothing of this process can write any more.
+  await lockSession
+    .close()
+    .catch((err: unknown) => log.error(`Closing the lock connection failed (${reasonOf(err)}).`));
+  if (failed || lost !== null) return 1;
+  log.info('Indexer stopped.');
+  return 0;
 }

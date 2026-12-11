@@ -25,7 +25,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type IndexerConfig, parseIndexerConfig } from '../src/config.ts';
-import { type IndexerLog, runIndexer, type Sleep } from '../src/indexer.ts';
+import { type IndexerDeps, type IndexerLog, runIndexer, type Sleep } from '../src/indexer.ts';
 import { createRpc } from '../src/rpc.ts';
 import { i129, u256 } from './events.ts';
 import { FakeChain, felt } from './fake-rpc.ts';
@@ -112,6 +112,12 @@ interface HarnessOptions {
   db?: ClosableDb;
   /** Leave the database open when the indexer closes it, for a restart on it. */
   keepOpen?: boolean;
+  /**
+   * Holds every request for this `starknet_call` selector unanswered until its signal aborts,
+   * calling `onHeld` when it arrives: an RPC that hangs mid-startup.
+   */
+  hold?: { selector: string; onHeld: () => void };
+  runPointsEpochs?: IndexerDeps['runPointsEpochs'];
 }
 
 async function start(options: HarnessOptions = {}): Promise<Harness> {
@@ -139,6 +145,15 @@ async function start(options: HarnessOptions = {}): Promise<Harness> {
         ? `call:${req.params.request?.entry_point_selector}`
         : req.method,
     );
+    if (
+      options.hold !== undefined &&
+      req.params.request?.entry_point_selector === options.hold.selector
+    ) {
+      options.hold.onHeld();
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    }
     return chain.fetch(url, init);
   };
 
@@ -207,6 +222,7 @@ async function start(options: HarnessOptions = {}): Promise<Harness> {
     resolveHost: async () => {
       throw new Error('no network in tests');
     },
+    ...(options.runPointsEpochs === undefined ? {} : { runPointsEpochs: options.runPointsEpochs }),
     signals,
     exit,
     clock: () => options.clockMs ?? NOW_MS,
@@ -381,6 +397,48 @@ describe('runIndexer', () => {
       'error: Writer lock lost (the lock connection closed); stopping indexing.',
     );
     expect(h.events).toEqual(['db close (sleeps in flight: 0)', 'lock close']);
+  });
+
+  it('stops at once when the lock is lost during startup seeding, before any range is read', async () => {
+    let drop: () => void = () => {};
+    const h = await start({
+      network: pooled,
+      hold: { selector: selectorOf('get_pool_price'), onHeld: () => drop() },
+    });
+    drop = h.dropLock;
+    expect(await h.run).toBe(1);
+    expect(h.lines).toContain(
+      'error: Writer lock lost (the lock connection closed); stopping indexing.',
+    );
+    expect(h.lines.some((l) => l.includes('startup failed'))).toBe(false);
+    expect(h.methods).not.toContain('starknet_getEvents');
+    expect(h.events).toEqual(['db close (sleeps in flight: 0)', 'lock close']);
+  });
+
+  it('keeps watching the lock until every task has stopped, and exits 1 if it goes meanwhile', async () => {
+    let finish: () => void = () => {};
+    let running = false;
+    const h = await start({
+      // A Points run that outlives the abort, as an epoch transaction in flight does.
+      runPointsEpochs: () =>
+        new Promise<number>((resolve) => {
+          running = true;
+          finish = () => resolve(0);
+        }),
+    });
+    await vi.waitFor(() => expect(running).toBe(true));
+    await vi.waitFor(async () => expect(await cursorOf(h.db)).toBe(h.chain.head));
+    h.signals.emit('SIGTERM');
+    // The poller stops; the Points run is still in flight when the lock goes.
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    h.dropLock();
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    finish();
+    expect(await h.run).toBe(1);
+    expect(h.lines).toContain(
+      'error: Writer lock lost (the lock connection closed); stopping indexing.',
+    );
+    expect(h.lines).not.toContain('Indexer stopped.');
   });
 
   it('waits for the range transaction in flight before closing, also when the lock is lost', async () => {
