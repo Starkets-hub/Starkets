@@ -21,7 +21,7 @@ import {
 } from '@starkets/chain';
 import { blocks, type Db, type DbTx, indexerState, tokens } from '@starkets/db';
 import { lt, sql } from 'drizzle-orm';
-import { readIndexedCursor } from './cursor.ts';
+import { claimCursor, type IndexedCursor, readIndexedCursor } from './cursor.ts';
 import { Lru } from './lru.ts';
 import { deleteAbove, findFork, REORG_WINDOW } from './reorg.ts';
 import {
@@ -257,14 +257,6 @@ export function createPoller(opts: PollerOptions): Poller {
     return launchTokens;
   }
 
-  async function writeCursor(tx: DbTx, cursor: number, cursorHash: string, head: number) {
-    const fields = { cursorBlock: cursor, cursorHash, headBlock: head, updatedAt: now() };
-    await tx
-      .insert(indexerState)
-      .values({ network: network.name, ...fields })
-      .onConflictDoUpdate({ target: indexerState.network, set: fields });
-  }
-
   /** Records the head on an idle poll, so the API can show lag while nothing commits. */
   async function writeHead(head: number) {
     const fields = { headBlock: head, updatedAt: now() };
@@ -324,12 +316,18 @@ export function createPoller(opts: PollerOptions): Poller {
     return out;
   }
 
-  async function rollBack(cursor: number, head: number): Promise<StepResult> {
-    const fork = await findFork(db, rpc, cursor);
+  async function rollBack(cursor: IndexedCursor, head: number): Promise<StepResult> {
+    const fork = await findFork(db, rpc, cursor.block);
     await db.transaction(async (tx) => {
+      // First, so a rival writer's rollback or range never interleaves with this one.
+      await claimCursor(tx, network, cursor, {
+        block: fork.number,
+        hash: fork.hash,
+        head,
+        updatedAt: now(),
+      });
       await deleteAbove(tx, fork.number);
       for (const h of handlers) await h.rebuild(tx, fork.number);
-      await writeCursor(tx, fork.number, fork.hash, head);
       await notify(tx, notifyPayload(fork.number, null));
     });
     await loadLaunchTokens();
@@ -337,11 +335,11 @@ export function createPoller(opts: PollerOptions): Poller {
   }
 
   async function indexRange(
-    cursor: number,
-    cursorHash: string | null,
+    read: IndexedCursor,
     head: number,
     known: Set<string>,
   ): Promise<StepResult> {
+    const { block: cursor, hash: cursorHash } = read;
     const from = cursor + 1;
     const to = Math.min(head, cursor + maxRange);
     const headers = new Map<number, Promise<BlockHeader>>();
@@ -359,7 +357,7 @@ export function createPoller(opts: PollerOptions): Poller {
     // second read still matches: a reorg at or below `to` in between changes `to`'s hash.
     const toHeader = await header(to);
     if (cursorHash !== null && (await header(cursor)).hash !== cursorHash) {
-      return rollBack(cursor, head);
+      return rollBack(read, head);
     }
 
     const handlerAddresses = handlers.flatMap((h) => h.addresses().map(normalizeAddress));
@@ -432,12 +430,18 @@ export function createPoller(opts: PollerOptions): Poller {
 
     const touched = new Set<string>();
     await db.transaction(async (tx) => {
+      // First, so a rival writer that read the same cursor waits here, then fails.
+      await claimCursor(tx, network, read, {
+        block: to,
+        hash: toHeader.hash,
+        head,
+        updatedAt: now(),
+      });
       if (stored.length > 0) await tx.insert(blocks).values(stored);
       for (const { ev, meta } of rangeEvents) {
         for (const h of handlers) await h.handle(tx, ev, meta);
         for (const t of eventTokens(ev)) if (withLaunched.has(t)) touched.add(t);
       }
-      await writeCursor(tx, to, toHeader.hash, head);
       // Pruned against the cursor, not the head, so catching up never drops the window.
       await tx.delete(blocks).where(lt(blocks.number, to - BLOCK_RETENTION));
       await notify(tx, notifyPayload(to, touched));
@@ -450,7 +454,8 @@ export function createPoller(opts: PollerOptions): Poller {
     async step() {
       const known = launchTokens ?? (await loadLaunchTokens());
       const head = await rpc.blockNumber();
-      const { block: cursor, hash: cursorHash } = await readIndexedCursor(db, network);
+      const read = await readIndexedCursor(db, network);
+      const cursor = read.block;
       // A head below the cursor is a lagging node or a chain that got shorter; either way,
       // wait until the chain passes the cursor, where the hash check settles which it was.
       if (head < cursor) return { kind: 'behind', head };
@@ -459,7 +464,7 @@ export function createPoller(opts: PollerOptions): Poller {
         return { kind: 'idle', head };
       }
       try {
-        return await indexRange(cursor, cursorHash, head, known);
+        return await indexRange(read, head, known);
       } catch (e) {
         const notFound = e instanceof RpcError && e.code === BLOCK_NOT_FOUND;
         if (notFound || e instanceof NodeBehind) return { kind: 'behind', head };

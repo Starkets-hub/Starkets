@@ -3,6 +3,7 @@ import { loadNetwork } from '@starkets/chain';
 import { type ClosableDb, queryRows } from '@starkets/db';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CursorConflictError } from '../src/cursor.ts';
 import {
   type BlockRange,
   createPoller,
@@ -527,5 +528,77 @@ describe('notifyPayload', () => {
     const largest = notifyPayload(42, many.slice(0, fits));
     expect(JSON.parse(largest).tokens).toHaveLength(fits);
     expect(Buffer.byteLength(largest)).toBeLessThanOrEqual(NOTIFY_SAFE_BYTES);
+  });
+});
+
+describe('cursor compare-and-set', () => {
+  /**
+   * `db` for a rival poller whose every transaction first lets `other` take one full step:
+   * the rival has read the cursor and the chain, and another writer commits before it does.
+   */
+  function racedBy(db: ClosableDb, other: () => Promise<unknown>): ClosableDb {
+    return new Proxy(db, {
+      get(target, key, receiver) {
+        if (key !== 'transaction') return Reflect.get(target, key, receiver);
+        const transaction: ClosableDb['transaction'] = async (fn, config) => {
+          await other();
+          return target.transaction(fn, config);
+        };
+        return transaction;
+      },
+    });
+  }
+
+  async function singleWriter(chain: FakeChain) {
+    const db = await freshDb();
+    await indexToHead(pollerFor(db, chain, new RecordingHandler(network)));
+    return snapshot(db);
+  }
+
+  it.each([
+    ['the first range, where the cursor row is inserted', 0],
+    ['a later range, where the cursor row is updated', 1],
+  ])('lets one of two writers commit %s; the other stops', async (_, before) => {
+    const chain = smokeChain();
+    const db = await freshDb();
+    const a = pollerFor(db, chain, new RecordingHandler(network));
+    for (let i = 0; i < before; i++) await a.step();
+    const rivalHandler = new RecordingHandler(network);
+    const rival = pollerFor(
+      racedBy(db, () => a.step()),
+      chain,
+      rivalHandler,
+    );
+
+    const attempt = rival.step();
+    await expect(attempt).rejects.toBeInstanceOf(CursorConflictError);
+    await expect(attempt).rejects.toThrow(
+      /^Another writer advanced the sepolia indexer cursor from block \d+; this indexer stops\.$/,
+    );
+    expect(rivalHandler.log).toEqual([]);
+
+    await indexToHead(a);
+    expect(await snapshot(db)).toEqual(await singleWriter(chain));
+  });
+
+  it('lets one of two writers roll back a reorg; the other stops', async () => {
+    const chain = smokeChain();
+    const db = await freshDb();
+    const a = pollerFor(db, chain, new RecordingHandler(network));
+    await indexToHead(a);
+    chain.fork(D + 5);
+    chain.addEmptyBlocks(8);
+    const rivalHandler = new RecordingHandler(network);
+    const rival = pollerFor(
+      racedBy(db, () => a.step()),
+      chain,
+      rivalHandler,
+    );
+
+    await expect(rival.step()).rejects.toBeInstanceOf(CursorConflictError);
+    expect(rivalHandler.rebuilds).toEqual([]);
+
+    await indexToHead(a);
+    expect(await snapshot(db)).toEqual(await singleWriter(chain));
   });
 });
