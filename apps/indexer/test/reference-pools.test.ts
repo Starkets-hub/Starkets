@@ -101,7 +101,7 @@ describe('seedPricingPools', () => {
     });
   });
 
-  it('feeds the price book, and the API reports the seeded price as stale', async () => {
+  it('feeds the price book, and the API prices from the seeded state as exact', async () => {
     const { chain, rpc } = chainServing(SQRT);
     const db = await freshDb();
     await seedPricingPools(db, rpc, network, chain.head);
@@ -111,7 +111,6 @@ describe('seedPricingPools', () => {
     expect(book.latest(REF_ID)).toBe(SQRT);
     expect(await createQuoteUsdAt(network)(strkPool.quote, chain.head, db)).toEqual({
       priceRay: poolQuoteUsdRay(strkPool, SQRT),
-      stale: true,
     });
   });
 

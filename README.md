@@ -155,7 +155,7 @@ pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"
 
 ### Before mainnet
 
-- The indexer reads every Ekubo Core event on the network to find launch pools. That is cheap on Sepolia; on mainnet, narrow the Ekubo Core filter to the pools it follows before going live.
+- The indexer reads every Ekubo Core event on the network to find launch pools. That is cheap on Sepolia; on mainnet, narrow the Ekubo Core filter to the pools it follows before going live. Any narrowing must keep the swaps of the pricing pools (quote reference pools and stock entry pools) indexed: USD prices are read from a pricing pool's latest stored swap, or from its seeded or initial state when it has none, which is exact only because every swap that would move it is stored.
 - Launch token addresses are requested in batches of 256 per `starknet_getEvents` filter, so each range costs about one more request per 256 launched tokens.
 - Mainnet stock addresses, entry pools and price feeds are added to the network config when they are enrolled; the indexer refuses mainnet until it has a deployment.
 

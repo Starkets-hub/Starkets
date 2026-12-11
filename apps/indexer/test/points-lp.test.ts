@@ -281,7 +281,7 @@ describe('LP Points', () => {
     await openPosition(db, 1n, ALICE, NARROW);
     const entry = entryPools(network);
     const priced = await db.transaction((tx) =>
-      lpEntries(tx, T0, entry, async () => ({ priceRay: stockUsd, stale: false })),
+      lpEntries(tx, T0, entry, async () => ({ priceRay: stockUsd })),
     );
     expect(priced).toHaveLength(1);
     const unpriced = await db.transaction((tx) => lpEntries(tx, T0, entry, async () => null));

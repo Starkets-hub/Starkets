@@ -22,8 +22,9 @@ export interface ReadScope {
   progress: IndexerProgress;
   meta: Meta;
   /**
-   * USD per whole `quote` at the end of the indexed block, RAY-scaled. Null for a quote with no
-   * config, no known price, or only a stale one (a pool state not confirmed by a swap).
+   * USD per whole `quote` at the end of the indexed block, RAY-scaled: the same price the
+   * indexer values swaps at, from a swap or from a pool's initial or seeded state alike. Null
+   * for a quote with no config or no known price.
    */
   quoteUsd(quote: string): Promise<bigint | null>;
   quote(address: string): QuoteAsset | undefined;
@@ -92,7 +93,7 @@ function transaction<T>(
               ? Promise.resolve(null)
               : ctx
                   .quoteUsdAt(asset, progress.cursorBlock, tx)
-                  .then((a) => (a === null || a.stale ? null : a.priceRay));
+                  .then((a) => (a === null ? null : a.priceRay));
           prices.set(address, price);
         }
         return price;

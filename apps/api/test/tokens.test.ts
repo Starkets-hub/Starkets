@@ -155,6 +155,33 @@ describe('GET /v1/tokens/:address', () => {
     expect(fetchStub.calls).toBe(1);
   });
 
+  it('prices a stock-paired token from an entry pool that has no swap since its seed', async () => {
+    const db = await freshDb();
+    // The entry pool's seeded (initial) state is its only state: no swap has moved it, so it
+    // is exact. AAPLon at $256, as above.
+    const sqrt = Q128 * 62_500n;
+    await addEntryPool(db, sqrt, true);
+    await addToken(db, { address: T1, quote: STOCK, sqrtRatio: Q128 });
+    // The indexer values the token's swaps from that same state: 1 AAPLon per meme at $256.
+    const stockUsd = fromDecimalString('256', RAY);
+    await addSwap(db, {
+      token: T1,
+      ts: NOW - HOUR,
+      priceQuoteRay: RAY,
+      priceUsdRay: mulDiv(RAY, stockUsd, RAY),
+      sqrtRatio: Q128,
+    });
+    const app = appFor(db, { hermesFetch: hermes('25000000000') });
+
+    const { body } = await get(app, `/v1/tokens/${T1}`);
+    const [stored] = await db.select({ priceUsdRay: swaps.priceUsdRay }).from(swaps);
+    expect(body.data).toMatchObject({
+      price_quote: '1',
+      price_usd: toDecimalString(stored?.priceUsdRay as bigint, RAY),
+    });
+    expect((body.data as { price_usd: string }).price_usd).toBe('256');
+  });
+
   it('keeps answering when Hermes fails, and flags a year the calendar does not cover', async () => {
     const db = await freshDb();
     await addToken(db, { address: T1, quote: STOCK });

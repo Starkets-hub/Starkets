@@ -108,13 +108,9 @@ describe('createQuoteUsdAt', () => {
     const db = await freshDb();
     const plain = loadNetwork('sepolia', {});
     const plainUsdAt = createQuoteUsdAt(plain);
-    expect(await plainUsdAt(asset(plain, 'USDC'), 1, db)).toEqual({
-      priceRay: RAY,
-      stale: false,
-    });
+    expect(await plainUsdAt(asset(plain, 'USDC'), 1, db)).toEqual({ priceRay: RAY });
     expect(await plainUsdAt(asset(plain, 'ETH'), 1, db)).toEqual({
       priceRay: fromDecimalString('1469.27', RAY),
-      stale: false,
     });
   });
 
@@ -126,29 +122,17 @@ describe('createQuoteUsdAt', () => {
     await addSwap(db, 20, 2, Q128 / 4_000_000n);
     await addSwap(db, 30, 0, Q128 / 3n);
 
-    expect(await quoteUsdAt(strk, 15, db)).toEqual({
-      priceRay: usdAt(Q128 / 1_000_000n),
-      stale: false,
-    });
+    expect(await quoteUsdAt(strk, 15, db)).toEqual({ priceRay: usdAt(Q128 / 1_000_000n) });
     // Two swaps in block 20: the later transaction's state is the block's.
-    expect(await quoteUsdAt(strk, 20, db)).toEqual({
-      priceRay: usdAt(Q128 / 2_000_000n),
-      stale: false,
-    });
-    expect(await quoteUsdAt(strk, 29, db)).toEqual({
-      priceRay: usdAt(Q128 / 2_000_000n),
-      stale: false,
-    });
+    expect(await quoteUsdAt(strk, 20, db)).toEqual({ priceRay: usdAt(Q128 / 2_000_000n) });
+    expect(await quoteUsdAt(strk, 29, db)).toEqual({ priceRay: usdAt(Q128 / 2_000_000n) });
   });
 
-  it('reports the pool state as stale while the pool has no swap yet', async () => {
+  it('prices a pool with no swap yet from its seeded state, which no swap has moved', async () => {
     const db = await freshDb();
     // Seeded from the chain at block 5, before any swap was indexed.
     await addPool(db, { sqrtRatio: Q128 / 5_000_000n, tick: -32_000_000n, updatedBlock: 5 });
-    expect(await quoteUsdAt(strk, 9, db)).toEqual({
-      priceRay: usdAt(Q128 / 5_000_000n),
-      stale: true,
-    });
+    expect(await quoteUsdAt(strk, 9, db)).toEqual({ priceRay: usdAt(Q128 / 5_000_000n) });
   });
 
   it('never reports a state set after the block', async () => {
@@ -162,11 +146,8 @@ describe('createQuoteUsdAt', () => {
       updatedBlock: 12,
     });
     await addSwap(db, 12, 0, Q128 / 7_000_000n);
-    // Before the first swap: the initial state, stale; before the initialisation: nothing.
-    expect(await quoteUsdAt(strk, 11, db)).toEqual({
-      priceRay: usdAt(Q128 / 6_000_000n),
-      stale: true,
-    });
+    // Before the first swap: the initial state; before the initialisation: nothing.
+    expect(await quoteUsdAt(strk, 11, db)).toEqual({ priceRay: usdAt(Q128 / 6_000_000n) });
     expect(await quoteUsdAt(strk, 3, db)).toBeNull();
   });
 
