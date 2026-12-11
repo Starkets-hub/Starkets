@@ -442,6 +442,9 @@
               "degraded"
             ],
             "type": "string"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamHealth"
           }
         },
         "required": [
@@ -449,7 +452,8 @@
           "head_block",
           "lag_blocks",
           "lag_seconds",
-          "status"
+          "status",
+          "stream"
         ],
         "type": "object"
       },
@@ -883,6 +887,56 @@
           "deviation_warn"
         ],
         "type": "object"
+      },
+      "StreamHealth": {
+        "description": "The live stream (`GET /v1/stream`) of the process that answered. Informational only: it never changes `status` or the HTTP code. Null when the process serves no stream.",
+        "properties": {
+          "channels": {
+            "description": "Channels with at least one subscriber.",
+            "type": "integer"
+          },
+          "connections": {
+            "description": "WebSocket connections this process serves.",
+            "type": "integer"
+          },
+          "last_notification_age_seconds": {
+            "description": "Seconds since the indexer's last block notification reached this process; null before the first. It grows while the chain is idle; when it grows while `lag_seconds` stays small, notifications are not getting through, and the listen watchdog reconnects.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_pass_ms": {
+            "description": "Milliseconds the last fan-out pass took (one read for every channel a notification touched, and the sends); null before the first.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pass_p95_ms": {
+            "description": "95th percentile of the last 256 pass durations, in milliseconds; null before the first pass.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seed_reads": {
+            "description": "Subscription reads running now, each holding one read slot.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connections",
+          "channels",
+          "seed_reads",
+          "last_notification_age_seconds",
+          "last_pass_ms",
+          "pass_p95_ms"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
       },
       "TokenDetail": {
         "allOf": [

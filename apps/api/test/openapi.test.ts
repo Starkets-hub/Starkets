@@ -119,4 +119,30 @@ describe('openapi.json', () => {
       ]),
     );
   });
+
+  it('documents the stream figures of /v1/health as informational', () => {
+    type Schema = {
+      description?: string;
+      properties: Record<string, { description?: string; $ref?: string }>;
+      required: string[];
+    };
+    const doc = JSON.parse(renderOpenApi()) as { components: { schemas: Record<string, Schema> } };
+    const { Health, StreamHealth } = doc.components.schemas;
+    expect(Health?.properties.stream?.$ref).toBe('#/components/schemas/StreamHealth');
+    expect(StreamHealth?.description).toMatch(/never changes `status` or the HTTP code/);
+    expect(StreamHealth?.required).toEqual([
+      'connections',
+      'channels',
+      'seed_reads',
+      'last_notification_age_seconds',
+      'last_pass_ms',
+      'pass_p95_ms',
+    ]);
+    for (const field of StreamHealth?.required ?? []) {
+      expect([field, StreamHealth?.properties[field]?.description]).toEqual([
+        field,
+        expect.any(String),
+      ]);
+    }
+  });
 });

@@ -29,7 +29,7 @@ export function createApp(deps: ApiDeps) {
   app.use(geoEdge(deps.geo));
 
   app.route('/', geoRoutes());
-  app.route('/', healthRoutes(ctx));
+  app.route('/', healthRoutes(ctx, live?.stream ?? null));
   app.route('/', marketsRoutes(ctx));
   app.route('/', tokensRoutes(ctx));
   app.route('/', stocksRoutes(ctx));
