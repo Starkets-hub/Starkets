@@ -182,6 +182,14 @@ export interface StreamConnection {
 }
 
 export interface StreamStats {
+  /**
+   * Whether the LISTEN on both channels is in place: false until the first listen succeeds and
+   * after `close`. The driver reopens a connection that drops, and the watchdog one that went
+   * silent; postgres.js does not say when its listen connection drops, so neither shows here.
+   */
+  listening: boolean;
+  /** Listen reconnects the watchdog made that succeeded, since the stream was created. */
+  watchdogReconnects: number;
   sockets: number;
   channels: number;
   /** Fan-out reads run so far. */
@@ -1354,6 +1362,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
 
     get stats() {
       return {
+        listening: unlisten !== null,
+        watchdogReconnects: watchdog?.reconnects ?? 0,
         sockets: connections.size,
         channels: channels.size,
         refreshes,

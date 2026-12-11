@@ -49,6 +49,15 @@ describe('GET /v1/health', () => {
     expect(body).toMatchObject({ error: { code: 'not_indexed' } });
   });
 
+  it('reports a stream that does not listen yet, or no longer, as not listening', async () => {
+    const db = await freshDb();
+    const live = await liveStream({ db });
+    await live.stream.close();
+    const { status, body } = await get(live.app, '/v1/health');
+    expect(status).toBe(200);
+    expect(body.data).toMatchObject({ stream: { listening: false, watchdog_reconnects: 0 } });
+  });
+
   it('reports the live stream: sockets, channels, reads, the last notification and passes', async () => {
     const A = meme(1);
     const db = await freshDb();
@@ -60,6 +69,8 @@ describe('GET /v1/health', () => {
     expect(await health()).toMatchObject({
       status: 'ok',
       stream: {
+        listening: true,
+        watchdog_reconnects: 0,
         connections: 0,
         channels: 0,
         seed_reads: 0,
@@ -84,6 +95,8 @@ describe('GET /v1/health', () => {
       status: 'degraded',
       lag_seconds: 47,
       stream: {
+        listening: true,
+        watchdog_reconnects: 0,
         connections: 1,
         channels: 2,
         seed_reads: 0,

@@ -136,6 +136,8 @@ describe('openapi.json', () => {
     expect(Health?.properties.stream?.$ref).toBe('#/components/schemas/StreamHealth');
     expect(StreamHealth?.description).toMatch(/never changes `status` or the HTTP code/);
     expect(StreamHealth?.required).toEqual([
+      'listening',
+      'watchdog_reconnects',
       'connections',
       'channels',
       'seed_reads',

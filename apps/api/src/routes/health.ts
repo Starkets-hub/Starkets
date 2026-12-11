@@ -20,6 +20,13 @@ const count = (description: string) => z.number().int().openapi({ description })
 
 const StreamHealth = z
   .object({
+    listening: z.boolean().openapi({
+      description:
+        "Whether the stream's LISTEN for the indexer's notifications is in place. false until the first listen succeeds (the API retries it every 5 s while the database refuses it) and once the stream has stopped at shutdown; while false no push is sent.",
+    }),
+    watchdog_reconnects: count(
+      'Listen reconnects the listen watchdog made since the process started: each one followed blocks the indexer committed with no notification reaching this process. A count that keeps rising means notifications do not get through; see `DATABASE_LISTEN_URL`.',
+    ),
     connections: count('WebSocket connections this process serves.'),
     channels: count('Channels with at least one subscriber.'),
     seed_reads: count('Subscription reads running now, each holding one read slot.'),
@@ -70,6 +77,8 @@ function streamHealth(stream: Stream, nowMs: number): z.infer<typeof StreamHealt
   const stats = stream.stats;
   const ms = (value: number | null) => (value === null ? null : Math.round(value));
   return {
+    listening: stats.listening,
+    watchdog_reconnects: stats.watchdogReconnects,
     connections: stats.sockets,
     channels: stats.channels,
     seed_reads: stats.seedReads,

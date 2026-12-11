@@ -1326,9 +1326,12 @@ describe('listen watchdog', () => {
     const missed = await addSwap(live.db, { token: A, ts: NOW - 7, block: 1002 });
     await setIndexed(live.db, { cursorBlock: 1002, headBlock: 1002, updatedAt: NOW - 5 });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(live.stream.stats.watchdogReconnects).toBe(0);
     await clockUntil(timers, () => expect(live.notifier.reconnects).toBe(1));
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/block 1002.*no notification.*60 s/));
     warn.mockRestore();
+    await vi.waitFor(() => expect(live.stream.stats.watchdogReconnects).toBe(1));
+    expect(live.stream.stats.listening).toBe(true);
     expect(await c.push(tradesOf(A))).toEqual({ channel: tradesOf(A), op: 'resync' });
     expect(await c.push('markets')).toEqual({ channel: 'markets', op: 'resync' });
     await settle(live, c);
@@ -1373,10 +1376,13 @@ describe('listen watchdog', () => {
     const db = await seeded();
     const { stream, timers } = await directStream(db, { listenWatchdogMs: 60_000 }, false);
     expect(timers.active).toBe(0);
+    expect(stream.stats).toMatchObject({ listening: false, watchdogReconnects: 0 });
     await stream.start();
     expect(timers.active).toBe(1);
+    expect(stream.stats.listening).toBe(true);
     await stream.close();
     expect(timers.active).toBe(0);
+    expect(stream.stats.listening).toBe(false);
   });
 
   it('is on by default, with the documented quiet time', async () => {

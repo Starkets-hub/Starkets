@@ -913,6 +913,10 @@
               "null"
             ]
           },
+          "listening": {
+            "description": "Whether the stream's LISTEN for the indexer's notifications is in place. false until the first listen succeeds (the API retries it every 5 s while the database refuses it) and once the stream has stopped at shutdown; while false no push is sent.",
+            "type": "boolean"
+          },
           "pass_p95_ms": {
             "description": "95th percentile of the last 256 pass durations, in milliseconds; null before the first pass.",
             "type": [
@@ -923,9 +927,15 @@
           "seed_reads": {
             "description": "Subscription reads running now, each holding one read slot.",
             "type": "integer"
+          },
+          "watchdog_reconnects": {
+            "description": "Listen reconnects the listen watchdog made since the process started: each one followed blocks the indexer committed with no notification reaching this process. A count that keeps rising means notifications do not get through; see `DATABASE_LISTEN_URL`.",
+            "type": "integer"
           }
         },
         "required": [
+          "listening",
+          "watchdog_reconnects",
           "connections",
           "channels",
           "seed_reads",
