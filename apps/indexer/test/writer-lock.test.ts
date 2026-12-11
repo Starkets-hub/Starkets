@@ -1,9 +1,10 @@
 import { type ClosableDb, createTestDb, type Db, queryRows } from '@starkets/db';
 import { sql } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireWriterLock,
   holdsWriterLock,
+  WRITER_LOCK_CHECK_TIMEOUT_MS,
   WRITER_LOCK_KEY,
   type WriterLock,
   WriterLockHeldError,
@@ -99,6 +100,45 @@ describe('the writer lock', () => {
     locks.push(lock);
     fail = true;
     expect(await lock.lost).toBe('the lock connection failed: socket hang up');
+  });
+
+  it('reports the lock lost when a check never answers, at the check deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      // Takes the lock, then goes silent: a half-open connection.
+      const silent = {
+        execute: () => {
+          calls += 1;
+          return calls === 1 ? Promise.resolve([{ ok: true }]) : new Promise(() => {});
+        },
+      } as unknown as Db;
+      const timerSleep = (ms: number, signal: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, ms);
+          signal.addEventListener('abort', () => {
+            clearTimeout(t);
+            reject(signal.reason);
+          });
+        });
+      const lock = await acquireWriterLock(
+        { db: silent, closed: never },
+        { checkMs: 1000, sleep: timerSleep },
+      );
+      locks.push(lock);
+      let reason: string | null = null;
+      void lock.lost.then((r) => {
+        reason = r;
+      });
+      await vi.advanceTimersByTimeAsync(1000 + WRITER_LOCK_CHECK_TIMEOUT_MS - 1);
+      expect(calls).toBe(2);
+      expect(reason).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reason).toBe('the lock connection failed: the lock check got no answer within 10 s');
+      expect(WRITER_LOCK_CHECK_TIMEOUT_MS).toBe(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stays quiet after stop', async () => {

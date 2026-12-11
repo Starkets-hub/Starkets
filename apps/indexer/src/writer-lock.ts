@@ -8,7 +8,8 @@
  *
  * Losing that connection loses the lock: another indexer could take it at once. The holder
  * therefore watches the session (its `closed` signal, and a check every `WRITER_LOCK_CHECK_MS`
- * that this very session still holds the lock) and must stop indexing as soon as `lost` settles.
+ * that this very session still holds the lock, answered within `WRITER_LOCK_CHECK_TIMEOUT_MS`)
+ * and must stop indexing as soon as `lost` settles.
  *
  * The Points ledger has a lock of its own, transaction-scoped (`points.ts`); this one does not
  * replace it.
@@ -26,6 +27,15 @@ export const WRITER_LOCK_KEY = 0x73746b696e646578n;
 
 /** How often the holder checks that its session still holds the lock. */
 export const WRITER_LOCK_CHECK_MS = 5_000;
+
+/**
+ * How long one check may go unanswered before the lock counts as lost. A connection that went
+ * silent (a failover, or a NAT that dropped it without a reset) never answers, and TCP would
+ * take many minutes to say so, while a rival could take the lock at once. The lock connection
+ * also has a driver-side statement timeout (`INDEXER_LOCK_TIMEOUT_SECONDS`); this deadline holds
+ * whatever the driver does.
+ */
+export const WRITER_LOCK_CHECK_TIMEOUT_MS = 10_000;
 
 /** Postgres stores an int8 advisory key as two oids: the high and the low 32 bits. */
 const KEY_HIGH = WRITER_LOCK_KEY >> 32n;
@@ -57,6 +67,7 @@ export interface WriterLock {
 
 export interface WriterLockOptions {
   checkMs?: number;
+  checkTimeoutMs?: number;
   /** Must reject when `signal` aborts. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -88,6 +99,26 @@ export async function holdsWriterLock(db: Db): Promise<boolean> {
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   delay(ms, undefined, { signal });
 
+/** `promise`, or a rejection once `ms` pass without it settling. */
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`the lock check got no answer within ${Math.round(ms / 1000)} s`)),
+      ms,
+    );
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
@@ -99,6 +130,7 @@ export async function acquireWriterLock(
   options: WriterLockOptions = {},
 ): Promise<WriterLock> {
   const checkMs = options.checkMs ?? WRITER_LOCK_CHECK_MS;
+  const checkTimeoutMs = options.checkTimeoutMs ?? WRITER_LOCK_CHECK_TIMEOUT_MS;
   const sleep = options.sleep ?? defaultSleep;
   if (!(await tryWriterLock(session.db))) throw new WriterLockHeldError();
   const watching = new AbortController();
@@ -117,7 +149,7 @@ export async function acquireWriterLock(
         if (signal.aborted) return;
         let held: boolean;
         try {
-          held = await holdsWriterLock(session.db);
+          held = await withDeadline(holdsWriterLock(session.db), checkTimeoutMs);
         } catch (err) {
           if (!signal.aborted) resolve(`the lock connection failed: ${reasonOf(err)}`);
           return;
