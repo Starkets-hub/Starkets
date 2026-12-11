@@ -108,6 +108,8 @@ describe.skipIf(!ENABLED)('real PostgreSQL (E2E_POSTGRES=1)', () => {
   } | null = null;
   let client: Client;
   const warnings: string[] = [];
+  /** Channels whose listen the driver re-established since the last `clear`. */
+  const relistened = new Set<string>();
 
   /** The stream, which the app always has here. */
   const stream = () => {
@@ -275,6 +277,17 @@ describe.skipIf(!ENABLED)('real PostgreSQL (E2E_POSTGRES=1)', () => {
     listenUrl.port = String(proxyPort);
     const db = createDb(url, { connectTimeoutSeconds: 5 });
     const notifier = createNotifier(listenUrl.toString(), { connectTimeoutSeconds: 5 });
+    // Records which channels reported a relisten: the driver retries each channel on its own
+    // jittered backoff, so the two can come back seconds apart, each with its resync.
+    const watched: ClosableNotifier = {
+      listen: (channel, onPayload, onReconnect) =>
+        notifier.listen(channel, onPayload, () => {
+          relistened.add(channel);
+          onReconnect();
+        }),
+      reconnect: () => notifier.reconnect(),
+      close: () => notifier.close(),
+    };
     const app = createApp({
       db,
       network: loadNetwork('sepolia', {}),
@@ -283,7 +296,7 @@ describe.skipIf(!ENABLED)('real PostgreSQL (E2E_POSTGRES=1)', () => {
       },
       ipfsGateway: 'https://ipfs.io/ipfs/',
       geo: parseGeoPolicy({ TRUST_CF_HEADER: 'true' }),
-      stream: { notifier, listenWatchdogMs: WATCHDOG_MS },
+      stream: { notifier: watched, listenWatchdogMs: WATCHDOG_MS },
     });
     const live = app.stream;
     if (live === null) throw new Error('no stream');
@@ -369,6 +382,7 @@ describe.skipIf(!ENABLED)('real PostgreSQL (E2E_POSTGRES=1)', () => {
     const watchdogBefore = stream().stats.watchdogReconnects;
 
     // The listen connection is cut, and cannot come back while two blocks commit.
+    relistened.clear();
     (proxy as TcpProxy).refusing = true;
     await terminate(await listenBackend());
     addAt(chain, SMOKE_BLOCKS.sell, fixtureTx('sell'));
@@ -379,6 +393,7 @@ describe.skipIf(!ENABLED)('real PostgreSQL (E2E_POSTGRES=1)', () => {
 
     // The driver listens again: the notifications in between were lost, so everyone resyncs.
     expect(await client.push(TRADES, 30_000)).toEqual({ channel: TRADES, op: 'resync' });
+    await vi.waitFor(() => expect(relistened.size).toBe(2), { timeout: 30_000, interval: 50 });
     await drain();
     // Nothing more comes on its own: the next resync can only be the rollback's.
     await new Promise((resolve) => setTimeout(resolve, 2_000));
