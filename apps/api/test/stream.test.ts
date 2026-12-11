@@ -1190,6 +1190,41 @@ describe('listen watchdog', () => {
   });
 });
 
+describe('stats', () => {
+  it('reports the last pass duration and the p95 of recent passes, null before any', async () => {
+    const db = await seeded();
+    const g = gated(db);
+    const { stream, timers } = await directStream(g.db);
+    expect(stream.stats).toMatchObject({ lastPassMs: null, passP95Ms: null });
+    const socket = stub(0);
+    stream
+      .connect(socket, OPEN_TIER)
+      .receive(JSON.stringify({ op: 'subscribe', channel: tradesOf(A) }));
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+    await stream.idle();
+    // A subscription read is no pass.
+    expect(stream.stats).toMatchObject({ lastPassMs: null, passP95Ms: null });
+
+    for (const [block, ms] of [
+      [1001, 120],
+      [1002, 30],
+      [1003, 45],
+    ] as const) {
+      await setIndexed(db, { cursorBlock: block, headBlock: block, updatedAt: NOW - 5 });
+      // The pass's read is held once it committed, while the clock runs on by `ms`.
+      const hold = g.hold();
+      await notifyRaw(db, block, [A]);
+      await hold.reached;
+      timers.advance(ms);
+      hold.release();
+      await vi.waitFor(() => expect(stream.stats.lastPassMs).toBe(ms));
+      await stream.idle();
+    }
+    expect(stream.stats.passP95Ms).toBe(120);
+    await stream.close();
+  });
+});
+
 describe('notifications during a first subscription read', () => {
   const channel = tradesOf(A);
 

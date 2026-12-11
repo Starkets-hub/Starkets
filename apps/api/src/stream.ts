@@ -57,6 +57,7 @@ import { ApiError, type ErrorCode, errorBody, stocksUnavailable, toApiError } fr
 import { type GeoTier, geoOf } from './geo.ts';
 import { createListenWatchdog } from './listen-watchdog.ts';
 import { isStockPaired, type ReadScope, read } from './read.ts';
+import { RollingWindow } from './rolling-window.ts';
 import { router } from './router.ts';
 import { addressParam, enumSchema, errorResponse, internalErrorResponse } from './schemas.ts';
 import { type Candle, candleItem } from './views/candle.ts';
@@ -103,6 +104,8 @@ export const MAX_CHANNEL_FAILURES = 3;
 const SHARED_FAILURES: ReadonlySet<ErrorCode> = new Set(['database_unavailable', 'query_timeout']);
 /** At most one failure report per this long; the ones in between are counted in the next. */
 const FAILURE_LOG_MS = 60_000;
+/** Passes the duration percentile covers: the most recent ones. */
+export const PASS_WINDOW = 256;
 
 const CLOSE_GOING_AWAY = 1001;
 const CLOSE_TRY_AGAIN_LATER = 1013;
@@ -176,6 +179,13 @@ export interface StreamStats {
   heardAt: number | null;
   /** Subscription reads holding a slot. */
   seedReads: number;
+  /**
+   * How long the last pass took (its read and the sends, retries of a failed read included), in
+   * milliseconds on the stream's clock; null before the first.
+   */
+  lastPassMs: number | null;
+  /** The 95th percentile of the last `PASS_WINDOW` pass durations; null before the first. */
+  passP95Ms: number | null;
 }
 
 export interface Stream {
@@ -519,6 +529,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   let unreported = 0;
   let closed = false;
   let refreshes = 0;
+  const passTimes = new RollingWindow(PASS_WINDOW);
 
   // -- sending ----------------------------------------------------------------------------
 
@@ -930,7 +941,9 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
       try {
         while (batch.size > 0 && !closed) {
           for (const name of batch.keys()) marks.delete(name);
+          const started = timers.now();
           await pass(batch);
+          passTimes.add(timers.now() - started);
           batch = runnable();
         }
       } finally {
@@ -1268,6 +1281,8 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
         heard,
         heardAt,
         seedReads: seedsRunning,
+        lastPassMs: passTimes.last,
+        passP95Ms: passTimes.percentile(95),
       };
     },
   };
