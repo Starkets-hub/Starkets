@@ -23,6 +23,7 @@ import {
   type ModerationStatus,
   moderation,
   moderationPayload,
+  reasonOf,
   tokens,
 } from '@starkets/db';
 import { eq, sql } from 'drizzle-orm';
@@ -176,7 +177,7 @@ export async function runModerationCli(argv: readonly string[], io: ModerationIo
     });
     return 0;
   } catch (err) {
-    io.err(`moderation failed: ${err instanceof Error ? err.message : String(err)}`);
+    io.err(`moderation failed: ${reasonOf(err)}`);
     return 1;
   }
 }

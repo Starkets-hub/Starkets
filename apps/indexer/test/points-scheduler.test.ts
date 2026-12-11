@@ -58,6 +58,24 @@ describe('runPointsScheduler', () => {
     ]);
   });
 
+  it('masks a URL with a password in the error it logs', async () => {
+    const controller = new AbortController();
+    const errors: string[] = [];
+    await runPointsScheduler({
+      run: async () => {
+        throw new Error('connect to postgres://indexer:hunter2)"x@db.test/starkets failed');
+      },
+      intervalMs: 1000,
+      signal: controller.signal,
+      sleep: async () => controller.abort(),
+      log: () => {},
+      error: (line) => errors.push(line),
+    });
+    expect(errors).toEqual([
+      'Points epochs failed (connect to postgres://db.test/*** failed); retrying in 1 s.',
+    ]);
+  });
+
   it('lets a run in flight finish when the signal aborts, and starts no other', async () => {
     const controller = new AbortController();
     let release: () => void = () => {};

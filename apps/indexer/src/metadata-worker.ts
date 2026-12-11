@@ -24,6 +24,7 @@ import {
   type DbTx,
   MODERATION_CHANNEL,
   moderationPayload,
+  reasonOf,
   type TokenMetadata,
   tokens,
 } from '@starkets/db';
@@ -100,7 +101,9 @@ export function createMetadataWorker(options: MetadataWorkerOptions): MetadataWo
   const batchSize = options.batchSize ?? 20;
   const concurrency = options.concurrency ?? 4;
   const pollIntervalMs = options.pollIntervalMs ?? 5_000;
-  const onError = options.onError ?? ((err: unknown) => console.error('metadata pass failed', err));
+  const onError =
+    options.onError ??
+    ((err: unknown) => console.error(`Metadata pass failed (${reasonOf(err)}); trying again.`));
   const fetchOptions = {
     fetchPinned,
     resolveHost,

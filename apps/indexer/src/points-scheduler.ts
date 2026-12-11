@@ -6,6 +6,7 @@
  * writes exactly what the failed one would have. A failure never stops the indexer.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { reasonOf } from '@starkets/db';
 
 export interface PointsSchedulerOptions {
   /** One run; resolves to the number of epochs written. */
@@ -35,8 +36,9 @@ export async function runPointsScheduler(options: PointsSchedulerOptions): Promi
       const written = await run();
       if (written > 0) log(`Points: wrote ${written} epochs.`);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      error(`Points epochs failed (${reason}); retrying in ${Math.round(intervalMs / 1000)} s.`);
+      error(
+        `Points epochs failed (${reasonOf(err)}); retrying in ${Math.round(intervalMs / 1000)} s.`,
+      );
     }
     if (signal.aborted) return;
     try {

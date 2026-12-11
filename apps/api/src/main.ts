@@ -74,7 +74,9 @@ async function shutdown() {
   stopping = true;
   clearTimeout(retry);
   // Sockets close with 1001 first, then the stream stops listening.
-  await stream.close().catch((err: unknown) => console.error(err));
+  await stream
+    .close()
+    .catch((err: unknown) => console.error(`Closing the live stream failed (${reasonOf(err)}).`));
   server.close(() => {
     Promise.allSettled([db.close(), notifier.close()]).finally(() => process.exit(0));
   });

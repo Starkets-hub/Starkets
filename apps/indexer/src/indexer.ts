@@ -186,7 +186,7 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
         // The first retry and every tenth after it: an outage is visible without flooding.
         if (attempt === 1 || attempt % 10 === 0) {
           log.warn(
-            `RPC ${method} failed (${reason}); retry ${attempt} in ${Math.round(delayMs / 1000)} s.`,
+            `RPC ${method} failed (${reasonOf(reason)}); retry ${attempt} in ${Math.round(delayMs / 1000)} s.`,
           );
         }
       },

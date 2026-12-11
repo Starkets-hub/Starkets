@@ -8,7 +8,7 @@
  * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 on a failure, a lost writer lock, a
  * second signal or an unhandled rejection or exception, 2 on invalid configuration.
  */
-import { createDb, createSessionDb } from '@starkets/db';
+import { createDb, createSessionDb, reasonOf } from '@starkets/db';
 import { type IndexerConfig, parseIndexerConfig } from './config.ts';
 import { dnsResolveHost } from './dns-resolve.ts';
 import { installCrashHandlers, runIndexer } from './indexer.ts';
@@ -26,7 +26,7 @@ try {
   config = parseIndexerConfig(process.env);
 } catch (err) {
   // The message names the variable and never repeats a URL beyond its scheme and host.
-  console.error(err instanceof Error ? err.message : String(err));
+  console.error(reasonOf(err));
   process.exit(2);
 }
 
