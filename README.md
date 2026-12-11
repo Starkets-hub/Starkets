@@ -82,11 +82,11 @@ Size Postgres `max_connections` for: the indexer's pool (10) plus its lock conne
 
 ### Indexer exit codes and restarts
 
-| Code | Meaning                                                                                                                                              | Action                                                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Clean stop after SIGINT or SIGTERM (it finishes the open range first).                                                                               | None.                                                                                                                               |
-| 1    | A failure: an RPC or database error, a lost writer lock, a cursor conflict with another writer, a refused lock, a second signal, an unhandled error. | Restart it (a supervisor with backoff); it resumes from the committed cursor and never skips a block. Read the last log line first. |
-| 2    | Invalid configuration.                                                                                                                               | Fix the variable named in the message.                                                                                              |
+| Code | Meaning                                                                                                                                                                                                  | Action                                                                                                                              |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Clean stop after SIGINT or SIGTERM (it finishes the open range first).                                                                                                                                   | None.                                                                                                                               |
+| 1    | A failure: an RPC or database error, a lost writer lock, a cursor conflict with another writer, a refused lock, a second signal, an unhandled error. A failure while stopping on a signal still exits 1. | Restart it (a supervisor with backoff); it resumes from the committed cursor and never skips a block. Read the last log line first. |
+| 2    | Invalid configuration.                                                                                                                                                                                   | Fix the variable named in the message.                                                                                              |
 
 ### Single writer
 

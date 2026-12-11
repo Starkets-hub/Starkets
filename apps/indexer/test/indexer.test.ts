@@ -25,6 +25,7 @@ import {
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type IndexerConfig, parseIndexerConfig } from '../src/config.ts';
+import { CursorConflictError } from '../src/cursor.ts';
 import {
   type IndexerDeps,
   type IndexerLog,
@@ -364,6 +365,65 @@ describe('runIndexer', () => {
     };
     expect(await h.run).toBe(0);
     expect(cursorAtClose).toBe(h.chain.head);
+  });
+
+  it('exits 1 when a range fails with a cursor conflict as SIGTERM arrives', async () => {
+    let emit: () => void = () => {};
+    let once = false;
+    const network = resolveNetwork(sepolia, {});
+    const h = await start({
+      network,
+      onTransaction: () => {
+        if (once) return;
+        once = true;
+        // The signal lands while the range is in flight, and the range then fails on its own.
+        emit();
+        throw new CursorConflictError(network, {
+          block: network.deploymentBlock - 1,
+          hash: null,
+          stored: false,
+        });
+      },
+    });
+    emit = () => h.signals.emit('SIGTERM');
+    expect(await h.run).toBe(1);
+    expect(h.lines).toContain(
+      `error: Indexing stopped on an error (Another writer advanced the sepolia indexer cursor from block ${network.deploymentBlock - 1}; this indexer stops.); exiting.`,
+    );
+    expect(h.lines).not.toContain('Indexer stopped.');
+  });
+
+  it('exits 1 when a range fails on its own as SIGTERM arrives', async () => {
+    let emit: () => void = () => {};
+    let once = false;
+    const h = await start({
+      onTransaction: () => {
+        if (once) return;
+        once = true;
+        emit();
+        throw new Error('disk full');
+      },
+    });
+    emit = () => h.signals.emit('SIGTERM');
+    expect(await h.run).toBe(1);
+    expect(h.lines).toContain('error: Indexing stopped on an error (disk full); exiting.');
+  });
+
+  it('exits 0 when SIGTERM cuts short an RPC read, which rejects with the abort', async () => {
+    let held = false;
+    const h = await start({
+      network: pooled,
+      hold: {
+        selector: selectorOf('get_pool_price'),
+        onHeld: () => {
+          held = true;
+        },
+      },
+    });
+    await vi.waitFor(() => expect(held).toBe(true));
+    h.signals.emit('SIGTERM');
+    expect(await h.run).toBe(0);
+    expect(h.lines.at(-1)).toBe('Indexer stopped.');
   });
 
   it('exits at once with code 1 on a second signal', async () => {

@@ -21,7 +21,12 @@ import {
 } from '@starkets/chain';
 import { blocks, type Db, type DbTx, indexerState, tokens } from '@starkets/db';
 import { lt, sql } from 'drizzle-orm';
-import { claimCursor, type IndexedCursor, readIndexedCursor } from './cursor.ts';
+import {
+  CursorConflictError,
+  claimCursor,
+  type IndexedCursor,
+  readIndexedCursor,
+} from './cursor.ts';
 import { Lru } from './lru.ts';
 import { deleteAbove, findFork, REORG_WINDOW } from './reorg.ts';
 import {
@@ -153,7 +158,9 @@ export interface RunPollerOptions extends PollerOptions {
   /**
    * Stops the loop. Pass the same signal to `createRpc`, so an abort also cuts short an
    * in-flight request or retry backoff inside a step; the step then rejects with the abort
-   * reason, its transaction never opens or rolls back, and `runPoller` resolves.
+   * reason, its transaction never opens or rolls back, and `runPoller` resolves. A step that
+   * fails for any other reason rejects `runPoller`, even when the signal aborted meanwhile
+   * (see `isAbortOf`).
    */
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -518,6 +525,18 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
  * Any other failure (a JSON-RPC error, a decode error, a reorg deeper than the window) is
  * thrown: the process should exit and restart from the committed cursor.
  */
+/**
+ * Whether `err` is only how an abort of `signal` surfaced: the abort reason itself (what
+ * `signal.throwIfAborted()` throws), an `AbortError`, or an error whose cause is the reason.
+ * Decided from the error, not from the signal alone: a range that fails on its own while a
+ * shutdown signal arrives is still a failure, and a `CursorConflictError` always is.
+ */
+export function isAbortOf(err: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal === undefined || !signal.aborted || err instanceof CursorConflictError) return false;
+  if (err === signal.reason) return true;
+  return err instanceof Error && (err.name === 'AbortError' || err.cause === signal.reason);
+}
+
 export async function runPoller(opts: RunPollerOptions): Promise<void> {
   const { pollMs = 1000, signal, sleep = defaultSleep, onStep } = opts;
   const poller = createPoller(opts);
@@ -528,7 +547,7 @@ export async function runPoller(opts: RunPollerOptions): Promise<void> {
     try {
       r = await poller.step();
     } catch (e) {
-      if (aborted()) return;
+      if (isAbortOf(e, signal)) return;
       throw e;
     }
     onStep?.(r);
@@ -536,7 +555,7 @@ export async function runPoller(opts: RunPollerOptions): Promise<void> {
     try {
       await sleep(pollMs, signal);
     } catch (e) {
-      if (aborted()) return;
+      if (isAbortOf(e, signal)) return;
       throw e;
     }
   }

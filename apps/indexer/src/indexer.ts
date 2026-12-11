@@ -18,8 +18,8 @@
  * stopped, the database is closed, then the lock session, and the exit code is 0. A second
  * signal exits at once with code 1: Postgres rolls back whatever transaction was open.
  *
- * A fatal poller error, a startup failure or the loss of the writer lock stops everything the
- * same way, with exit code 1; the process should be restarted from the committed cursor. The
+ * A fatal poller error (even one that coincides with a signal), a startup failure or the loss
+ * of the writer lock stops everything the same way, with exit code 1; the process should be restarted from the committed cursor. The
  * lock is watched from the moment it is taken until every task has stopped: a loss during
  * startup aborts the seeding reads at once, and a loss while stopping still exits 1.
  */
@@ -34,7 +34,7 @@ import { createImpersonationCheck } from './impersonation.ts';
 import { createMetadataWorker } from './metadata-worker.ts';
 import { runPointsEpochs } from './points.ts';
 import { runPointsScheduler } from './points-scheduler.ts';
-import { runPoller } from './poller.ts';
+import { isAbortOf, runPoller } from './poller.ts';
 import { PoolPriceBook } from './pool-price-book.ts';
 import { createQuoteUsd } from './prices.ts';
 import { seedPricingPools } from './reference-pools.ts';
@@ -250,8 +250,9 @@ export async function runIndexer(deps: IndexerDeps): Promise<number> {
   try {
     await run();
   } catch (err) {
-    // An abort cuts short a startup read; a lost lock is reported below. Anything else fails.
-    if (!signal.aborted) {
+    // An abort cuts short a startup read or a range's RPC reads; a lost lock is reported below.
+    // Any other error fails, even one that coincides with a shutdown signal.
+    if (!isAbortOf(err, signal)) {
       log.error(`Indexing stopped on an error (${reasonOf(err)}); exiting.`);
       failed = true;
     }
