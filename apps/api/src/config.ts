@@ -1,7 +1,8 @@
 /**
- * The API's environment: where the database is and how long to wait for it, which network it
- * serves, the port, the IPFS gateway image links are rewritten onto and the geoblocking policy.
- * Invalid values fail at startup, never on a request.
+ * The API's environment: where the database is and how long to wait for it, where the live
+ * stream listens for the indexer, which network it serves, the port, the IPFS gateway image
+ * links are rewritten onto and the geoblocking policy. Invalid values fail at startup, never on
+ * a request; a URL in an error shows only its scheme and host (`maskUrl`).
  */
 import type { NetworkName } from '@starkets/chain';
 
@@ -9,13 +10,19 @@ type Env = Record<string, string | undefined>;
 
 export interface ApiConfig {
   databaseUrl: string;
+  /**
+   * Where the live stream listens for the indexer's notifications: `DATABASE_LISTEN_URL`, or
+   * `DATABASE_URL` when unset. LISTEN needs a session of its own, so this must reach Postgres
+   * directly or through a session-mode pool, never a transaction-mode PgBouncer.
+   */
+  listenUrl: string;
   network: NetworkName;
   port: number;
   ipfsGateway: string;
   /** How long opening a database connection may take before a request answers 503. */
   connectTimeoutSeconds: number;
-  /** Limits of the live stream. */
-  stream: { maxConnections: number; seedConcurrency: number };
+  /** Limits of the live stream, and how long its listen may stay silent while blocks commit. */
+  stream: { maxConnections: number; seedConcurrency: number; listenWatchdogSeconds: number };
   geo: GeoPolicy;
 }
 
@@ -139,15 +146,53 @@ const MAX_STREAM_MAX_CONNECTIONS = 1_000_000;
 /** Stream subscription reads run at once: the rest of the query pool (10) stays for REST. */
 export const DEFAULT_STREAM_SEED_CONCURRENCY = 4;
 const MAX_STREAM_SEED_CONCURRENCY = 64;
+/**
+ * Seconds the indexer's cursor may stand above the last notification's block before the stream
+ * takes its listen connection for dead and opens a new one.
+ */
+export const DEFAULT_LISTEN_WATCHDOG_SECONDS = 60;
+const MIN_LISTEN_WATCHDOG_SECONDS = 10;
+const MAX_LISTEN_WATCHDOG_SECONDS = 3600;
 
-/** A whole number from 1 to `max` in `key`, or `fallback` when unset; anything else throws. */
-function wholeNumber(env: Env, key: string, fallback: number, max: number): number {
+/** A whole number from `min` to `max` in `key`, or `fallback` when unset; anything else throws. */
+function wholeNumber(env: Env, key: string, fallback: number, max: number, min = 1): number {
   const text = value(env, key) ?? String(fallback);
   const n = Number(text);
-  if (!/^\d{1,7}$/.test(text) || n < 1 || n > max) {
-    throw new Error(`${key} must be a whole number from 1 to ${max}; got ${JSON.stringify(text)}.`);
+  if (!/^\d{1,7}$/.test(text) || n < min || n > max) {
+    throw new Error(
+      `${key} must be a whole number from ${min} to ${max}; got ${JSON.stringify(text)}.`,
+    );
   }
   return n;
+}
+
+/**
+ * `raw` reduced to its scheme and host, with `***` for anything after them (credentials, path,
+ * query), so an error can name a URL without its password. Not a URL: never echoed.
+ */
+export function maskUrl(raw: string): string {
+  if (!URL.canParse(raw)) return '(not a URL)';
+  const url = new URL(raw);
+  const hidden =
+    url.username !== '' ||
+    url.password !== '' ||
+    (url.pathname !== '/' && url.pathname !== '') ||
+    url.search !== '' ||
+    url.hash !== '';
+  return `${url.protocol}//${url.host}/${hidden ? '***' : ''}`;
+}
+
+/** `DATABASE_LISTEN_URL`, checked, or `fallback` when unset. */
+function listenUrl(env: Env, fallback: string): string {
+  const url = value(env, 'DATABASE_LISTEN_URL');
+  if (url === undefined) return fallback;
+  const protocol = URL.canParse(url) ? new URL(url).protocol : '';
+  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+    throw new Error(
+      `DATABASE_LISTEN_URL must be a postgres:// or postgresql:// URL; got ${maskUrl(url)}.`,
+    );
+  }
+  return url;
 }
 
 const value = (env: Env, key: string): string | undefined => {
@@ -196,6 +241,7 @@ export function parseApiConfig(env: Env): ApiConfig {
   }
   return {
     databaseUrl,
+    listenUrl: listenUrl(env, databaseUrl),
     network,
     port,
     ipfsGateway,
@@ -212,6 +258,13 @@ export function parseApiConfig(env: Env): ApiConfig {
         'STREAM_SEED_CONCURRENCY',
         DEFAULT_STREAM_SEED_CONCURRENCY,
         MAX_STREAM_SEED_CONCURRENCY,
+      ),
+      listenWatchdogSeconds: wholeNumber(
+        env,
+        'STREAM_LISTEN_WATCHDOG_SECONDS',
+        DEFAULT_LISTEN_WATCHDOG_SECONDS,
+        MAX_LISTEN_WATCHDOG_SECONDS,
+        MIN_LISTEN_WATCHDOG_SECONDS,
       ),
     },
     geo: parseGeoPolicy(env),

@@ -4,6 +4,7 @@ import {
   DEFAULT_GEO_SITE_BLOCKED,
   DEFAULT_GEO_STOCKS_BLOCKED,
   DEFAULT_IPFS_GATEWAY,
+  DEFAULT_LISTEN_WATCHDOG_SECONDS,
   DEFAULT_PORT,
   DEFAULT_STREAM_MAX_CONNECTIONS,
   DEFAULT_STREAM_SEED_CONCURRENCY,
@@ -19,6 +20,7 @@ describe('parseApiConfig', () => {
   it('needs only DATABASE_URL, defaulting the network, port and gateway', () => {
     expect(parseApiConfig({ DATABASE_URL: DB })).toEqual({
       databaseUrl: DB,
+      listenUrl: DB,
       network: 'sepolia',
       port: DEFAULT_PORT,
       ipfsGateway: DEFAULT_IPFS_GATEWAY,
@@ -26,6 +28,7 @@ describe('parseApiConfig', () => {
       stream: {
         maxConnections: DEFAULT_STREAM_MAX_CONNECTIONS,
         seedConcurrency: DEFAULT_STREAM_SEED_CONCURRENCY,
+        listenWatchdogSeconds: DEFAULT_LISTEN_WATCHDOG_SECONDS,
       },
       geo: {
         trustCfHeader: false,
@@ -42,16 +45,55 @@ describe('parseApiConfig', () => {
         DATABASE_CONNECT_TIMEOUT_SECONDS: '2',
         STREAM_MAX_CONNECTIONS: '500',
         STREAM_SEED_CONCURRENCY: '2',
+        STREAM_LISTEN_WATCHDOG_SECONDS: '10',
       }),
     ).toMatchObject({
       network: 'mainnet',
       port: 8080,
       ipfsGateway: 'https://gw.example/ipfs/',
       connectTimeoutSeconds: 2,
-      stream: { maxConnections: 500, seedConcurrency: 2 },
+      stream: { maxConnections: 500, seedConcurrency: 2, listenWatchdogSeconds: 10 },
     });
     expect(DEFAULT_STREAM_MAX_CONNECTIONS).toBe(10_000);
     expect(DEFAULT_STREAM_SEED_CONCURRENCY).toBe(4);
+    expect(DEFAULT_LISTEN_WATCHDOG_SECONDS).toBe(60);
+  });
+
+  it('listens on DATABASE_LISTEN_URL when set, else on DATABASE_URL', () => {
+    const direct = 'postgresql://starkets:starkets@db.internal:5432/starkets';
+    expect(parseApiConfig({ DATABASE_URL: DB, DATABASE_LISTEN_URL: direct })).toMatchObject({
+      databaseUrl: DB,
+      listenUrl: direct,
+    });
+    expect(parseApiConfig({ DATABASE_URL: DB, DATABASE_LISTEN_URL: '' }).listenUrl).toBe(DB);
+  });
+
+  it('refuses a DATABASE_LISTEN_URL that is not a postgres URL, never echoing its secrets', () => {
+    const cases: [string, string][] = [
+      ['mysql://starkets:hunter2@db.internal/starkets', 'mysql://db.internal/***'],
+      ['https://db.internal/?password=hunter2', 'https://db.internal/***'],
+      ['hunter2 is not a URL', '(not a URL)'],
+    ];
+    for (const [DATABASE_LISTEN_URL, shown] of cases) {
+      let message = '';
+      try {
+        parseApiConfig({ DATABASE_URL: DB, DATABASE_LISTEN_URL });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toBe(
+        `DATABASE_LISTEN_URL must be a postgres:// or postgresql:// URL; got ${shown}.`,
+      );
+      expect(message).not.toContain('hunter2');
+    }
+  });
+
+  it('refuses a listen watchdog outside 10 to 3600 seconds', () => {
+    for (const STREAM_LISTEN_WATCHDOG_SECONDS of ['0', '9', '3601', '1.5', 'never']) {
+      expect(() => parseApiConfig({ DATABASE_URL: DB, STREAM_LISTEN_WATCHDOG_SECONDS })).toThrow(
+        /^STREAM_LISTEN_WATCHDOG_SECONDS must be a whole number from 10 to 3600; .+\.$/,
+      );
+    }
   });
 
   it('refuses a missing database, an unknown network, a bad port or gateway at startup', () => {

@@ -1,13 +1,15 @@
 /**
  * Starts the API on `PORT` over the database at `DATABASE_URL`. It only reads: the indexer is a
  * separate process. The live stream listens for the indexer's notifications on a connection of
- * its own, outside the query pool.
+ * its own, outside the query pool, at `DATABASE_LISTEN_URL` (by default `DATABASE_URL`), which
+ * must be a direct or session-mode connection: LISTEN never delivers through a transaction-mode
+ * PgBouncer.
  */
 import { serve } from '@hono/node-server';
 import { loadNetwork } from '@starkets/chain';
 import { createDb, createNotifier } from '@starkets/db';
 import { createApp } from './app.ts';
-import { geoStartupWarning, parseApiConfig } from './config.ts';
+import { geoStartupWarning, maskUrl, parseApiConfig } from './config.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;
@@ -16,7 +18,7 @@ const config = parseApiConfig(process.env);
 const geoWarning = geoStartupWarning(config.geo);
 if (geoWarning !== null) console.warn(geoWarning);
 const db = createDb(config.databaseUrl, { connectTimeoutSeconds: config.connectTimeoutSeconds });
-const notifier = createNotifier(config.databaseUrl, {
+const notifier = createNotifier(config.listenUrl, {
   connectTimeoutSeconds: config.connectTimeoutSeconds,
 });
 const app = createApp({
@@ -25,7 +27,11 @@ const app = createApp({
   hermesFetch: (url, init) => fetch(url, init),
   ipfsGateway: config.ipfsGateway,
   geo: config.geo,
-  stream: { notifier, ...config.stream },
+  stream: {
+    notifier,
+    maxConnections: config.stream.maxConnections,
+    seedConcurrency: config.stream.seedConcurrency,
+  },
 });
 if (app.stream === null) throw new Error('the app was built without its stream');
 const stream = app.stream;
@@ -42,7 +48,11 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 function listen(): void {
   stream.start().catch((err: unknown) => {
     if (stopping) return;
-    const reason = err instanceof Error ? err.message : String(err);
+    // A driver error may quote the connection string: only its scheme and host are logged.
+    const reason = (err instanceof Error ? err.message : String(err)).replace(
+      /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi,
+      (url) => maskUrl(url),
+    );
     console.error(`Live stream cannot listen yet (${reason}); retrying in 5 s.`);
     retry = setTimeout(listen, LISTEN_RETRY_MS);
   });
