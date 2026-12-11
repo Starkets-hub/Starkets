@@ -169,10 +169,10 @@ export const StockReference = {
 const metaFields = {
   network: z.enum(NETWORKS),
   indexed_block: z.number().int().openapi({ description: 'Last block fully indexed.' }),
-  lag_seconds: z
-    .number()
-    .int()
-    .openapi({ description: 'Seconds since the indexer last committed or polled.' }),
+  lag_seconds: z.number().int().openapi({
+    description:
+      'How stale the data is, in seconds: the larger of the time since the indexer last committed or polled and, while it is behind the chain head, the age of the last indexed block.',
+  }),
 };
 
 export const Meta = z.object(metaFields).openapi('Meta');

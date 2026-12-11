@@ -1,7 +1,24 @@
-import { createTestDb } from '@starkets/db';
+import { blocks, createTestDb, type Db } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
 import { liveStream } from './stream-support.ts';
-import { addToken, appFor, freshDb, get, meme, NOW, own, Q128, setIndexed } from './support.ts';
+import {
+  addToken,
+  appFor,
+  felt,
+  freshDb,
+  get,
+  HOUR,
+  meme,
+  NOW,
+  own,
+  Q128,
+  setIndexed,
+} from './support.ts';
+
+/** The stored hash row of block `n`, as the indexer keeps it for its cursor. */
+async function addBlock(db: Db, n: number, timestamp: number): Promise<void> {
+  await db.insert(blocks).values({ number: n, hash: felt(n), parentHash: felt(n - 1), timestamp });
+}
 
 describe('GET /v1/health', () => {
   it('reports the indexed block, the head and the lag, ok within 30 s', async () => {
@@ -27,6 +44,47 @@ describe('GET /v1/health', () => {
     const { status, body } = await get(appFor(db), '/v1/health');
     expect(status).toBe(200);
     expect(body.data).toMatchObject({ lag_seconds: 31, status: 'degraded' });
+  });
+
+  it('measures liveness once caught up, however old the cursor block is', async () => {
+    const db = await freshDb({ updatedAt: NOW - 4 });
+    // An idle chain: the head is the cursor, mined an hour ago, and the indexer polls on.
+    await setIndexed(db, { cursorBlock: 1000, headBlock: 1000, updatedAt: NOW - 4 });
+    await addBlock(db, 1000, NOW - HOUR);
+    const { body } = await get(appFor(db), '/v1/health');
+    expect(body.data).toMatchObject({ lag_blocks: 0, lag_seconds: 4, status: 'ok' });
+  });
+
+  it('measures the age of the indexed block while catching up, however fresh the commits', async () => {
+    const db = await freshDb();
+    // Ranges commit every second, but the cursor block is three hours old.
+    await setIndexed(db, { cursorBlock: 1000, headBlock: 2800, updatedAt: NOW - 1 });
+    await addBlock(db, 1000, NOW - 3 * HOUR);
+    const app = appFor(db);
+    const { body } = await get(app, '/v1/health');
+    expect(body.data).toMatchObject({
+      lag_blocks: 1800,
+      lag_seconds: 3 * HOUR,
+      status: 'degraded',
+    });
+    // Every response's meta says the same.
+    expect(body.meta).toEqual({ network: 'sepolia', indexed_block: 1000, lag_seconds: 3 * HOUR });
+    expect((await get(app, '/v1/markets')).body.meta).toMatchObject({ lag_seconds: 3 * HOUR });
+  });
+
+  it('keeps the larger lag when the indexer has also stopped writing', async () => {
+    const db = await freshDb();
+    await setIndexed(db, { cursorBlock: 1000, headBlock: 1010, updatedAt: NOW - 600 });
+    await addBlock(db, 1000, NOW - 60);
+    const { body } = await get(appFor(db), '/v1/health');
+    expect(body.data).toMatchObject({ lag_seconds: 600, status: 'degraded' });
+  });
+
+  it('falls back to liveness while behind when the cursor block has no stored row', async () => {
+    // Before the first range commits, the indexer has stored no block.
+    const db = await freshDb({ updatedAt: NOW - 7 });
+    const { body } = await get(appFor(db), '/v1/health');
+    expect(body.data).toMatchObject({ lag_blocks: 3, lag_seconds: 7, status: 'ok' });
   });
 
   it('is 503 with an error body when the database is unreachable', async () => {

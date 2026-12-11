@@ -44,11 +44,29 @@ export interface ReadScope {
 export const isStockPaired = (stockQuotes: ReadonlySet<string>, quote: string): boolean =>
   stockQuotes.has(quote);
 
+/**
+ * How stale the index is at `now` (unix seconds), the larger of two measures:
+ *
+ * - liveness, the seconds since the indexer last committed or polled (`updated_at`); this is
+ *   the whole lag once the indexer has caught up, since the cursor block may be old on a quiet
+ *   chain;
+ * - while the cursor is behind the head, the age of the cursor block itself, so a catch-up
+ *   hours behind reads as hours, however often its ranges commit. With no stored row for the
+ *   cursor block (only before the first range commits), liveness alone answers, and
+ *   `lag_blocks` on `/v1/health` still shows the distance.
+ */
+export function lagSeconds(now: number, progress: IndexerProgress): number {
+  const liveness = now - progress.updatedAt;
+  const behind = progress.cursorBlock < progress.headBlock && progress.cursorTimestamp !== null;
+  const blockAge = behind ? now - (progress.cursorTimestamp as number) : 0;
+  return Math.max(0, liveness, blockAge);
+}
+
 export function metaOf(ctx: ApiContext, progress: IndexerProgress): Meta {
   return {
     network: ctx.network.name,
     indexed_block: progress.cursorBlock,
-    lag_seconds: Math.max(0, nowSec(ctx) - progress.updatedAt),
+    lag_seconds: lagSeconds(nowSec(ctx), progress),
   };
 }
 

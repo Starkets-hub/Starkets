@@ -55,7 +55,7 @@ const Health = z
     lag_blocks: z.number().int(),
     lag_seconds: z.number().int(),
     status: z.enum(['ok', 'degraded']).openapi({
-      description: `degraded when the indexer last wrote more than ${DEGRADED_AFTER_SECONDS} s ago.`,
+      description: `degraded when \`lag_seconds\` is above ${DEGRADED_AFTER_SECONDS}: the indexer last wrote longer ago than that, or it is catching up on a block older than that.`,
     }),
     stream: StreamHealth.nullable().openapi({
       description:

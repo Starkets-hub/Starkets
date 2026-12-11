@@ -436,7 +436,7 @@
             "type": "integer"
           },
           "status": {
-            "description": "degraded when the indexer last wrote more than 30 s ago.",
+            "description": "degraded when `lag_seconds` is above 30: the indexer last wrote longer ago than that, or it is catching up on a block older than that.",
             "enum": [
               "ok",
               "degraded"
@@ -561,7 +561,7 @@
             "type": "integer"
           },
           "lag_seconds": {
-            "description": "Seconds since the indexer last committed or polled.",
+            "description": "How stale the data is, in seconds: the larger of the time since the indexer last committed or polled and, while it is behind the chain head, the age of the last indexed block.",
             "type": "integer"
           },
           "network": {
@@ -586,7 +586,7 @@
             "type": "integer"
           },
           "lag_seconds": {
-            "description": "Seconds since the indexer last committed or polled.",
+            "description": "How stale the data is, in seconds: the larger of the time since the indexer last committed or polled and, while it is behind the chain head, the age of the last indexed block.",
             "type": "integer"
           },
           "network": {
