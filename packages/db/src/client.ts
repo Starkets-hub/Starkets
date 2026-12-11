@@ -62,6 +62,40 @@ export function createDb(url: string, options: CreateDbOptions = {}): ClosableDb
 }
 
 /**
+ * A `Db` on one dedicated connection, with `closed` settling when that connection ends (dropped,
+ * or closed with `close`). For state that lives in a database session, such as a session-level
+ * advisory lock: the connection is never recycled for age or idleness. If it drops, a later
+ * query opens a new session, which holds none of that state, so callers watch `closed`.
+ */
+export type SessionDb = ClosableDb & { closed: Promise<void> };
+
+/** Connects one dedicated session to PostgreSQL at `url` with postgres.js. */
+export function createSessionDb(url: string, options: CreateDbOptions = {}): SessionDb {
+  let settle: () => void = () => {};
+  const closed = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  const client = postgres(url, {
+    max: 1,
+    idle_timeout: null,
+    max_lifetime: null,
+    onnotice: () => {},
+    onclose: () => settle(),
+    ...(options.connectTimeoutSeconds === undefined
+      ? {}
+      : { connect_timeout: options.connectTimeoutSeconds }),
+  });
+  const db = drizzle(client, { schema });
+  return Object.assign(db, {
+    closed,
+    close: async () => {
+      await client.end();
+      settle();
+    },
+  });
+}
+
+/**
  * An in-memory PGlite database with every migration applied, for tests. PGlite is loaded on
  * demand, so production installs never need it.
  */
