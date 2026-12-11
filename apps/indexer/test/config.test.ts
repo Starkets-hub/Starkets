@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_LOCK_TIMEOUT_SECONDS,
   DEFAULT_POINTS_INTERVAL_SECONDS,
   DEFAULT_POLL_INTERVAL_MS,
+  DEFAULT_QUERY_TIMEOUT_SECONDS,
   maskUrl,
   parseIndexerConfig,
 } from '../src/config.ts';
@@ -18,6 +20,9 @@ describe('parseIndexerConfig', () => {
     expect(c.pollIntervalMs).toBe(DEFAULT_POLL_INTERVAL_MS);
     expect(c.pointsIntervalMs).toBe(DEFAULT_POINTS_INTERVAL_SECONDS * 1000);
     expect(c.ipfsGateway.href).toBe('https://ipfs.io/ipfs/');
+    expect(c.queryTimeoutSeconds).toBe(DEFAULT_QUERY_TIMEOUT_SECONDS);
+    expect(c.lockTimeoutSeconds).toBe(DEFAULT_LOCK_TIMEOUT_SECONDS);
+    expect([DEFAULT_QUERY_TIMEOUT_SECONDS, DEFAULT_LOCK_TIMEOUT_SECONDS]).toEqual([120, 5]);
   });
 
   it('reads every variable', () => {
@@ -29,7 +34,11 @@ describe('parseIndexerConfig', () => {
       POINTS_EPOCH_INTERVAL_SECONDS: '60',
       IPFS_GATEWAY: 'https://gateway.example.com/ipfs/',
       STARKETS_STRK_USD: '0.5',
+      INDEXER_QUERY_TIMEOUT_SECONDS: '300',
+      INDEXER_LOCK_TIMEOUT_SECONDS: '3',
     });
+    expect(c.queryTimeoutSeconds).toBe(300);
+    expect(c.lockTimeoutSeconds).toBe(3);
     expect(c.network.rpcUrl).toBe('https://rpc.example.com/v1/key123');
     expect(c.pollIntervalMs).toBe(2500);
     expect(c.pointsIntervalMs).toBe(60_000);
@@ -55,6 +64,9 @@ describe('parseIndexerConfig', () => {
     [{ ...base, POINTS_EPOCH_INTERVAL_SECONDS: '0' }, /^POINTS_EPOCH_INTERVAL_SECONDS must be/],
     [{ ...base, POINTS_EPOCH_INTERVAL_SECONDS: 'hourly' }, /^POINTS_EPOCH_INTERVAL_SECONDS/],
     [{ ...base, IPFS_GATEWAY: 'http://ipfs.io/ipfs/' }, /^IPFS_GATEWAY must be/],
+    [{ ...base, INDEXER_QUERY_TIMEOUT_SECONDS: '5' }, /^INDEXER_QUERY_TIMEOUT_SECONDS must be/],
+    [{ ...base, INDEXER_LOCK_TIMEOUT_SECONDS: '0' }, /^INDEXER_LOCK_TIMEOUT_SECONDS must be/],
+    [{ ...base, INDEXER_LOCK_TIMEOUT_SECONDS: '61' }, /^INDEXER_LOCK_TIMEOUT_SECONDS must be/],
     [{ ...base, STARKETS_STRK_USD: '-1' }, /^STARKETS_STRK_USD/],
   ])('refuses %j with one sentence naming the variable', (env, message) => {
     let error: unknown;

@@ -1,6 +1,6 @@
 /**
- * The indexer's environment, read once at startup: the database, the network and its RPC, the
- * poll and Points intervals and the metadata gateway. Every invalid value fails startup with
+ * The indexer's environment, read once at startup: the database and its timeouts, the network
+ * and its RPC, the poll and Points intervals and the metadata gateway. Every invalid value fails startup with
  * one sentence that names the variable. URLs can carry credentials or API keys, so an error
  * shows only a URL's scheme and host (`maskUrl`), never the value as given.
  */
@@ -19,6 +19,10 @@ export interface IndexerConfig {
   pointsIntervalMs: number;
   /** Where `ipfs://` metadata URIs are fetched from. */
   ipfsGateway: URL;
+  /** Longest one statement of the query pool may wait and run (`query_timeout`). */
+  queryTimeoutSeconds: number;
+  /** Longest one statement on the lock connection may take before the lock counts as lost. */
+  lockTimeoutSeconds: number;
 }
 
 /** A second is short enough to follow the chain closely and cheap on a public RPC. */
@@ -32,6 +36,27 @@ const MAX_POLL_INTERVAL_MS = 600_000;
 export const DEFAULT_POINTS_INTERVAL_SECONDS = 300;
 const MIN_POINTS_INTERVAL_SECONDS = 10;
 const MAX_POINTS_INTERVAL_SECONDS = 86_400;
+
+/**
+ * The query pool's per-statement limit. Its job is to end a query on a connection that went
+ * silent (a failover, or a NAT that dropped the connection without a reset), which TCP would
+ * otherwise leave waiting for many minutes and so block shutdown. It must stay above the slowest
+ * legitimate statement: a range of at most 2000 blocks inserts its rows in statements of a few
+ * milliseconds each, and the heaviest statements, a rollback's rebuild of derived rows above the
+ * fork and an hourly Points epoch, take seconds even on a large database. Two minutes leaves a
+ * wide margin, and a statement that does hit it fails its range, which is retried from the
+ * committed cursor after a restart.
+ */
+export const DEFAULT_QUERY_TIMEOUT_SECONDS = 120;
+const MIN_QUERY_TIMEOUT_SECONDS = 10;
+const MAX_QUERY_TIMEOUT_SECONDS = 3600;
+/**
+ * The lock connection runs only the lock and its check, each a lookup that answers in
+ * milliseconds, so a few seconds of silence already means the session is gone. With the
+ * driver's 5 s wait for a cancel to be answered, a silent session is given up within 10 s.
+ */
+export const DEFAULT_LOCK_TIMEOUT_SECONDS = 5;
+const MAX_LOCK_TIMEOUT_SECONDS = 60;
 
 const value = (env: Env, key: string): string | undefined => {
   const v = env[key];
@@ -133,5 +158,19 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
         MAX_POINTS_INTERVAL_SECONDS,
       ) * 1000,
     ipfsGateway: ipfsGateway(env),
+    queryTimeoutSeconds: wholeNumber(
+      env,
+      'INDEXER_QUERY_TIMEOUT_SECONDS',
+      DEFAULT_QUERY_TIMEOUT_SECONDS,
+      MIN_QUERY_TIMEOUT_SECONDS,
+      MAX_QUERY_TIMEOUT_SECONDS,
+    ),
+    lockTimeoutSeconds: wholeNumber(
+      env,
+      'INDEXER_LOCK_TIMEOUT_SECONDS',
+      DEFAULT_LOCK_TIMEOUT_SECONDS,
+      1,
+      MAX_LOCK_TIMEOUT_SECONDS,
+    ),
   };
 }
