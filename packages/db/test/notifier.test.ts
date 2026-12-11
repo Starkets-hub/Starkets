@@ -18,12 +18,15 @@ function freePort(): Promise<number> {
 }
 
 /** A client that records listeners and replays what a real connection would do. */
-function fakeClient() {
+function fakeClient(refuse = false) {
   const listeners: { fn: (p: string) => void; onlisten?: () => void }[] = [];
   const client = {
     unlistened: 0,
     ended: 0,
-    async listen(_channel: string, fn: (p: string) => void, onlisten?: () => void) {
+    channels: [] as string[],
+    async listen(channel: string, fn: (p: string) => void, onlisten?: () => void) {
+      if (refuse) throw new Error('connection refused');
+      client.channels.push(channel);
       const l = onlisten === undefined ? { fn } : { fn, onlisten };
       listeners.push(l);
       l.onlisten?.();
@@ -49,7 +52,7 @@ function fakeClient() {
 describe('notifierOver', () => {
   it('passes payloads on and reports every listen after the first as a reconnect', async () => {
     const client = fakeClient();
-    const notifier = notifierOver(client satisfies ListenClient);
+    const notifier = notifierOver(() => client satisfies ListenClient);
     const payloads: string[] = [];
     const reconnect = vi.fn();
     const unlisten = await notifier.listen('starkets_events', (p) => payloads.push(p), reconnect);
@@ -68,7 +71,104 @@ describe('notifierOver', () => {
   });
 });
 
+describe('notifierOver reconnect', () => {
+  it('listens again on a new connection, drops the old one, then reports a reconnect', async () => {
+    const clients = [fakeClient(), fakeClient()];
+    let opened = 0;
+    const notifier = notifierOver(() => clients[opened++] as ReturnType<typeof fakeClient>);
+    const [first, second] = clients as [
+      ReturnType<typeof fakeClient>,
+      ReturnType<typeof fakeClient>,
+    ];
+    const events: string[] = [];
+    const unlistenChain = await notifier.listen(
+      'starkets_events',
+      (p) => events.push(`chain ${p}`),
+      () => events.push('chain reconnect'),
+    );
+    await notifier.listen(
+      'starkets_moderation',
+      (p) => events.push(`moderation ${p}`),
+      () => events.push('moderation reconnect'),
+    );
+    first.notify('1');
+    expect(events).toEqual(['chain 1', 'moderation 1']);
+
+    await notifier.reconnect();
+    expect(opened).toBe(2);
+    expect(second.channels).toEqual(['starkets_events', 'starkets_moderation']);
+    expect(first.ended).toBe(1);
+    expect(events.slice(2)).toEqual(['chain reconnect', 'moderation reconnect']);
+
+    // Only the current connection is heard; a late payload of the old one is dropped.
+    first.notify('stale');
+    second.notify('2');
+    expect(events.slice(4)).toEqual(['chain 2', 'moderation 2']);
+    // A later drop of the new connection is a reconnect as before.
+    second.relisten();
+    expect(events.slice(6)).toEqual(['chain reconnect', 'moderation reconnect']);
+
+    await unlistenChain();
+    expect([first.unlistened, second.unlistened]).toEqual([0, 1]);
+    await notifier.close();
+    expect(second.ended).toBe(1);
+  });
+
+  it('keeps the old connection when the new one cannot listen, and reports nothing', async () => {
+    const clients = [fakeClient(), fakeClient(true)];
+    let opened = 0;
+    const notifier = notifierOver(() => clients[opened++] as ReturnType<typeof fakeClient>);
+    const [first, refused] = clients as [
+      ReturnType<typeof fakeClient>,
+      ReturnType<typeof fakeClient>,
+    ];
+    const payloads: string[] = [];
+    const reconnect = vi.fn();
+    await notifier.listen('starkets_events', (p) => payloads.push(p), reconnect);
+
+    await expect(notifier.reconnect()).rejects.toThrow('connection refused');
+    expect(refused.ended).toBe(1);
+    expect(first.ended).toBe(0);
+    expect(reconnect).not.toHaveBeenCalled();
+    first.notify('still here');
+    expect(payloads).toEqual(['still here']);
+    await notifier.close();
+    expect(first.ended).toBe(1);
+  });
+});
+
 describe('createNotifier (postgres.js)', () => {
+  it('reconnects on demand over a new connection and reports it once', async () => {
+    const pglite = new PGlite();
+    const port = await freePort();
+    const server = new PGLiteSocketServer({
+      db: pglite,
+      port,
+      host: '127.0.0.1',
+      // Room for the old and the new connection while they overlap.
+      maxConnections: 4,
+    });
+    await server.start();
+    const notifier = createNotifier(`postgres://postgres@127.0.0.1:${port}/postgres`);
+    try {
+      const reconnect = vi.fn();
+      await notifier.listen('starkets_events', () => {}, reconnect);
+      const open = () => server.getStats().activeConnections;
+      expect(open()).toBe(1);
+      await notifier.reconnect();
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      // The old connection is closed: one listen connection is left.
+      await vi.waitFor(() => expect(open()).toBe(1));
+      await notifier.reconnect();
+      expect(reconnect).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(open()).toBe(1));
+    } finally {
+      await notifier.close();
+      await server.stop();
+      await pglite.close();
+    }
+  });
+
   it('reports a reconnect once the listen connection comes back', async () => {
     const pglite = new PGlite();
     const port = await freePort();

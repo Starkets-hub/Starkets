@@ -72,6 +72,8 @@ export function pgliteNotifier(client: PGlite) {
   const reconnects = new Set<() => void>();
   const notifier = {
     listening: 0,
+    /** Calls of `reconnect`. */
+    reconnects: 0,
     async listen(channel: string, onPayload: (p: string) => void, onReconnect: () => void) {
       const stop = await client.listen(channel, onPayload);
       reconnects.add(onReconnect);
@@ -82,8 +84,10 @@ export function pgliteNotifier(client: PGlite) {
         await stop();
       };
     },
-    reconnect() {
-      for (const r of reconnects) r();
+    /** Plays the listen connection coming back: every listener hears of it, synchronously. */
+    async reconnect() {
+      notifier.reconnects++;
+      for (const r of [...reconnects]) r();
     },
   } satisfies Notifier & Record<string, unknown>;
   return notifier;
