@@ -4,17 +4,30 @@
  * its own, outside the query pool, at `DATABASE_LISTEN_URL` (by default `DATABASE_URL`), which
  * must be a direct or session-mode connection: LISTEN never delivers through a transaction-mode
  * PgBouncer.
+ *
+ * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 2 on invalid configuration or a network
+ * it cannot serve, before it connects anywhere.
  */
 import { serve } from '@hono/node-server';
-import { loadNetwork } from '@starkets/chain';
+import { loadNetwork, type Network } from '@starkets/chain';
 import { createDb, createNotifier, reasonOf } from '@starkets/db';
 import { createApp } from './app.ts';
-import { geoStartupWarning, parseApiConfig } from './config.ts';
+import { type ApiConfig, geoStartupWarning, parseApiConfig } from './config.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;
 
-const config = parseApiConfig(process.env);
+let config: ApiConfig;
+let network: Network;
+try {
+  config = parseApiConfig(process.env);
+  network = loadNetwork(config.network, process.env);
+} catch (err) {
+  // One line, no stack: the message names the variable, and a URL in it keeps only its scheme
+  // and host.
+  console.error(reasonOf(err));
+  process.exit(2);
+}
 const geoWarning = geoStartupWarning(config.geo);
 if (geoWarning !== null) console.warn(geoWarning);
 const db = createDb(config.databaseUrl, { connectTimeoutSeconds: config.connectTimeoutSeconds });
@@ -23,7 +36,7 @@ const notifier = createNotifier(config.listenUrl, {
 });
 const app = createApp({
   db,
-  network: loadNetwork(config.network, process.env),
+  network,
   hermesFetch: (url, init) => fetch(url, init),
   ipfsGateway: config.ipfsGateway,
   geo: config.geo,

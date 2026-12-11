@@ -65,7 +65,7 @@ set -a; . ./.env; set +a
 | `STREAM_SEED_CONCURRENCY`                | API           | `4`                               | Subscription reads at once, out of the 10-connection query pool. |
 | `STREAM_LISTEN_WATCHDOG_SECONDS`         | API           | `60`                              | See "Live stream" below (10 to 3600).                            |
 
-An invalid value stops the indexer at startup (exit 2) with one sentence that names the variable; the API currently stops with an error and its stack trace instead. URLs in logs and errors show only their scheme and host.
+An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host.
 
 ### Migrate, then start
 
