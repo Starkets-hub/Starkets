@@ -22,7 +22,7 @@ import {
   protocolConfig,
   ZERO_FELT,
 } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type IndexerConfig, parseIndexerConfig } from '../src/config.ts';
 import {
@@ -113,7 +113,7 @@ interface HarnessOptions {
   poolSqrt?: bigint;
   lockDb?: Db;
   clockMs?: number;
-  /** Runs inside every database transaction, before its work. */
+  /** Runs inside every database transaction, once it is open, before its work. */
   onTransaction?: () => Promise<void> | void;
   /** A database to reuse, as a restarted process would. */
   db?: ClosableDb;
@@ -185,10 +185,14 @@ async function start(options: HarnessOptions = {}): Promise<Harness> {
     const hook = options.onTransaction;
     const transaction = db.transaction.bind(db);
     vi.spyOn(db, 'transaction').mockImplementation(async (fn, config) => {
-      events.push('tx begin');
-      await hook();
       try {
-        return await transaction(fn, config);
+        return await transaction(async (tx) => {
+          // A statement first, so the transaction is open on the database when the hook runs.
+          await tx.execute(sql`select 1`);
+          events.push('tx open');
+          await hook();
+          return fn(tx);
+        }, config);
       } finally {
         events.push('tx end');
       }
@@ -329,7 +333,7 @@ describe('runIndexer', () => {
     expect(await h.run).toBe(0);
     expect(h.exit).not.toHaveBeenCalled();
     expect(h.events).toEqual([
-      'tx begin',
+      'tx open',
       'signal',
       'tx end',
       'db close (sleeps in flight: 0)',
@@ -487,12 +491,7 @@ describe('runIndexer', () => {
     });
     drop = h.dropLock;
     expect(await h.run).toBe(1);
-    expect(h.events).toEqual([
-      'tx begin',
-      'tx end',
-      'db close (sleeps in flight: 0)',
-      'lock close',
-    ]);
+    expect(h.events).toEqual(['tx open', 'tx end', 'db close (sleeps in flight: 0)', 'lock close']);
   });
 
   it('exits 1 when the poller fails', async () => {
