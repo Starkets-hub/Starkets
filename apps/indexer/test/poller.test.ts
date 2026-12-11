@@ -259,11 +259,11 @@ describe('poller', () => {
     await indexToHead(pollerFor(db, chain, restarted));
 
     expect(restarted.log).toEqual([
-      { blockNumber: D + 1, txIndex: 0, eventIndex: 0, kind: 'Transfer', sender: null },
+      { blockNumber: D + 1, txIndex: 0, eventIndex: 0, kind: 'Transfer', trader: null },
     ]);
   });
 
-  it('resolves the sender once per transaction with a swap, and only for swaps', async () => {
+  it('resolves the trader once per transaction with a swap, and only for swaps', async () => {
     expect([...SENDER_KINDS]).toEqual(['EkuboSwapped']);
     const token = felt(0x70c3);
     const quote = network.quotes[0]?.address as string;
@@ -285,7 +285,7 @@ describe('poller', () => {
 
     await indexToHead(pollerFor(db, chain, handler));
 
-    expect(handler.log.map((e) => [e.kind, e.sender])).toEqual([
+    expect(handler.log.map((e) => [e.kind, e.trader])).toEqual([
       ['TokenLaunched', null],
       ['EkuboSwapped', account(1)],
       ['EkuboSwapped', account(2)],
@@ -295,7 +295,7 @@ describe('poller', () => {
     expect(chain.calls.get('starknet_getTransactionByHash')).toBe(3);
   });
 
-  it('looks up no sender for a swap in a pool of a token it does not follow', async () => {
+  it('looks up no trader for a swap in a pool of a token it does not follow', async () => {
     const quote = network.quotes[0]?.address as string;
     const chain = new FakeChain(D - 1);
     chain.addBlock({ sender: account(4), events: [ekuboSwapEvent(network, felt(0x1234), quote)] });
@@ -304,7 +304,7 @@ describe('poller', () => {
 
     await indexToHead(pollerFor(db, chain, handler));
 
-    expect(handler.log.map((e) => [e.kind, e.sender])).toEqual([['EkuboSwapped', null]]);
+    expect(handler.log.map((e) => [e.kind, e.trader])).toEqual([['EkuboSwapped', null]]);
     expect(chain.calls.get('starknet_getTransactionByHash')).toBeUndefined();
   });
 
@@ -489,7 +489,7 @@ describe('prepare', () => {
             txIndex: meta.txIndex,
             eventIndex: meta.eventIndex,
             kind: ev.kind,
-            sender: meta.sender,
+            trader: meta.trader,
           })),
           inTransaction,
           headerReads: headerReads(),
@@ -507,7 +507,7 @@ describe('prepare', () => {
     expect(headerReads() - p.headerReads).toBe(1);
     // prepare sees every event the handlers then handle, with the same metadata.
     expect(p.events).toEqual(handler.log);
-    expect(p.events.some((e) => e.kind === 'EkuboSwapped' && e.sender !== null)).toBe(true);
+    expect(p.events.some((e) => e.kind === 'EkuboSwapped' && e.trader !== null)).toBe(true);
   });
 });
 

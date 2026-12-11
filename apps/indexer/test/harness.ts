@@ -28,7 +28,7 @@ export interface HandledRecord {
   txIndex: number;
   eventIndex: number;
   kind: string;
-  sender: string | null;
+  trader: string | null;
 }
 
 /** Thrown by a `RecordingHandler` told to fail. */
@@ -77,9 +77,9 @@ export class RecordingHandler implements Handler {
     }
     await tx.execute(sql`
       insert into handled_events
-        (tx_hash, event_index, tx_index, block_number, block_hash, ts, kind, emitter, sender)
+        (tx_hash, event_index, tx_index, block_number, block_hash, ts, kind, emitter, trader)
       values (${meta.txHash}, ${meta.eventIndex}, ${meta.txIndex}, ${meta.blockNumber},
-        ${meta.blockHash}, ${meta.blockTimestamp}, ${ev.kind}, ${ev.emitter}, ${meta.sender})`);
+        ${meta.blockHash}, ${meta.blockTimestamp}, ${ev.kind}, ${ev.emitter}, ${meta.trader})`);
     if (ev.kind === 'Transfer') {
       await tx
         .insert(transfers)
@@ -119,7 +119,7 @@ export class RecordingHandler implements Handler {
       txIndex: meta.txIndex,
       eventIndex: meta.eventIndex,
       kind: ev.kind,
-      sender: meta.sender,
+      trader: meta.trader,
     });
   }
 
@@ -154,7 +154,7 @@ export async function setupDb(): Promise<ClosableDb> {
       ts bigint not null,
       kind text not null,
       emitter text not null,
-      sender text,
+      trader text,
       primary key (tx_hash, event_index)
     )`);
   return db;
@@ -179,7 +179,7 @@ export async function snapshot(db: ClosableDb) {
   return {
     handled: await queryRows(
       db,
-      sql`select tx_hash, event_index, tx_index, block_number, block_hash, ts, kind, emitter, sender
+      sql`select tx_hash, event_index, tx_index, block_number, block_hash, ts, kind, emitter, trader
         from handled_events order by block_number, tx_index, event_index`,
     ),
     transfers: await queryRows(
@@ -219,7 +219,7 @@ export function expectedEvents(
       txIndex,
       eventIndex,
       kind: ev.kind,
-      sender:
+      trader:
         ev.kind === 'EkuboSwapped' &&
         (tokenSet.has(ev.poolKey.token0) || tokenSet.has(ev.poolKey.token1))
           ? tx.sender

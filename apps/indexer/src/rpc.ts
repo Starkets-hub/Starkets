@@ -62,13 +62,24 @@ export interface CallRequest {
   blockNumber: number;
 }
 
+/** What a transaction says about who sent it and what it called. */
+export interface TransactionOrigin {
+  /** `sender_address`, or null for kinds without one (L1 handlers). */
+  sender: string | null;
+  /**
+   * The calldata as served, or null when the transaction has none or it is not a list of
+   * strings. Never validated here: the trader resolution reads it defensively.
+   */
+  calldata: readonly string[] | null;
+}
+
 export interface Rpc {
   blockNumber(): Promise<number>;
   /** Header of an accepted block, via `starknet_getBlockWithTxHashes`. */
   getBlockHeader(blockNumber: number): Promise<BlockHeader>;
   getEvents(req: GetEventsRequest): Promise<EventsPage>;
-  /** `sender_address` of the transaction, or null for kinds without one (L1 handlers). */
-  getTransactionSender(txHash: string): Promise<string | null>;
+  /** The sender and calldata of a transaction, via `starknet_getTransactionByHash`. */
+  getTransactionOrigin(txHash: string): Promise<TransactionOrigin>;
   /**
    * The serialised result of a view call, via `starknet_call`. The felts are returned as served;
    * callers decode them with `FeltCursor`, which validates every value it reads.
@@ -283,12 +294,19 @@ export function createRpc(url: string, opts: RpcOptions = {}): Rpc {
       };
     },
 
-    async getTransactionSender(txHash) {
+    async getTransactionOrigin(txHash) {
       const r = record(
         await call('starknet_getTransactionByHash', { transaction_hash: txHash }),
         'transaction',
       );
-      return r.sender_address === undefined ? null : feltOf(r.sender_address, 'sender_address');
+      const { calldata } = r;
+      return {
+        sender: r.sender_address === undefined ? null : feltOf(r.sender_address, 'sender_address'),
+        calldata:
+          Array.isArray(calldata) && calldata.every((f) => typeof f === 'string')
+            ? (calldata as string[])
+            : null,
+      };
     },
 
     async call(req) {

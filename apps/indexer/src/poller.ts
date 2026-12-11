@@ -8,7 +8,7 @@
  * mismatch the poller walks back to the fork (see `reorg.ts`), deletes everything above it,
  * lets each handler rebuild its derived state, and resumes from the fork.
  *
- * All network I/O (headers, events, transaction senders, handlers' `prepare` reads) happens
+ * All network I/O (headers, events, swap transactions, handlers' `prepare` reads) happens
  * before the transaction opens, so a slow RPC never holds database locks.
  */
 import { setTimeout as delay } from 'node:timers/promises';
@@ -32,10 +32,11 @@ import {
   RpcError,
   RpcResponseError,
 } from './rpc.ts';
+import { type SwapOrigin, swapOrigin, traderOf } from './trader.ts';
 
 /**
- * Kinds whose trader is the transaction's `sender_address`, fetched before the range commits.
- * TradeRouterSwapped carries its trader in the event, so it needs no lookup.
+ * Kinds whose trader is read from the transaction (see `trader.ts`), fetched before the range
+ * commits. TradeRouterSwapped carries its trader in the event, so it needs no lookup.
  */
 export const SENDER_KINDS: ReadonlySet<DecodedKind> = new Set<DecodedKind>(['EkuboSwapped']);
 
@@ -58,7 +59,7 @@ export const NOTIFY_CHANNEL = 'starkets_events';
  */
 export const NOTIFY_SAFE_BYTES = 7000;
 
-/** Transaction senders cached across ranges; a hash always names the same sender. */
+/** Swap transaction origins cached across ranges; a hash always names the same transaction. */
 export const SENDER_CACHE_SIZE = 10_000;
 
 /** Stored block hashes kept below the cursor; the walk-back needs `REORG_WINDOW` of them. */
@@ -84,10 +85,12 @@ export interface EventMeta {
   /** Index of the event within its transaction (the raw tables' key with `txHash`). */
   eventIndex: number;
   /**
-   * The transaction's `sender_address` for a `SENDER_KINDS` event in a pool of a launch token
-   * or an enrolled stock; null for every other event, and for transactions without a sender.
+   * The trader of a `SENDER_KINDS` event in a pool of a launch token or an enrolled stock: the
+   * transaction's sender, or the user's account when a relayer sent it as an outside execution
+   * (`traderOf` in `trader.ts`). Null for every other event, and for transactions without a
+   * sender.
    */
-  sender: string | null;
+  trader: string | null;
 }
 
 /** A decoded event of a range and where it sits on the chain. */
@@ -239,6 +242,32 @@ interface Decoded {
   raw: ChainEvent;
 }
 
+/**
+ * Each transaction's TradeRouter `Swapped` events, in chain order: for `routerTraderAfter`.
+ */
+function routerSwapsByTx(decoded: readonly Decoded[]): Map<string, Decoded[]> {
+  const byTx = new Map<string, Decoded[]>();
+  for (const d of decoded) {
+    if (d.ev.kind !== 'TradeRouterSwapped') continue;
+    const list = byTx.get(d.raw.txHash);
+    if (list === undefined) byTx.set(d.raw.txHash, [d]);
+    else list.push(d);
+  }
+  return byTx;
+}
+
+/**
+ * The `trader` of the first TradeRouter `Swapped` after `swap` in its transaction, or null.
+ * The TradeRouter emits it after the Ekubo swaps it routes, and both are always in the same
+ * range, since a range holds whole blocks.
+ */
+function routerTraderAfter(byTx: Map<string, Decoded[]>, swap: ChainEvent): string | null {
+  for (const { ev, raw } of byTx.get(swap.txHash) ?? []) {
+    if (ev.kind === 'TradeRouterSwapped' && raw.eventIndex > swap.eventIndex) return ev.trader;
+  }
+  return null;
+}
+
 /** Thrown inside a step when the node's view is inconsistent; the step reports `behind`. */
 class NodeBehind extends Error {}
 
@@ -248,7 +277,7 @@ export function createPoller(opts: PollerOptions): Poller {
   const maxRange = opts.maxRange ?? 2000;
   const maxAddresses = opts.maxAddressesPerFilter ?? MAX_ADDRESSES_PER_FILTER;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const senders = new Lru<string, string | null>(SENDER_CACHE_SIZE);
+  const origins = new Lru<string, SwapOrigin>(SENDER_CACHE_SIZE);
   const stocks: ReadonlySet<string> = new Set(network.stocks.map((s) => s.address));
   // Launch tokens committed so far; the `tokens` table is the durable copy.
   let launchTokens: Set<string> | null = null;
@@ -398,17 +427,23 @@ export function createPoller(opts: PollerOptions): Poller {
     }
 
     // Held per range too, so a range with more swap transactions than the cache still has
-    // every sender at commit time.
-    const rangeSenders = new Map<string, string | null>();
+    // every origin at commit time.
+    const rangeOrigins = new Map<string, SwapOrigin>();
     for (const { ev, raw } of decoded) {
-      if (!needsSender(ev, withLaunched, stocks) || rangeSenders.has(raw.txHash)) continue;
-      let sender = senders.get(raw.txHash);
-      if (sender === undefined) {
-        sender = await rpc.getTransactionSender(raw.txHash);
-        senders.set(raw.txHash, sender);
+      if (!needsSender(ev, withLaunched, stocks) || rangeOrigins.has(raw.txHash)) continue;
+      let origin = origins.get(raw.txHash);
+      if (origin === undefined) {
+        origin = swapOrigin(await rpc.getTransactionOrigin(raw.txHash));
+        origins.set(raw.txHash, origin);
       }
-      rangeSenders.set(raw.txHash, sender);
+      rangeOrigins.set(raw.txHash, origin);
     }
+    const routerSwaps = routerSwapsByTx(decoded);
+    const traderAt = (ev: EmittedEvent, raw: ChainEvent): string | null => {
+      const origin = rangeOrigins.get(raw.txHash);
+      if (!needsSender(ev, withLaunched, stocks) || origin === undefined) return null;
+      return traderOf(origin, routerTraderAfter(routerSwaps, raw));
+    };
 
     const rangeEvents: RangeEvent[] = decoded.map(({ ev, raw }) => ({
       ev,
@@ -419,9 +454,7 @@ export function createPoller(opts: PollerOptions): Poller {
         txHash: raw.txHash,
         txIndex: raw.txIndex,
         eventIndex: raw.eventIndex,
-        sender: needsSender(ev, withLaunched, stocks)
-          ? (rangeSenders.get(raw.txHash) ?? null)
-          : null,
+        trader: traderAt(ev, raw),
       },
     }));
     for (const h of handlers) await h.prepare?.(rangeEvents, rpc, { from, to });

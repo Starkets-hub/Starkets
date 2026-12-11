@@ -183,6 +183,16 @@ export const stageAdvanced = (network: Network, atInflow: bigint) =>
 export const platformTokenSet = (network: Network, token: string) =>
   feeRouterEvent(network, [SELECTORS.PlatformTokenSet], [token]);
 
+/** The TradeRouter's `Swapped`: trader and both tokens in the keys, the amounts in the data. */
+export const tradeRouterSwapped = (
+  network: Network,
+  s: { trader: string; tokenIn: string; tokenOut: string; amountIn: bigint; amountOut: bigint },
+): FakeEvent => ({
+  from_address: network.tradeRouter,
+  keys: [SELECTORS.Swapped, s.trader, s.tokenIn, s.tokenOut],
+  data: [...u256(s.amountIn), ...u256(s.amountOut), ...u256(0n)],
+});
+
 export const quoteExecuted = (
   network: Network,
   token: string,

@@ -125,11 +125,15 @@ describe('createRpc', () => {
     await expect(rpc.blockNumber()).rejects.toMatchObject({ name: 'AbortError' });
   });
 
-  it('parses headers, event pages and senders into normalised form', async () => {
+  it('parses headers, event pages and transaction origins into normalised form', async () => {
     const chain = new FakeChain(100);
     const token = '0x7a';
     const block = chain.addBlock(
-      { sender: '0xabc', events: [transferEvent(token, felt(1), felt(2), 3n)] },
+      {
+        sender: '0xabc',
+        calldata: ['0x1', '0xAbC'],
+        events: [transferEvent(token, felt(1), felt(2), 3n)],
+      },
       { sender: null, events: [transferEvent(token, felt(2), felt(1), 1n)] },
     );
     const { rpc } = recordingRpc(chain);
@@ -159,8 +163,34 @@ describe('createRpc', () => {
       },
     ]);
     expect(page.continuationToken).toBe('1');
-    expect(await rpc.getTransactionSender(block.txs[0]?.hash as string)).toBe(felt(0xabc));
-    expect(await rpc.getTransactionSender(block.txs[1]?.hash as string)).toBeNull();
+    // The sender is normalised; the calldata is kept as served.
+    expect(await rpc.getTransactionOrigin(block.txs[0]?.hash as string)).toEqual({
+      sender: felt(0xabc),
+      calldata: ['0x1', '0xAbC'],
+    });
+    expect(await rpc.getTransactionOrigin(block.txs[1]?.hash as string)).toEqual({
+      sender: null,
+      calldata: null,
+    });
+  });
+
+  it('serves calldata that is not a list of strings as null, without throwing', async () => {
+    for (const calldata of [[1, 2], '0x1', { 0: '0x1' }, null, ['0x1', null]]) {
+      const rpc = createRpc(URL, {
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              result: { type: 'INVOKE', sender_address: '0xabc', calldata },
+            }),
+          ),
+      });
+      expect(await rpc.getTransactionOrigin(felt(1))).toEqual({
+        sender: felt(0xabc),
+        calldata: null,
+      });
+    }
   });
 });
 

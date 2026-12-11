@@ -17,8 +17,9 @@ type EkuboSwapped = Extract<DecodedEvent, { kind: 'EkuboSwapped' }>;
 const abs = (v: bigint) => (v < 0n ? -v : v);
 
 /**
- * Stores a swap. `trader` is the transaction's sender, or the zero address when there is none
- * (an L1 handler) or it was not resolved (reference pools): Points must skip those rows.
+ * Stores a swap. `trader` is the account that traded (the transaction's sender, or the user's
+ * account in a gasless outside execution; see `trader.ts`), or the zero address when there is
+ * none (an L1 handler) or it was not resolved (reference pools): Points must skip those rows.
  *
  * Swaps of quote reference pools are stored as well, since the pool rebuild and pool-priced
  * quotes read them. There `token` is the priced quote asset, `side` and `meme_amount` are
@@ -54,7 +55,7 @@ export async function recordSwap(
       ...rawColumns(meta),
       poolId: pool.poolId,
       token: pool.token,
-      trader: meta.sender ?? ZERO_FELT,
+      trader: meta.trader ?? ZERO_FELT,
       side,
       memeAmount: abs(tokenDelta),
       quoteAmount,

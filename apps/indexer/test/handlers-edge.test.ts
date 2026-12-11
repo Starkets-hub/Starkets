@@ -11,6 +11,7 @@ import {
   priceRayFromSqrtRatio,
   RAY,
   resolveNetwork,
+  selectorOf,
   toDecimalString,
 } from '@starkets/chain';
 import {
@@ -25,18 +26,31 @@ import {
   tokens,
   ZERO_FELT,
 } from '@starkets/db';
-import { eq } from 'drizzle-orm';
+import { eq, gt } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers, type HandlerDeps } from '../src/handlers/index.ts';
 import { createPoller } from '../src/poller.ts';
 import { PoolPriceBook } from '../src/pool-price-book.ts';
 import { staticQuoteUsd } from '../src/prices.ts';
 import { createRpc } from '../src/rpc.ts';
-import { ekuboSwapped, poolInitialized, positionUpdated, tokenLaunched } from './events.ts';
+import {
+  ekuboSwapped,
+  poolInitialized,
+  positionUpdated,
+  tokenLaunched,
+  tradeRouterSwapped,
+} from './events.ts';
 import { FakeChain, felt, SMOKE_TOKEN, transferEvent } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
 import { LaunchViews, poolFee } from './launches.ts';
-import { addAt, SMOKE_BLOCKS, SMOKE_LAUNCH, SMOKE_POOL_KEY, smokeChain } from './smoke.ts';
+import {
+  addAt,
+  DEPLOYER,
+  SMOKE_BLOCKS,
+  SMOKE_LAUNCH,
+  SMOKE_POOL_KEY,
+  smokeChain,
+} from './smoke.ts';
 
 const sepolia = loadNetwork('sepolia', {});
 const USDC = normalizeAddress('0x0512feAc6339Ff7889822cb5aA2a86C848e9D392bB0E3E237C008674feeD8343');
@@ -88,6 +102,78 @@ describe('swap traders', () => {
 
     const rows = await db.select().from(swaps).where(eq(swaps.blockNumber, chain.head));
     expect(rows).toEqual([expect.objectContaining({ trader: ZERO_FELT, side: 'buy' })]);
+  });
+
+  // A buy of 1000 SMOKE for 0.1 STRK in the smoke pool.
+  const buy = () =>
+    ekuboSwapped(sepolia, SMOKE_POOL_KEY, {
+      delta0: 10n ** 17n,
+      delta1: -1000n * 10n ** 18n,
+      sqrtRatioAfter: 39134000000000000000000000000000000000000n,
+      tickAfter: 9489950n,
+      liquidityAfter: 8695082634840783725258078n,
+    });
+  const RELAYER = felt(0x7e1a);
+  const ALICE = felt(0xa11ce);
+  const BOB = felt(0xb0b);
+  /** A relayer's multicall of SNIP-9 v2 outside executions on `accounts`. */
+  const outsideExecutions = (...accounts: string[]): string[] => [
+    felt(accounts.length),
+    ...accounts.flatMap((a) => [a, selectorOf('execute_from_outside_v2'), '0x2', '0x1', '0x2']),
+  ];
+
+  it('stores a gasless swap under the user whose account ran it, not the relayer', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    chain.addBlock({ sender: RELAYER, calldata: outsideExecutions(ALICE), events: [buy()] });
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db.select().from(swaps).where(eq(swaps.blockNumber, chain.head));
+    expect(rows).toEqual([expect.objectContaining({ trader: ALICE })]);
+  });
+
+  it('settles a batch of several users by the TradeRouter event that follows each swap', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    const routed = (trader: string) =>
+      tradeRouterSwapped(sepolia, {
+        trader,
+        tokenIn: STRK,
+        tokenOut: SMOKE_TOKEN,
+        amountIn: 10n ** 17n,
+        amountOut: 1000n * 10n ** 18n,
+      });
+    chain.addBlock({
+      sender: RELAYER,
+      calldata: outsideExecutions(ALICE, BOB),
+      events: [buy(), routed(ALICE), buy(), routed(BOB)],
+    });
+    // The same batch without the TradeRouter: nothing says whose swap is whose.
+    chain.addBlock({
+      sender: RELAYER,
+      calldata: outsideExecutions(ALICE, BOB),
+      events: [buy(), buy()],
+    });
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db
+      .select({ block: swaps.blockNumber, trader: swaps.trader })
+      .from(swaps)
+      .where(gt(swaps.blockNumber, SMOKE_BLOCKS.launch))
+      .orderBy(swaps.blockNumber, swaps.eventIndex);
+    expect(rows).toEqual([
+      { block: chain.head - 1, trader: ALICE },
+      { block: chain.head - 1, trader: BOB },
+      { block: chain.head, trader: RELAYER },
+      { block: chain.head, trader: RELAYER },
+    ]);
+  });
+
+  it('stores a swap under the sender when its calldata cannot be read', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    chain.addBlock({ sender: DEPLOYER, calldata: ['0x1', ALICE, '0x0'], events: [buy()] });
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db.select().from(swaps).where(eq(swaps.blockNumber, chain.head));
+    expect(rows).toEqual([expect.objectContaining({ trader: DEPLOYER })]);
   });
 });
 

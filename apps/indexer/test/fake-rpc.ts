@@ -16,6 +16,8 @@ export interface FakeTx {
   hash: string;
   /** `sender_address` of an INVOKE; null serves the transaction as an L1 handler. */
   sender: string | null;
+  /** The calldata served with the transaction; absent when undefined. */
+  calldata?: string[];
   events: FakeEvent[];
 }
 
@@ -30,6 +32,7 @@ export interface FakeBlock {
 export interface TxInput {
   events: FakeEvent[];
   sender?: string | null;
+  calldata?: string[];
   hash?: string;
 }
 
@@ -204,6 +207,7 @@ export class FakeChain {
       txs: inputs.map((t, i) => ({
         hash: t.hash ?? felt((0x7a5n << 200n) | (tag << 16n) | BigInt(i)),
         sender: t.sender === undefined ? DEFAULT_SENDER : t.sender,
+        ...(t.calldata === undefined ? {} : { calldata: t.calldata }),
         events: t.events,
       })),
     };
@@ -234,13 +238,15 @@ export class FakeChain {
         for (const b of this.#blocks) {
           const tx = b.txs.find((t) => t.hash === hash);
           if (tx === undefined) continue;
+          const calldata = tx.calldata === undefined ? {} : { calldata: tx.calldata };
           return tx.sender === null
-            ? { type: 'L1_HANDLER', version: '0x0', transaction_hash: tx.hash }
+            ? { type: 'L1_HANDLER', version: '0x0', transaction_hash: tx.hash, ...calldata }
             : {
                 type: 'INVOKE',
                 version: '0x3',
                 transaction_hash: tx.hash,
                 sender_address: tx.sender,
+                ...calldata,
               };
         }
         throw new JsonRpcFailure(29, 'Transaction hash not found');
@@ -386,12 +392,12 @@ export type FixtureName = (typeof FIXTURE_NAMES)[number];
 interface Fixture {
   txHash: string;
   receipt: { events: FakeEvent[] };
-  transaction: { sender_address: string };
+  transaction: { sender_address: string; calldata: string[] };
 }
 
 /**
  * The Sepolia smoke-launch transaction `name` from the chain package's captured receipts,
- * keeping its hash, sender and events.
+ * keeping its hash, sender, calldata and events.
  */
 export function fixtureTx(name: FixtureName): TxInput {
   const url = new URL(
@@ -402,6 +408,7 @@ export function fixtureTx(name: FixtureName): TxInput {
   return {
     hash: normalizeAddress(fx.txHash),
     sender: normalizeAddress(fx.transaction.sender_address),
+    calldata: fx.transaction.calldata,
     events: fx.receipt.events,
   };
 }
