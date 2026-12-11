@@ -58,9 +58,12 @@ import { type TokenItem, tokenItems } from './views/token-item.ts';
 import { type Trade, tradeItem } from './views/trade.ts';
 
 /**
- * The channel the indexer notifies on (its `NOTIFY_CHANNEL`). Its poller is the only sender, and
- * the blocks it announces only rise except on a rollback, whose block is the fork: a notification
- * at or below the last block heard is therefore read as a rollback to it.
+ * The indexer's chain channel (its `NOTIFY_CHANNEL`). The indexer notifies on two channels, and
+ * only this one carries blocks: its poller is the only sender on it, and the blocks it announces
+ * only rise except on a rollback, whose block is the fork. A notification at or below the last
+ * block heard is therefore read as a rollback to it. Moderation changes come from the moderation
+ * CLI on a channel of their own (its `MODERATION_CHANNEL`, `starkets_moderation`, with payload
+ * `{token, action}` and no block), so they can never be mistaken for a rollback here.
  */
 export const STREAM_NOTIFY_CHANNEL = 'starkets_events';
 

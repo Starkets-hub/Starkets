@@ -39,10 +39,13 @@ import {
 export const SENDER_KINDS: ReadonlySet<DecodedKind> = new Set<DecodedKind>(['EkuboSwapped']);
 
 /**
- * Postgres channel that announces each committed range or rollback. Invariant the API's live
+ * Postgres channel that announces each committed range or rollback: the chain channel. The
+ * indexer notifies on two channels, and only this one carries blocks. Invariant the API's live
  * stream relies on: this poller is the only sender on it, and the blocks it announces only rise,
  * except on a rollback, whose block is the fork. The stream reads a block at or below the last
- * one it heard as a rollback; a second sender would break that.
+ * one it heard as a rollback; a second sender would break that. Moderation changes, sent by the
+ * moderation CLI, therefore go to their own channel, `MODERATION_CHANNEL` in `moderation.ts`,
+ * whose payload has no block.
  */
 export const NOTIFY_CHANNEL = 'starkets_events';
 
