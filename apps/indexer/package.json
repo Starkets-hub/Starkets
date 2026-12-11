@@ -8,6 +8,7 @@
   },
   "scripts": {
     "moderate": "node src/moderation-cli.ts",
+    "start": "node src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
