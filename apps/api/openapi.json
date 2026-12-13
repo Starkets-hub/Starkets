@@ -736,6 +736,29 @@
         ],
         "type": "object"
       },
+      "SearchResult": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TokenItem"
+            },
+            "type": "array"
+          },
+          "exact_symbol": {
+            "description": "True when a token that is not hidden has `q` as its symbol, in any case, in any region. It says nothing more about that token: it feeds the warning that a ticker is taken.",
+            "type": "boolean"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "exact_symbol",
+          "meta"
+        ],
+        "type": "object"
+      },
       "Stock": {
         "properties": {
           "address": {
@@ -1819,6 +1842,93 @@
         "summary": "Fee split stage and protocol totals",
         "tags": [
           "protocol"
+        ]
+      }
+    },
+    "/v1/search": {
+      "get": {
+        "description": "`q` matches a full address in any valid spelling, a symbol whole and in any case, or the start of a name in any case; `%` and `_` match themselves. An exact symbol ranks first, then 24 h USD volume. Hidden tokens never match, and where stock-paired markets are restricted (see `/v1/geo`) they never match either.",
+        "parameters": [
+          {
+            "description": "1 to 64 characters, or a full address.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "1 to 64 characters, or a full address.",
+              "example": "PEPE",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 10 by default; values above 20 are served as 20.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "Page size, 10 by default; values above 20 are served as 20.",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            },
+            "description": "Matches, best first."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Search launch tokens",
+        "tags": [
+          "markets"
         ]
       }
     },

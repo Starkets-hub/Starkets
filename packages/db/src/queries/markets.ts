@@ -206,3 +206,66 @@ export async function marketStats(
   }
   return out;
 }
+
+export interface SearchQuery {
+  /** The search text, trimmed: a symbol in any case, or the start of a name in any case. */
+  text: string;
+  /** The text as a normalised address when it spells one; null otherwise. */
+  address: string | null;
+  /** Quote tokens whose markets are left out. */
+  excludeQuotes: readonly string[];
+  limit: number;
+  /** The end of the 24 h volume window that ranks the matches. */
+  nowSec: number;
+}
+
+/** `text` as a LIKE prefix pattern: `%`, `_` and the escape character match themselves. */
+export const likePrefix = (text: string): string => `${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+/**
+ * Tokens matching a search, best first: those whose address is `address`, whose symbol is
+ * `text` in any case, or whose name starts with `text` in any case. Hidden tokens and markets
+ * paired with `excludeQuotes` never match. An exact symbol ranks first, then 24 h USD volume
+ * (the window of `marketStats`), then ascending address.
+ */
+export async function searchTokens(db: Reader, q: SearchQuery): Promise<string[]> {
+  const from = dayWindowStart(q.nowSec);
+  const h = hourStart(q.nowSec);
+  const exact = sql`lower(t.symbol) = lower(${q.text})`;
+  const rows = await queryRows<{ address: string }>(
+    db,
+    sql`with m as (
+        select t.address, ${exact} as exact from tokens t
+        where (${q.address === null ? sql`false` : sql`t.address = ${q.address}`}
+            or ${exact}
+            or lower(t.name) like lower(${likePrefix(q.text)}) escape '\\')
+          and ${visible} and ${quoteNotIn(q.excludeQuotes)}),
+      v as (
+        select x.token, sum(x.v) as volume from (
+          select c.token, c.volume_ray as v from candles c join m on m.address = c.token
+            where c.interval = '1h' and c.currency = 'usd'
+              and c.bucket_start >= ${from}::int8 and c.bucket_start < ${h}::int8
+          union all
+          select s.token, s.volume_usd_ray from swaps s join m on m.address = s.token
+            join pools p on p.pool_id = s.pool_id and p.kind in ('launch', 'entry')
+            where s.ts >= ${h}::int8 and s.ts <= ${q.nowSec}::int8
+        ) x group by x.token)
+      select m.address from m left join v on v.token = m.address
+      order by m.exact desc, coalesce(v.volume, 0) desc, m.address asc
+      limit ${q.limit}`,
+  );
+  return rows.map((r) => r.address);
+}
+
+/**
+ * Whether a token that is not hidden has `symbol` as its symbol, in any case, whatever it is
+ * paired with: the launch form's warning that a ticker is taken.
+ */
+export async function symbolTaken(db: Reader, symbol: string): Promise<boolean> {
+  const [row] = await queryRows<{ taken: boolean }>(
+    db,
+    sql`select exists(select 1 from tokens t
+      where lower(t.symbol) = lower(${symbol}) and ${visible}) as taken`,
+  );
+  return row?.taken ?? false;
+}

@@ -12,6 +12,7 @@ import { healthRoutes } from './routes/health.ts';
 import { marketsRoutes } from './routes/markets.ts';
 import { pointsRoutes } from './routes/points.ts';
 import { protocolRoutes } from './routes/protocol.ts';
+import { searchRoutes } from './routes/search.ts';
 import { stocksRoutes } from './routes/stocks.ts';
 import { tokensRoutes } from './routes/tokens.ts';
 import { liveStream, streamRoutes } from './stream.ts';
@@ -31,6 +32,7 @@ export function createApp(deps: ApiDeps) {
   app.route('/', geoRoutes());
   app.route('/', healthRoutes(ctx, live?.stream ?? null));
   app.route('/', marketsRoutes(ctx));
+  app.route('/', searchRoutes(ctx));
   app.route('/', tokensRoutes(ctx));
   app.route('/', stocksRoutes(ctx));
   app.route('/', pointsRoutes(ctx));

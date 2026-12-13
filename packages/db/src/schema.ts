@@ -322,6 +322,11 @@ export const tokens = pgTable(
     // Claimable creator fees of an account (`/v1/accounts`), which go to the payout wallet;
     // without it the profile scans every token.
     index('tokens_payout_wallet_idx').on(t.payoutWallet),
+    // Search (`/v1/search`): a symbol in any case, and the ticker warning of the launch form.
+    index('tokens_symbol_lower_idx').on(sql`lower(${t.symbol})`),
+    // Search by name prefix in any case: `lower(name) like 'pre%'` needs the pattern operator
+    // class, since the database collation need not be C.
+    index('tokens_name_lower_prefix_idx').on(sql`lower(${t.name}) text_pattern_ops`),
     ...hex('tokens', t.address, t.creator, t.quote, t.payoutWallet, t.poolId),
     nonNegative('tokens', t.burned),
   ],

@@ -1,0 +1,2 @@
+CREATE INDEX "tokens_symbol_lower_idx" ON "tokens" USING btree (lower("symbol"));--> statement-breakpoint
+CREATE INDEX "tokens_name_lower_prefix_idx" ON "tokens" USING btree (lower("name") text_pattern_ops);
