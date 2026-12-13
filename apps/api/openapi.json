@@ -637,7 +637,7 @@
         "type": "object"
       },
       "PoolKey": {
-        "description": "The launch pool, as the Launcher created it: what a swap of the token routes through.",
+        "description": "An Ekubo pool key, `token0` below `token1`; `fee` and `tick_spacing` are integers as decimal strings.",
         "properties": {
           "extension": {
             "description": "A Starknet address: 0x and 64 lowercase hex digits.",
@@ -1145,7 +1145,14 @@
                 "type": "string"
               },
               "pool_key": {
-                "$ref": "#/components/schemas/PoolKey"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PoolKey"
+                  },
+                  {
+                    "description": "The launch pool, as the Launcher created it: what a swap of the token routes through."
+                  }
+                ]
               },
               "position_id": {
                 "description": "An exact decimal string.",

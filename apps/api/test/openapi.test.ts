@@ -125,6 +125,26 @@ describe('openapi.json', () => {
     );
   });
 
+  it('keeps the PoolKey component generic, each use describing its own pool', () => {
+    type Field = { $ref?: string; allOf?: { $ref?: string; description?: string }[] };
+    type Schema = {
+      description?: string;
+      properties?: Record<string, Field>;
+      allOf?: { properties?: Record<string, Field> }[];
+    };
+    const doc = JSON.parse(renderOpenApi()) as { components: { schemas: Record<string, Schema> } };
+    const { PoolKey, TokenDetail, Stock } = doc.components.schemas;
+    expect(PoolKey?.description).toMatch(/^An Ekubo pool key/);
+    const detail = TokenDetail?.properties ?? TokenDetail?.allOf?.at(-1)?.properties ?? {};
+    for (const [field, text] of [
+      [detail.pool_key, /launch pool/],
+      [Stock?.properties?.entry_pool, /entry pool/],
+    ] as const) {
+      expect(field?.allOf?.[0]?.$ref).toBe('#/components/schemas/PoolKey');
+      expect(field?.allOf?.[1]?.description).toMatch(text);
+    }
+  });
+
   it('documents the stream figures of /v1/health as informational', () => {
     type Schema = {
       description?: string;

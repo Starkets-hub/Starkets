@@ -17,6 +17,7 @@ import { protocolRoutes } from './routes/protocol.ts';
 import { quotesRoutes } from './routes/quotes.ts';
 import { searchRoutes } from './routes/search.ts';
 import { stocksRoutes } from './routes/stocks.ts';
+import { PoolKey } from './schemas.ts';
 import { tokensRoutes } from './routes/tokens.ts';
 import { liveStream, streamRoutes } from './stream.ts';
 
@@ -33,6 +34,10 @@ export function createApp(deps: ApiDeps) {
   // answer to the web app, the geo edge's own included, carries its header.
   app.use(webCors(deps.webOrigins ?? DEFAULT_WEB_ORIGINS));
   app.use(geoEdge(deps.geo));
+
+  // Shared components first, so a route that describes one of its fields gets its own
+  // description beside the reference rather than overwriting the component's.
+  app.openAPIRegistry.register('PoolKey', PoolKey);
 
   app.route('/', geoRoutes());
   app.route('/', healthRoutes(ctx, live?.stream ?? null));
