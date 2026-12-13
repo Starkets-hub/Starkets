@@ -93,7 +93,9 @@ describe('GET /v1/tokens/:address', () => {
       },
     });
 
-    // A tax that does not divide 2^128 evenly is floored.
+    // Passthrough check only: `addToken` stores the floored fee itself, so this proves the API
+    // serves the stored key exactly, a 38-digit fee included. The proof that the indexer stores
+    // floor(tax_bps * 2^128 / 10000) is the smoke launch above.
     const db = await freshDb();
     await addToken(db, { address: T1, taxBps: 333 });
     const seeded = (await get(appFor(db), `/v1/tokens/${T1}`)).body.data as {
