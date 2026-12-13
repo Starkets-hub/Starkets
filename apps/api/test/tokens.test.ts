@@ -1,5 +1,5 @@
 import { fromDecimalString, memePriceRay, mulDiv, RAY, toDecimalString } from '@starkets/chain';
-import { claims, feeCollections, swaps, tokens } from '@starkets/db';
+import { claims, feeCollections, swaps, tokens, ZERO_FELT } from '@starkets/db';
 import { DEPLOYER, replaySmoke, SMOKE_TOKEN, STRK } from '@starkets/indexer/testing';
 import { desc, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,34 @@ describe('GET /v1/tokens/:address', () => {
       status: 'visible',
     });
     expect(body.data).not.toHaveProperty('stock');
+  });
+
+  it('token detail carries the launch pool key with fee = floor(tax_bps * 2^128 / 10000)', async () => {
+    // The indexed smoke launch: the pool key the indexer stored from TokenLaunched.
+    const { app } = await smoke();
+    const memeFirst = BigInt(SMOKE_TOKEN) < BigInt(STRK);
+    const { body } = await get(app, `/v1/tokens/${SMOKE_TOKEN}`);
+    expect(body.data).toMatchObject({
+      tax_bps: 100,
+      meme_is_token0: memeFirst,
+      pool_key: {
+        token0: memeFirst ? SMOKE_TOKEN : STRK,
+        token1: memeFirst ? STRK : SMOKE_TOKEN,
+        fee: ((100n * 2n ** 128n) / 10_000n).toString(),
+        tick_spacing: '1000',
+        extension: ZERO_FELT,
+      },
+    });
+
+    // A tax that does not divide 2^128 evenly is floored.
+    const db = await freshDb();
+    await addToken(db, { address: T1, taxBps: 333 });
+    const seeded = (await get(appFor(db), `/v1/tokens/${T1}`)).body.data as {
+      pool_key: { fee: string };
+    };
+    expect(seeded).toMatchObject({ tax_bps: 333, meme_is_token0: false });
+    expect(seeded.pool_key.fee).toBe('11331402818467250833330374427477881441');
+    expect(BigInt(seeded.pool_key.fee)).toBe((333n * 2n ** 128n) / 10_000n);
   });
 
   it('is 404 for an address that is not a launch token', async () => {

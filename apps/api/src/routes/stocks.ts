@@ -19,9 +19,10 @@ import {
   MarketState,
   notFoundResponse,
   ok,
+  PoolKey,
   StockReference,
 } from '../schemas.ts';
-import { ray, rayOrNull, units } from '../serialize.ts';
+import { poolKeyView, ray, rayOrNull, units } from '../serialize.ts';
 import {
   marketStateView,
   PROVENANCE,
@@ -43,6 +44,9 @@ const Stock = z
     market_state: MarketState,
     entry_depth_usd: Decimal.openapi({
       description: 'USD value of both sides of the entry pool within 10% of the current price.',
+    }),
+    entry_pool: PoolKey.openapi({
+      description: 'The official stock/USDC entry pool, from the network config.',
     }),
     stock_inventory: Decimal.openapi({
       description: 'Stock tokens a buyer can take before the price rises 10%.',
@@ -118,6 +122,7 @@ export function stocksRoutes(ctx: ApiContext) {
           ...(await referenceView(ctx, s.stock, s.priceUsdRay)),
           market_state: marketState,
           entry_depth_usd: ray(s.depthUsdRay),
+          entry_pool: poolKeyView(s.stock.entryPool),
           stock_inventory: units(s.inventory, s.stock.decimals),
           status: stockStatus(s),
         })),

@@ -158,6 +158,8 @@ export interface SeedToken {
   payoutWallet?: string;
   name?: string;
   symbol?: string;
+  /** 100 (1%) by default. */
+  taxBps?: number;
   launchedAt?: number;
   memeIsToken0?: boolean;
   initialTick?: bigint;
@@ -182,6 +184,7 @@ export const launchPool = (token: string): string => felt(BigInt(token) - (0x7f0
 
 export async function addToken(db: Db, t: SeedToken): Promise<void> {
   const quote = t.quote ?? USDC;
+  const taxBps = t.taxBps ?? 100;
   await db.insert(tokens).values({
     address: t.address,
     creator: t.creator ?? felt(0xc0c0),
@@ -190,7 +193,7 @@ export async function addToken(db: Db, t: SeedToken): Promise<void> {
     symbol: t.symbol ?? 'SEED',
     metadataUri: '',
     metadata: t.metadata ?? null,
-    taxBps: 100,
+    taxBps,
     creatorWalletBps: 5000,
     payoutWallet: t.payoutWallet ?? felt(0xfee0),
     guardSeconds: 600,
@@ -212,7 +215,8 @@ export async function addToken(db: Db, t: SeedToken): Promise<void> {
     poolId: launchPool(t.address),
     token0,
     token1,
-    fee: 0n,
+    // As the Launcher builds it: the tax as a 0.128 fixed-point fee, floored.
+    fee: (BigInt(taxBps) << 128n) / 10_000n,
     tickSpacing: 1000n,
     extension: ZERO_FELT,
     kind: 'launch',

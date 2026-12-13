@@ -11,6 +11,7 @@ import {
   candleRange,
   earnings,
   holders,
+  launchPoolKey,
   marketStats,
   protocolConfigRow,
   type TokenRow,
@@ -37,13 +38,14 @@ import {
   notFoundResponse,
   ok,
   Percent,
+  PoolKey,
   pageEnvelope,
   QuoteRef,
   StockReference,
   timeQuery,
   UnixSeconds,
 } from '../schemas.ts';
-import { MEME_DECIMALS, percent, TOTAL_SUPPLY, units } from '../serialize.ts';
+import { MEME_DECIMALS, percent, poolKeyView, TOTAL_SUPPLY, units } from '../serialize.ts';
 import { Candle, candleItem } from '../views/candle.ts';
 import { marketStateView, PROVENANCE, referenceView } from '../views/stock.ts';
 import { publicMetadata, quoteRef, statusOf, TokenItem, tokenItem } from '../views/token-item.ts';
@@ -109,6 +111,11 @@ const TokenDetail = TokenItem.extend({
   guard_ends_at: UnixSeconds,
   payout_wallet: Address,
   creator_wallet_bps: z.number().int(),
+  pool_key: PoolKey.openapi({
+    description:
+      'The launch pool, as the Launcher created it: what a swap of the token routes through.',
+  }),
+  meme_is_token0: z.boolean().openapi({ description: 'Whether the token is `pool_key.token0`.' }),
   metadata: Metadata.nullable().openapi({
     description: 'Null until fetched, when unavailable, and for a hidden token.',
   }),
@@ -277,6 +284,9 @@ export function tokensRoutes(ctx: ApiContext) {
         const row = await existing(scope, address, geoOf(c).stocks);
         const stats = await marketStats(scope.tx, [address], now);
         const item = await tokenItem(scope, row, stats.get(address), ctx.ipfsGateway);
+        const poolKey = await launchPoolKey(scope.tx, address);
+        // The indexer stores a launch pool in the transaction that stores its token.
+        if (poolKey === null) throw new Error(`launch pool of ${address} is not indexed`);
         const hidden = statusOf(row) === 'hidden';
         const stockAsset = ctx.network.stocks.find((s) => s.address === row.quote);
         return {
@@ -291,6 +301,8 @@ export function tokensRoutes(ctx: ApiContext) {
             guard_ends_at: row.launchedAt + row.guardSeconds,
             payout_wallet: row.payoutWallet,
             creator_wallet_bps: row.creatorWalletBps,
+            pool_key: poolKeyView(poolKey),
+            meme_is_token0: row.memeIsToken0,
             metadata:
               hidden || row.metadata === null
                 ? null

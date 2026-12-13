@@ -2,6 +2,7 @@
  * Launch token reads: the stored row with its pool state and moderation, its trades, holders
  * and fee earnings. Amounts stay raw `bigint` token units; the API applies decimals.
  */
+import type { PoolKey } from '@starkets/chain';
 import { and, asc, desc, eq, gt, inArray, ne, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Db, DbTx } from '../client.ts';
@@ -90,6 +91,25 @@ export async function tokenRows(db: Reader, addresses: readonly string[]): Promi
 /** The row of one launch token, or null when `address` is not one. */
 export async function tokenRow(db: Reader, address: string): Promise<TokenRow | null> {
   const [row] = await tokenRows(db, [address]);
+  return row ?? null;
+}
+
+/**
+ * The key of `token`'s launch pool as the indexer stored it from TokenLaunched, or null when
+ * `token` is not a launch token.
+ */
+export async function launchPoolKey(db: Reader, token: string): Promise<PoolKey | null> {
+  const [row] = await db
+    .select({
+      token0: pools.token0,
+      token1: pools.token1,
+      fee: pools.fee,
+      tickSpacing: pools.tickSpacing,
+      extension: pools.extension,
+    })
+    .from(tokens)
+    .innerJoin(pools, eq(pools.poolId, tokens.poolId))
+    .where(eq(tokens.address, token));
   return row ?? null;
 }
 

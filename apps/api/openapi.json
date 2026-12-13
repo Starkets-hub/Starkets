@@ -636,6 +636,46 @@
         ],
         "type": "object"
       },
+      "PoolKey": {
+        "description": "The launch pool, as the Launcher created it: what a swap of the token routes through.",
+        "properties": {
+          "extension": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "fee": {
+            "description": "A 0.128 fixed-point fraction, as an integer: the fee is `fee / 2^128`.",
+            "example": "340282366920938463463374607431768211",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "tick_spacing": {
+            "description": "An exact decimal string.",
+            "example": "1000",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "token0": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "token1": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token0",
+          "token1",
+          "fee",
+          "tick_spacing",
+          "extension"
+        ],
+        "type": "object"
+      },
       "Protocol": {
         "properties": {
           "platform_token": {
@@ -875,6 +915,16 @@
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "type": "string"
           },
+          "entry_pool": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PoolKey"
+              },
+              {
+                "description": "The official stock/USDC entry pool, from the network config."
+              }
+            ]
+          },
           "full_name": {
             "type": "string"
           },
@@ -943,6 +993,7 @@
           "deviation_warn",
           "market_state",
           "entry_depth_usd",
+          "entry_pool",
           "stock_inventory",
           "status"
         ],
@@ -1081,6 +1132,10 @@
               "initial_tick": {
                 "type": "integer"
               },
+              "meme_is_token0": {
+                "description": "Whether the token is `pool_key.token0`.",
+                "type": "boolean"
+              },
               "metadata": {
                 "$ref": "#/components/schemas/TokenMetadata"
               },
@@ -1088,6 +1143,9 @@
                 "description": "A Starknet address: 0x and 64 lowercase hex digits.",
                 "pattern": "^0x[0-9a-f]{64}$",
                 "type": "string"
+              },
+              "pool_key": {
+                "$ref": "#/components/schemas/PoolKey"
               },
               "position_id": {
                 "description": "An exact decimal string.",
@@ -1106,6 +1164,8 @@
               "guard_ends_at",
               "payout_wallet",
               "creator_wallet_bps",
+              "pool_key",
+              "meme_is_token0",
               "metadata"
             ],
             "type": "object"

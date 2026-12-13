@@ -3,7 +3,7 @@
  * strings (never a JS number, never an exponent); percentages and ratios as decimal strings
  * truncated towards zero at six fractional digits.
  */
-import { GRAD_TICK_DELTA, RAY, toDecimalString } from '@starkets/chain';
+import { GRAD_TICK_DELTA, type PoolKey, RAY, toDecimalString } from '@starkets/chain';
 
 /** Raw supply of every launch token: 10^9 whole tokens of 18 decimals. */
 export const TOTAL_SUPPLY = 10n ** 27n;
@@ -54,3 +54,20 @@ export function progress(initialTick: bigint, tick: bigint | null, memeIsToken0:
 export function marketCapUsdRay(priceUsdRay: bigint, burned: bigint): bigint {
   return (priceUsdRay * (TOTAL_SUPPLY - burned)) / 10n ** BigInt(MEME_DECIMALS);
 }
+
+export interface PoolKeyView {
+  token0: string;
+  token1: string;
+  fee: string;
+  tick_spacing: string;
+  extension: string;
+}
+
+/** An Ekubo pool key with its u128 integers as decimal strings. */
+export const poolKeyView = (k: PoolKey): PoolKeyView => ({
+  token0: k.token0,
+  token1: k.token1,
+  fee: k.fee.toString(),
+  tick_spacing: k.tickSpacing.toString(),
+  extension: k.extension,
+});

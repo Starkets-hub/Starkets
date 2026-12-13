@@ -1,4 +1,4 @@
-import { pointsLedger } from '@starkets/db';
+import { pointsLedger, ZERO_FELT } from '@starkets/db';
 import { describe, expect, it } from 'vitest';
 import {
   addEntryPool,
@@ -15,6 +15,7 @@ import {
   Q128,
   STOCK,
   setIndexed,
+  USDC,
 } from './support.ts';
 
 // The spec 5.8 line, its separators spelled as code points.
@@ -73,6 +74,22 @@ describe('GET /v1/stocks', () => {
     expect(Number(row?.entry_depth_usd) / depth).toBeCloseTo(1, 6);
     expect(Number(row?.stock_inventory) / (stock / 1e18)).toBeCloseTo(1, 6);
     expect(row?.entry_depth_usd).toMatch(/^\d+\.\d+$/);
+  });
+
+  it('stocks carry their entry pool key', async () => {
+    const db = await listed(2n * 10n ** 15n, true);
+    const [row] = (await get(appFor(db), '/v1/stocks')).body.data as StockRow[];
+    expect(row?.entry_pool).toEqual({
+      token0: USDC,
+      token1: STOCK,
+      fee: '0',
+      tick_spacing: '1000',
+      extension: ZERO_FELT,
+    });
+    // From the network config: there before the indexer has seen the pool.
+    const fresh = await freshDb();
+    const [early] = (await get(appFor(fresh), '/v1/stocks')).body.data as StockRow[];
+    expect(early?.entry_pool).toEqual(row?.entry_pool);
   });
 
   it('withholds a reference older than 15 minutes while the market is open', async () => {

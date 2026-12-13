@@ -138,6 +138,22 @@ export const QuoteRef = z
     description: 'A quote asset; symbol and kind are null for an asset the API has no config for.',
   });
 
+export const PoolKey = z
+  .object({
+    token0: Address,
+    token1: Address,
+    fee: Decimal.openapi({
+      description: 'A 0.128 fixed-point fraction, as an integer: the fee is `fee / 2^128`.',
+      example: '340282366920938463463374607431768211',
+    }),
+    tick_spacing: Decimal.openapi({ example: '1000' }),
+    extension: Address,
+  })
+  .openapi('PoolKey', {
+    description:
+      'An Ekubo pool key, `token0` below `token1`; `fee` and `tick_spacing` are integers as decimal strings.',
+  });
+
 export const MarketState = z
   .object({
     state: z.enum(['open', 'closed']),
