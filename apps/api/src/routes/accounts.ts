@@ -98,7 +98,7 @@ export function accountsRoutes(ctx: ApiContext) {
           claimable: owed.map((o) => ({
             token: o.token,
             quote: quoteRef(scope, o.quote),
-            quote_amount: units(o.quoteAmount, scope.quote(o.quote)?.decimals ?? 18),
+            quote_amount: units(o.quoteAmount, scope.quoteDecimals(o.quote)),
             meme_amount: units(o.memeAmount, MEME_DECIMALS),
           })),
           points: await pointsOf(scope, account),

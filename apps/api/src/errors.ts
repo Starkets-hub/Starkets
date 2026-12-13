@@ -38,8 +38,14 @@ export class ApiError extends Error {
   readonly status: ContentfulStatusCode;
   readonly code: ErrorCode;
 
-  constructor(status: ContentfulStatusCode, code: ErrorCode, message: string) {
-    super(message);
+  /** `cause`: for an internal error, the failure it answers for, which only the log shows. */
+  constructor(
+    status: ContentfulStatusCode,
+    code: ErrorCode,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
     this.status = status;
     this.code = code;
   }
@@ -73,8 +79,18 @@ const queryTimeout = () =>
     'The query ran past its time limit; narrow the request or retry in a few seconds.',
   );
 
-const internalError = () =>
-  new ApiError(500, 'internal_error', 'The server failed to answer; retry in a few seconds.');
+const internalError = (cause: unknown) =>
+  new ApiError(500, 'internal_error', 'The server failed to answer; retry in a few seconds.', {
+    cause,
+  });
+
+/**
+ * The log line for an internal error: the masked message and stack frames of the failure it
+ * answers for (its `cause`), never the raw error object.
+ */
+export function internalErrorLine(apiError: ApiError, err: unknown): string {
+  return `internal_error: ${reasonWithStack(apiError.cause ?? err)}`;
+}
 
 // SQLSTATE classes 08 (connection exception) and 57P (operator intervention, such as a server
 // shutdown); the socket and DNS errors Node reports for an unreachable server; and the codes
@@ -115,7 +131,7 @@ export function toApiError(err: unknown): ApiError {
   if (found.some((c) => CONNECTION_SQLSTATE.test(c) || CONNECTION_CODES.has(c))) {
     return databaseUnavailable();
   }
-  return internalError();
+  return internalError(err);
 }
 
 export function errorBody(err: ApiError) {
@@ -126,7 +142,7 @@ export const respondError = (c: Context, err: ApiError) => c.json(errorBody(err)
 
 export const onError: ErrorHandler = (err, c) => {
   const apiError = toApiError(err);
-  if (apiError.code === 'internal_error') console.error(`internal_error: ${reasonWithStack(err)}`);
+  if (apiError.code === 'internal_error') console.error(internalErrorLine(apiError, err));
   return respondError(c, apiError);
 };
 

@@ -60,7 +60,14 @@ import {
   DEFAULT_STREAM_SEED_CONCURRENCY,
 } from './config.ts';
 import { type ApiContext, nowSec } from './context.ts';
-import { ApiError, type ErrorCode, errorBody, stocksUnavailable, toApiError } from './errors.ts';
+import {
+  ApiError,
+  type ErrorCode,
+  errorBody,
+  internalErrorLine,
+  stocksUnavailable,
+  toApiError,
+} from './errors.ts';
 import { type GeoTier, geoOf } from './geo.ts';
 import { createListenWatchdog } from './listen-watchdog.ts';
 import { isStockPaired, type ReadScope, read } from './read.ts';
@@ -574,7 +581,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
   function replyError(conn: Connection, err: unknown, channel?: string): void {
     const apiError = toApiError(err);
     if (apiError.code === 'internal_error') {
-      console.error(`stream: internal_error: ${reasonWithStack(err)}`);
+      console.error(`stream: ${internalErrorLine(apiError, err)}`);
     }
     reply(conn, channel === undefined ? errorBody(apiError) : { channel, ...errorBody(apiError) });
   }
@@ -755,10 +762,11 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
       return { kind: 'resync', position: await positionOf(scope, channel.spec) } as const;
     }
     if (rows.length === 0) return { kind: 'none' } as const;
-    const decimals = (channel.quote === null ? undefined : scope.quote(channel.quote))?.decimals;
+    // A trades channel always has its token's quote; an unknown one is an internal error.
+    const decimals = scope.quoteDecimals(channel.quote ?? token);
     return {
       kind: 'trades',
-      rows: rows.map((t) => ({ key: keyOf(t), item: tradeItem(t, decimals ?? 18) })),
+      rows: rows.map((t) => ({ key: keyOf(t), item: tradeItem(t, decimals) })),
     } as const;
   }
 
@@ -1087,7 +1095,7 @@ export function createStream(ctx: ApiContext, deps: StreamDeps): Stream {
     const more = unreported > 0 ? ` (and ${unreported} more since the last report)` : '';
     unreported = 0;
     if (apiError.code === 'internal_error') {
-      console.error(`stream: refresh failed${more}: ${reasonWithStack(err)}`);
+      console.error(`stream: refresh failed${more}: ${reasonWithStack(apiError.cause ?? err)}`);
     } else console.warn(`stream: refresh failed (${apiError.code})${more}; retrying`);
   }
 

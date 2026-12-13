@@ -29,6 +29,11 @@ export interface ReadScope {
   quoteUsd(quote: string): Promise<bigint | null>;
   quote(address: string): QuoteAsset | undefined;
   /**
+   * Decimals of `quote`, to scale its raw amounts. Throws (an internal error) for a quote the
+   * network config does not list: amounts are never scaled by a guess.
+   */
+  quoteDecimals(quote: string): number;
+  /**
    * The stock quotes as of this snapshot: the enrolled stocks of the network config, and every
    * quote an executed QuoteRegistry config ever marked as a stock (a stock quote can go live
    * on-chain before any config release names it). Read once per request, never cached across
@@ -60,6 +65,14 @@ export function lagSeconds(now: number, progress: IndexerProgress): number {
   const behind = progress.cursorBlock < progress.headBlock && progress.cursorTimestamp !== null;
   const blockAge = behind ? now - (progress.cursorTimestamp as number) : 0;
   return Math.max(0, liveness, blockAge);
+}
+
+/** A stored row names a quote the network config does not list, so its decimals are unknown. */
+export class UnknownQuoteError extends Error {
+  override readonly name = 'UnknownQuoteError';
+  constructor(network: string, quote: string) {
+    super(`quote ${quote} has no config on ${network}, so its amounts cannot be scaled`);
+  }
 }
 
 export function metaOf(ctx: ApiContext, progress: IndexerProgress): Meta {
@@ -129,6 +142,11 @@ function transaction<T>(
         meta: metaOf(ctx, progress),
         quoteUsd,
         quote: (address) => ctx.quotes.get(address),
+        quoteDecimals: (address) => {
+          const asset = ctx.quotes.get(address);
+          if (asset === undefined) throw new UnknownQuoteError(ctx.network.name, address);
+          return asset.decimals;
+        },
         stockQuotes,
       });
     },

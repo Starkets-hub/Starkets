@@ -76,8 +76,6 @@ async function existing(
   return row;
 }
 
-const quoteDecimals = (scope: ReadScope, quote: string) => scope.quote(quote)?.decimals ?? 18;
-
 // ---------------------------------------------------------------------------------------
 // Token
 // ---------------------------------------------------------------------------------------
@@ -322,7 +320,6 @@ export function tokensRoutes(ctx: ApiContext) {
             ]).map(Number);
       const body = await read(ctx, async (scope) => {
         const row = await existing(scope, address, geoOf(c).stocks);
-        const decimals = quoteDecimals(scope, row.quote);
         const rows = await trades(
           scope.tx,
           address,
@@ -332,7 +329,8 @@ export function tokensRoutes(ctx: ApiContext) {
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         return {
-          data: page.map((t) => tradeItem(t, decimals)),
+          // Scaled per trade, so an empty page needs no quote decimals.
+          data: page.map((t) => tradeItem(t, scope.quoteDecimals(row.quote))),
           meta: {
             ...scope.meta,
             next_cursor:
@@ -402,7 +400,7 @@ export function tokensRoutes(ctx: ApiContext) {
       const address = normalizeAddress(c.req.valid('param').address);
       const body = await read(ctx, async (scope) => {
         const row = await existing(scope, address, geoOf(c).stocks);
-        const qd = quoteDecimals(scope, row.quote);
+        const qd = scope.quoteDecimals(row.quote);
         const meme = (v: bigint) => units(v, MEME_DECIMALS);
         const quote = (v: bigint) => units(v, qd);
         const e = await earnings(scope.tx, address);
@@ -428,7 +426,7 @@ export function tokensRoutes(ctx: ApiContext) {
             },
             buyback_burns: e.buybacks.map((b) => ({
               token_in: b.tokenIn,
-              amount_in: units(b.amountIn, quoteDecimals(scope, b.tokenIn)),
+              amount_in: units(b.amountIn, scope.quoteDecimals(b.tokenIn)),
               burned: meme(b.burned),
               burns: b.burns,
             })),

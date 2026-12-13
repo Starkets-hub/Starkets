@@ -6,7 +6,7 @@
  */
 import { NETWORK_CONFIGS, resolveNetwork } from '@starkets/chain';
 import { createTestDb, feeCollections, pointsLedger } from '@starkets/db';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseGeoPolicy } from '../src/config.ts';
 import { geoTier } from '../src/geo.ts';
 import { buildOpenApiDocument } from '../src/openapi.ts';
@@ -404,6 +404,7 @@ describe('stock quotes the QuoteRegistry marked', () => {
   const PAIRED_ONLY_ON_CHAIN = [ON_LISTED, ON_DISABLED, ON_RECONFIGURED];
 
   it('closes tokens on a quote any executed config marked as a stock', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const app = await registry();
     expect(bare.stocks).toEqual([]);
     for (const headers of [from('US'), from('DE'), NO_HEADER]) {
@@ -413,8 +414,11 @@ describe('stock quotes the QuoteRegistry marked', () => {
           expect({ path, status, body }).toEqual({ path, status: 451, body: STOCKS_UNAVAILABLE });
         }
       }
+      // Open to every country. Its quote has no config, so its decimals are unknown and the
+      // earnings, which scale quote amounts, answer internal_error rather than guess them.
       for (const path of tokenPaths(ON_CRYPTO)) {
-        expect([path, (await get(app, path, headers)).status]).toEqual([path, 200]);
+        const status = path.endsWith('/earnings') ? 500 : 200;
+        expect([path, (await get(app, path, headers)).status]).toEqual([path, status]);
       }
       for (const list of ['new', 'stock']) {
         const { body } = await get(app, `/v1/markets?filter=${list}`, headers);
@@ -428,6 +432,7 @@ describe('stock quotes the QuoteRegistry marked', () => {
       expect(account.holdings.map((h) => h.token)).toEqual([ON_CRYPTO]);
       expect(account.created.map((c) => c.token)).toEqual([ON_CRYPTO]);
     }
+    error.mockRestore();
   });
 
   it('lists them as stock-paired where stocks are open', async () => {

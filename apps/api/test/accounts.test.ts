@@ -1,5 +1,5 @@
 import { feeCollections, pointsLedger } from '@starkets/db';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   addBalance,
   addToken,
@@ -68,6 +68,37 @@ describe('GET /v1/points', () => {
 });
 
 describe('GET /v1/accounts/:address', () => {
+  it('fails with internal_error rather than scale fees in a quote it has no decimals for', async () => {
+    const db = await freshDb();
+    // A quote no network config lists: its decimals are unknown.
+    const unknownQuote = felt(0x0bad);
+    await addToken(db, { address: meme(1), creator: ME, payoutWallet: ME, quote: unknownQuote });
+    await db.insert(feeCollections).values({
+      txHash: felt(0xfee2),
+      eventIndex: 0,
+      txIndex: 0,
+      blockNumber: 960,
+      ts: NOW - 60,
+      token: meme(1),
+      creatorMeme: 0n,
+      burnMeme: 0n,
+      creatorQuote: 1_500_000n,
+      creatorBuybackQuote: 0n,
+      protocolQuote: 0n,
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { status, body } = await get(appFor(db), `/v1/accounts/${ME}`);
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ error: { code: 'internal_error' } });
+      expect(String(error.mock.calls[0]?.[0])).toContain(
+        `quote ${unknownQuote} has no config on sepolia`,
+      );
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('lists holdings with their value, created tokens, claimable fees and Points', async () => {
     const db = await freshDb();
     // $0.000001 per meme.

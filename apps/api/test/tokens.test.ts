@@ -2,7 +2,7 @@ import { fromDecimalString, memePriceRay, mulDiv, RAY, toDecimalString } from '@
 import { claims, feeCollections, swaps, tokens } from '@starkets/db';
 import { DEPLOYER, replaySmoke, SMOKE_TOKEN, STRK } from '@starkets/indexer/testing';
 import { desc, eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   addBalance,
   addCandle,
@@ -153,6 +153,24 @@ describe('GET /v1/tokens/:address', () => {
     // The reference is cached: a second request does not ask Hermes again.
     await get(app, `/v1/tokens/${T1}`);
     expect(fetchStub.calls).toBe(1);
+  });
+
+  it('fails trades with internal_error rather than scale them in a quote of unknown decimals', async () => {
+    const db = await freshDb();
+    const unknownQuote = felt(0x0bad);
+    await addToken(db, { address: T1, quote: unknownQuote });
+    await addSwap(db, { token: T1, ts: NOW - HOUR });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { status, body } = await get(appFor(db), `/v1/tokens/${T1}/trades`);
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ error: { code: 'internal_error' } });
+      expect(String(error.mock.calls[0]?.[0])).toContain(
+        `quote ${unknownQuote} has no config on sepolia`,
+      );
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('prices a stock-paired token from an entry pool that has no swap since its seed', async () => {
