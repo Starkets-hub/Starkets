@@ -11,7 +11,7 @@ export const LAUNCH_TOKEN_DECIMALS = 18;
 const RAY_DECIMALS = 27;
 
 /**
- * `amount` raw units as whole tokens, RAY-scaled: `amount × 10^(27 − decimals)`, exact for
+ * `amount` raw units as whole tokens, RAY-scaled: `amount * 10^(27 - decimals)`, exact for
  * decimals up to 27 (every real token) and floored above.
  */
 export function wholeRay(amount: bigint, decimals: number): bigint {

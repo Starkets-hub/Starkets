@@ -105,7 +105,7 @@ describe('poolQuoteUsdRay', () => {
     expect(poolQuoteUsdRay(high, Q128 * 10n ** 12n)).toBe(RAY / 10n ** 12n);
   });
 
-  it('is the swap handler conversion times the other token’s USD price', () => {
+  it("is the swap handler conversion times the other token's USD price", () => {
     const [strk] = poolQuotes(pooledSepolia());
     if (strk === undefined) throw new Error('no STRK pool');
     const sqrt = 3n * 10n ** 21n + 12345n;

@@ -65,7 +65,7 @@ describe('marketState', () => {
     expect(marketState(at('2026-12-23T20:00:00Z')).nextOpen).toBe('2026-12-24T14:30:00.000Z');
   });
 
-  it('carries the next open across New Year’s Day into 2027', () => {
+  it("carries the next open across New Year's Day into 2027", () => {
     expect(marketState(at('2026-12-31T21:00:00Z')).nextOpen).toBe('2027-01-04T14:30:00.000Z');
   });
 
@@ -80,9 +80,9 @@ describe('marketState', () => {
   });
 
   it.each([
-    ['2027-01-01', 'New Year’s Day'],
+    ['2027-01-01', "New Year's Day"],
     ['2027-01-18', 'Martin Luther King, Jr. Day'],
-    ['2027-02-15', 'Washington’s Birthday'],
+    ['2027-02-15', "Washington's Birthday"],
     ['2027-03-26', 'Good Friday'],
     ['2027-05-31', 'Memorial Day'],
     ['2027-06-18', 'Juneteenth, observed'],
