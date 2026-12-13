@@ -78,7 +78,7 @@ pnpm --filter api start               # as many as needed, each on its own PORT
 
 Run `pnpm db:migrate` before starting a new release. The indexer listens on no port. The API serves `http://<host>:<PORT>/v1/...` and the stream at `ws://<host>:<PORT>/v1/stream`; the OpenAPI document is `apps/api/openapi.json`.
 
-On SIGINT or SIGTERM the API closes stream sockets with 1001, then its connections; a listen connection that no longer answers is dropped after 5 s, and a stop that still takes more than 10 s ends with `Shutdown took longer than 10 s; exiting now.` and exit code 1.
+On SIGINT or SIGTERM the API closes stream sockets with 1001, then its connections; a listen connection that no longer answers is dropped after 5 s, and a stop that still takes more than 10 s ends with `Shutdown took longer than 10 s; exiting now.` and exit code 1. An unhandled rejection or exception ends either process with exit code 1 after one masked line (`Unhandled rejection (...); exiting.` or `Uncaught exception (...); exiting.`) and its stack frames.
 
 Size Postgres `max_connections` for: the indexer's pool (10) plus its lock connection (1), and per API process its query pool (10) plus one listen connection.
 
