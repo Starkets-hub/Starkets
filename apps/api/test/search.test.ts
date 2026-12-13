@@ -86,6 +86,35 @@ describe('GET /v1/search', () => {
     expect(tokensOf(body)).toEqual([PEPE_CLASSIC, PEPE_WORLD, DOG]);
   });
 
+  it('a one-character q matches an exact symbol but not name prefixes', async () => {
+    const db = await freshDb();
+    await addToken(db, { address: PEPE, name: 'Zed', symbol: 'A' });
+    await addToken(db, { address: DOG, name: 'Apple Dog', symbol: 'ADOG' });
+    const app = appFor(db);
+    const one = await get(app, '/v1/search?q=a');
+    expect(tokensOf(one.body)).toEqual([PEPE]);
+    expect(one.body.exact_symbol).toBe(true);
+    expect(tokensOf((await get(app, '/v1/search?q=ap')).body)).toEqual([DOG]);
+    // One character beyond the Basic Multilingual Plane is still one character.
+    expect((await get(app, `/v1/search?q=${encodeURIComponent('\u{1F438}')}`)).body.data).toEqual(
+      [],
+    );
+  });
+
+  it('ranks at most 200 name matches, the first by lowercase name', async () => {
+    const db = await freshDb();
+    const names = Array.from({ length: 201 }, (_, i) => `Cap ${String(i).padStart(3, '0')}`);
+    for (const [i, name] of names.entries()) {
+      await addToken(db, { address: meme(100 + i), name, symbol: `C${i}` });
+    }
+    // The 201st name by order holds all the volume, yet never becomes a candidate; an exact
+    // symbol is never cut by the bound.
+    await addSwap(db, { token: meme(300), ts: NOW - 60, volumeUsdRay: usd('1000') });
+    await addToken(db, { address: PEPE, name: 'Zed', symbol: 'CAP' });
+    const { body } = await get(appFor(db), '/v1/search?q=cap&limit=20');
+    expect(tokensOf(body)).toEqual([PEPE, ...names.slice(0, 19).map((_, i) => meme(100 + i))]);
+  });
+
   it('treats LIKE wildcards in q as plain characters', async () => {
     const db = await freshDb();
     await addToken(db, { address: PEPE, name: 'Pepe', symbol: 'PEPE' });

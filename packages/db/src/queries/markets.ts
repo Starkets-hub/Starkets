@@ -222,26 +222,49 @@ export interface SearchQuery {
   nowSec: number;
 }
 
+/**
+ * Name-prefix matching starts at this many characters (code points): one character would match a
+ * large share of every name. A shorter text still matches an exact symbol or an address.
+ */
+export const NAME_PREFIX_MIN_CHARS = 2;
+
+/**
+ * The bound on name-prefix candidates: at most this many name matches are ranked, the first by
+ * lowercase name in byte order (then address), read in that order from
+ * `tokens_name_lower_prefix_idx`, so a short prefix never sums the 24 h volume of every token
+ * whose name starts with it. Address and exact-symbol matches are never cut by it.
+ */
+export const NAME_CANDIDATES = 200;
+
 /** `text` as a LIKE prefix pattern: `%`, `_` and the escape character match themselves. */
 export const likePrefix = (text: string): string => `${text.replace(/[\\%_]/g, '\\$&')}%`;
 
 /**
  * Tokens matching a search, best first: those whose address is `address`, whose symbol is
- * `text` in any case, or whose name starts with `text` in any case. Hidden tokens and markets
+ * `text` in any case, or whose name starts with `text` in any case (from
+ * `NAME_PREFIX_MIN_CHARS`, and at most `NAME_CANDIDATES` of them). Hidden tokens and markets
  * paired with `excludeQuotes` never match. An exact symbol ranks first, then 24 h USD volume
  * (`volumeRows`, as `top` ranks), then ascending address.
  */
 export async function searchTokens(db: Reader, q: SearchQuery): Promise<string[]> {
   const volumes = volumeRows(dayWindowStart(q.nowSec), q.nowSec, false, sql`select address from m`);
   const exact = sql`lower(t.symbol) = lower(${q.text})`;
+  const listed = sql`${visible} and ${quoteNotIn(q.excludeQuotes)}`;
+  const byName = [...q.text].length >= NAME_PREFIX_MIN_CHARS;
   const rows = await queryRows<{ address: string }>(
     db,
-    sql`with m as (
+    sql`with named as (
+        select t.address from tokens t
+        where ${byName ? sql`lower(t.name) like lower(${likePrefix(q.text)}) escape '\\'` : sql`false`}
+          and ${listed}
+        order by lower(t.name) using ~<~, t.address
+        limit ${NAME_CANDIDATES}),
+      m as (
         select t.address, ${exact} as exact from tokens t
         where (${q.address === null ? sql`false` : sql`t.address = ${q.address}`}
             or ${exact}
-            or lower(t.name) like lower(${likePrefix(q.text)}) escape '\\')
-          and ${visible} and ${quoteNotIn(q.excludeQuotes)}),
+            or t.address in (select address from named))
+          and ${listed}),
       v as (select x.token, sum(x.v) as volume from (${volumes}) x group by x.token)
       select m.address from m left join v on v.token = m.address
       order by m.exact desc, coalesce(v.volume, 0) desc, m.address asc

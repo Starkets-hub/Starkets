@@ -5,7 +5,12 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import { normalizeAddress } from '@starkets/chain';
-import { searchTokens, symbolTaken } from '@starkets/db/queries';
+import {
+  NAME_CANDIDATES,
+  NAME_PREFIX_MIN_CHARS,
+  searchTokens,
+  symbolTaken,
+} from '@starkets/db/queries';
 import { type ApiContext, nowSec } from '../context.ts';
 import { geoOf } from '../geo.ts';
 import { read } from '../read.ts';
@@ -38,8 +43,10 @@ const route = createRoute({
   tags: ['markets'],
   summary: 'Search launch tokens',
   description: [
-    '`q` matches a full address in any valid spelling, a symbol whole and in any case, or the',
-    'start of a name in any case; `%` and `_` match themselves. An exact symbol ranks first, then',
+    '`q` matches a full address in any valid spelling, a symbol whole and in any case, or, from',
+    `${NAME_PREFIX_MIN_CHARS} characters, the start of a name in any case; \`%\` and \`_\` match`,
+    `themselves. At most ${NAME_CANDIDATES} name matches are ranked, the first by lowercase name.`,
+    'An exact symbol ranks first, then',
     '24 h USD volume. Hidden tokens never match, and where stock-paired markets are restricted',
     '(see `/v1/geo`) they never match either.',
   ].join(' '),
