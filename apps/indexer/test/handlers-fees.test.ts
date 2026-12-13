@@ -35,9 +35,9 @@ import {
   stageAdvanced,
   u256,
 } from './events.ts';
-import { type FakeChain, felt, SMOKE_TOKEN, transferEvent } from './fake-rpc.ts';
+import { type FakeChain, felt, SMOKE_TOKEN } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
-import { DEPLOYER, STRK, smokeChain } from './smoke.ts';
+import { STRK, smokeChain } from './smoke.ts';
 
 const network = loadNetwork('sepolia', {});
 const USDC = network.quotes.find((q) => q.symbol === 'USDC')?.address ?? '';
