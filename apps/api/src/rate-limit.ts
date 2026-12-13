@@ -4,8 +4,9 @@
  * replacement: each API process counts on its own, and a restart forgets.
  *
  * Memory is bounded. A client holds at most `limit` timestamps, and at most `maxKeys` clients
- * are tracked: clients are kept in order of their last attempt, so expired ones are dropped
- * from the front as time passes, and past the cap the least recently seen client is forgotten.
+ * are tracked: clients are kept in order of their last admitted attempt (a refused attempt
+ * records nothing and moves nothing), so expired ones are dropped from the front as time
+ * passes, and past the cap the client admitted least recently is forgotten.
  */
 import { isIP } from 'node:net';
 import type { Context } from 'hono';
@@ -21,7 +22,7 @@ export type Admission = { allowed: true } | { allowed: false; retryAfterSeconds:
 
 export class SlidingWindowLimiter {
   private readonly options: SlidingWindowOptions;
-  /** Attempt times per client, oldest first; the map's order is least recently seen first. */
+  /** Attempt times per client, oldest first; the map is ordered by each newest time. */
   private readonly attempts = new Map<string, number[]>();
 
   constructor(options: SlidingWindowOptions) {
@@ -35,8 +36,8 @@ export class SlidingWindowLimiter {
     const since = now - windowMs;
     this.dropExpired(since);
     const times = (this.attempts.get(key) ?? []).filter((t) => t > since);
-    this.attempts.delete(key);
     if (times.length >= limit) {
+      // Setting a key that is there keeps its place: the map stays ordered by newest attempt.
       this.attempts.set(key, times);
       const oldest = times[0] ?? now;
       return {
@@ -44,6 +45,7 @@ export class SlidingWindowLimiter {
         retryAfterSeconds: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)),
       };
     }
+    this.attempts.delete(key);
     times.push(now);
     while (this.attempts.size >= maxKeys) {
       const first = this.attempts.keys().next();

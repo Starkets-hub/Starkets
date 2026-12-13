@@ -28,6 +28,21 @@ describe('SlidingWindowLimiter', () => {
     expect(l.size).toBe(1);
   });
 
+  it('keeps a refused client in its place, so its expiry is not held up', () => {
+    const clock = { ms: 0 };
+    const l = limiter(clock);
+    l.take('a');
+    l.take('a');
+    clock.ms = 500;
+    l.take('b');
+    clock.ms = 600;
+    expect(l.take('a').allowed).toBe(false);
+    // At 1001 a's attempts have left the window and b's has not: a goes, b stays.
+    clock.ms = 1001;
+    l.take('c');
+    expect(l.size).toBe(2);
+  });
+
   it('tracks at most maxKeys clients, forgetting the least recently seen', () => {
     const clock = { ms: 0 };
     const l = limiter(clock, 3);
