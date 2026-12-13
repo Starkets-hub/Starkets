@@ -11,7 +11,16 @@ import {
   RAY,
   resolveNetwork,
 } from '@starkets/chain';
-import { type ClosableDb, createTestDb, indexerState, pools, swaps, ZERO_FELT } from '@starkets/db';
+import {
+  balances,
+  type ClosableDb,
+  createTestDb,
+  indexerState,
+  pools,
+  swaps,
+  ZERO_FELT,
+} from '@starkets/db';
+import { holders } from '@starkets/db/queries';
 import { poolQuotes, poolQuoteUsdRay } from '@starkets/market';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,7 +31,7 @@ import { createQuoteUsd, UnpricedQuoteError } from '../src/prices.ts';
 import { seedPricingPools } from '../src/reference-pools.ts';
 import { createRpc } from '../src/rpc.ts';
 import { ekuboSwapped, i129, poolInitialized, tokenLaunched, u256 } from './events.ts';
-import { FakeChain, type TxInput } from './fake-rpc.ts';
+import { FakeChain, felt, type TxInput, transferEvent } from './fake-rpc.ts';
 import { indexToHead } from './harness.ts';
 import { LaunchViews, poolFee } from './launches.ts';
 import { DEPLOYER, SMOKE_LAUNCH, STRK } from './smoke.ts';
@@ -355,6 +364,36 @@ describe('pool-priced quotes in the handlers', () => {
     const [state] = await db.select().from(indexerState);
     expect(state?.cursorBlock).toBe(bare.head - 1);
     expect(await launchPricesUsd(db)).toEqual(new Map());
+  });
+
+  it('never counts a reference pool or the tokens it trades as holders', async () => {
+    const chain = launchChain();
+    const trader = felt(0x7a);
+    // A reference swap with the ERC20 transfers in and out of Ekubo Core that come with it,
+    // and a launch swap paying out meme to the same trader.
+    chain.addBlock({
+      ...refSwap(S2),
+      events: [
+        transferEvent(STRK, trader, network.ekubo.core, 10n ** 18n),
+        transferEvent(USDC, network.ekubo.core, trader, 10n ** 4n),
+        ...refSwap(S2).events,
+      ],
+    });
+    chain.addBlock({
+      events: [
+        transferEvent(MEME, ZERO_FELT, network.ekubo.core, 100n),
+        transferEvent(MEME, network.ekubo.core, trader, 5n),
+        ...launchSwap(5n).events,
+      ],
+    });
+    const db = await indexed(chain);
+    for (const token of [STRK, USDC]) expect(await holders(db, token, 100)).toEqual([]);
+    const held = await db.select({ token: balances.token }).from(balances);
+    expect(new Set(held.map((b) => b.token))).toEqual(new Set([MEME]));
+    expect(await holders(db, MEME, 100)).toEqual([
+      { account: network.ekubo.core, amount: 95n },
+      { account: trader, amount: 5n },
+    ]);
   });
 
   it('refuses handlers for pool-priced quotes without a price book to feed', () => {
