@@ -1132,6 +1132,30 @@ describe('failures', () => {
     expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: later }]);
   });
 
+  it("pushes no trade scaled by a guess when the token's quote has no config", async () => {
+    const db = await seeded();
+    const unknown = meme(7);
+    await addToken(db, { address: unknown, quote: felt(0x0bad), sqrtRatio: Q128 });
+    const timers = new ManualTimers();
+    const live = await liveStream({ db, timers });
+    const c = await live.open();
+    await c.subscribe(tradesOf(unknown));
+    await c.subscribe(tradesOf(A));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await addSwap(db, { token: unknown, ts: NOW - 9, block: 1001 });
+    const trade = await addSwap(db, { token: A, ts: NOW - 8, block: 1001 });
+    await commit(live, 1001, [unknown, A]);
+    expect((await c.push(tradesOf(A))).data).toMatchObject([{ tx_hash: trade }]);
+    await settle(live, c);
+    expect(c.on(tradesOf(unknown))).toEqual([]);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toMatch(
+      new RegExp(`^stream: refresh failed: quote ${felt(0x0bad)} has no config on sepolia`),
+    );
+    error.mockRestore();
+  });
+
   it('never gives a channel up for a failure every channel shares', async () => {
     const g = gated(await seeded());
     const { stream, timers } = await directStream(g.db);
