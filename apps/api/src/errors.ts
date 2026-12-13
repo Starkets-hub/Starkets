@@ -101,7 +101,7 @@ export function uploadsRateLimited(limit: number, retryAfterSeconds: number): Ap
   return new ApiError(
     429,
     'rate_limited',
-    `This IP address has made ${limit} uploads in the past hour; try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`,
+    `This IP address has made ${limit} upload attempts, failed ones included, in the past hour; try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`,
   );
 }
 

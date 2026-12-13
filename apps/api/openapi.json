@@ -1858,7 +1858,7 @@
                 }
               }
             },
-            "description": "`rate_limited`: this client IP made too many uploads in the past hour; `Retry-After` says when the next one fits."
+            "description": "`rate_limited`: this client IP made too many upload attempts, failed ones included, in the past hour; `Retry-After` says when the next one fits."
           },
           "451": {
             "content": {

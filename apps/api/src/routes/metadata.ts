@@ -358,7 +358,7 @@ export function metadataRoutes(deps: MetadataDeps) {
       408: errorResponse('`upload_timeout`: the body did not arrive within 30 seconds.'),
       413: errorResponse('`image_too_large`: the image is over 2 MiB.'),
       429: errorResponse(
-        '`rate_limited`: this client IP made too many uploads in the past hour; `Retry-After` says when the next one fits.',
+        '`rate_limited`: this client IP made too many upload attempts, failed ones included, in the past hour; `Retry-After` says when the next one fits.',
       ),
       ...internalErrorResponse,
       451: errorResponse('`region_unavailable`: not available in the region of the request.'),

@@ -567,7 +567,8 @@ describe('POST /v1/metadata', () => {
     expect(limited.body).toEqual({
       error: {
         code: 'rate_limited',
-        message: 'This IP address has made 10 uploads in the past hour; try again in 50 minutes.',
+        message:
+          'This IP address has made 10 upload attempts, failed ones included, in the past hour; try again in 50 minutes.',
       },
     });
     expect(limited.headers.get('Retry-After')).toBe(String(50 * 60));
