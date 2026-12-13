@@ -17,8 +17,8 @@ import { protocolRoutes } from './routes/protocol.ts';
 import { quotesRoutes } from './routes/quotes.ts';
 import { searchRoutes } from './routes/search.ts';
 import { stocksRoutes } from './routes/stocks.ts';
-import { PoolKey } from './schemas.ts';
 import { tokensRoutes } from './routes/tokens.ts';
+import { PoolKey } from './schemas.ts';
 import { liveStream, streamRoutes } from './stream.ts';
 
 export type { ApiDeps } from './context.ts';
