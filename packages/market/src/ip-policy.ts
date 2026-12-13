@@ -1,8 +1,9 @@
 /**
- * Which IP addresses the indexer may connect to when it fetches creator-supplied URLs: public
- * unicast only. IPv4 is denied by range; IPv6 is allowed only inside global unicast (2000::/3),
- * which by construction excludes loopback, unspecified, IPv4-mapped and -compatible, NAT64,
- * link-local, unique-local and multicast, and then denied by range inside it.
+ * Which IP addresses the indexer may connect to when it fetches creator-supplied URLs, and a
+ * metadata link may name as its host: public unicast only. IPv4 is denied by range; IPv6 is
+ * allowed only inside global unicast (2000::/3), which by construction excludes loopback,
+ * unspecified, IPv4-mapped and -compatible, NAT64, link-local, unique-local and multicast, and
+ * then denied by range inside it.
  *
  * Ranges follow the IANA IPv4 and IPv6 Special-Purpose Address Registries: every entry is
  * denied, the anycast services (AS112, AMT) included, since none of them serves metadata. The

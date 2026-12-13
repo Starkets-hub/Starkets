@@ -1,9 +1,11 @@
 /**
  * Parsing of the creator-supplied links in token metadata: the metadata URI itself and the links
  * inside it. Every URL goes through the WHATWG parser, so what is checked is exactly what a
- * client or the fetcher would act on.
+ * client or the fetcher would act on. The indexer reads metadata and the API pins it with these
+ * same rules, so a link the API accepts is never one the indexer drops.
  */
 import { isIP } from 'node:net';
+import { isPublicAddress } from './ip-policy.ts';
 
 /** Longest link accepted, both as given and once serialised. */
 export const MAX_LINK_LENGTH = 2048;
@@ -52,4 +54,36 @@ export function parseHttpsLink(value: string): URL | undefined {
 export function ipLiteralHost(url: URL): string | undefined {
   const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
   return isIP(host) === 0 ? undefined : host;
+}
+
+/**
+ * A public `https:` URL, serialised. Browsers will follow these, not the indexer, but a link
+ * into the visitor's own network (a router page, a loopback service) is never legitimate
+ * metadata.
+ */
+export function publicWebLink(value: string): string | undefined {
+  const url = parseHttpsLink(value);
+  if (url === undefined) return undefined;
+  const literal = ipLiteralHost(url);
+  if (literal !== undefined && !isPublicAddress(literal)) return undefined;
+  return url.href;
+}
+
+/** Hosts the `x` and `telegram` links must point at, with or without a `www.` or `mobile.`. */
+export const SOCIAL_HOSTS = {
+  x: ['x.com', 'twitter.com'],
+  telegram: ['t.me', 'telegram.me'],
+} as const;
+
+export type SocialPlatform = keyof typeof SOCIAL_HOSTS;
+
+/**
+ * An `https:` link on the platform the field is named after, serialised, so the icon cannot
+ * mislead.
+ */
+export function socialLink(value: string, platform: SocialPlatform): string | undefined {
+  const url = parseHttpsLink(value);
+  if (url === undefined) return undefined;
+  const host = url.hostname.replace(/^(?:www|mobile)\./, '');
+  return (SOCIAL_HOSTS[platform] as readonly string[]).includes(host) ? url.href : undefined;
 }

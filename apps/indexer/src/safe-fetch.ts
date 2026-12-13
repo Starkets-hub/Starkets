@@ -7,7 +7,7 @@
  *   not, in any spelling (the WHATWG parser has already turned decimal, octal and hex hosts into
  *   dotted quads, so they are recognised too): metadata has no reason to live on a bare address.
  * - The name is resolved here, with a signal that cancels the query, and every address it
- *   resolves to must be public unicast (see `ip-policy.ts`).
+ *   resolves to must be public unicast (see `ip-policy.ts` in `@starkets/market`).
  * - The transport (`PinnedFetch`) is handed the validated address and must connect to it, not
  *   resolve the name again: there is no second lookup for DNS rebinding to race.
  * - Redirects are followed by hand, at most two, each hop checked like the first.
@@ -16,8 +16,7 @@
  * - One timeout covers DNS, every hop and the body. The body is read as a stream and abandoned
  *   as soon as it passes the cap, whatever `Content-Length` claimed.
  */
-import { isPublicAddress } from './ip-policy.ts';
-import { ipLiteralHost, parseHttpsLink, parseIpfsLink } from './links.ts';
+import { ipLiteralHost, isPublicAddress, parseHttpsLink, parseIpfsLink } from '@starkets/market';
 
 export const METADATA_LIMITS = {
   timeoutMs: 5_000,
