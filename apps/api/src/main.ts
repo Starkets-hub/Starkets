@@ -51,6 +51,7 @@ const app = createApp({
   geo: config.geo,
   webOrigins: config.webOrigins,
   pinner: pinnerFromConfig(config.pinning),
+  maxUploadsInFlight: config.maxUploadsInFlight,
   stream: {
     notifier,
     maxConnections: config.stream.maxConnections,

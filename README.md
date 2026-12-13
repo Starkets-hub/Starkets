@@ -68,6 +68,7 @@ set -a; . ./.env; set +a
 | `IPFS_PIN_URL`                           | API           | unset (uploads off)               | Kubo RPC URL for `POST /v1/metadata`; may carry credentials.     |
 | `IPFS_PIN_AUTHORIZATION`                 | API           | unset                             | Authorization header value for the node; never logged.           |
 | `IPFS_PIN_TIMEOUT_MS`                    | API           | `20000`                           | Longest one pin may take (1000 to 120000).                       |
+| `METADATA_MAX_UPLOADS_IN_FLIGHT`         | API           | `4`                               | Uploads one process handles at once (1 to 64).                   |
 
 An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host.
 

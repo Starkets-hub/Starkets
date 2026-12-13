@@ -46,7 +46,15 @@ afterEach(async () => {
 const DB = drizzle.mock({ schema });
 
 /** An app over the fake node; `clock` drives the upload limit. */
-function appWith(deps: { pinner?: Pinner | null; clock?: { ms: number }; trust?: boolean } = {}) {
+function appWith(
+  deps: {
+    pinner?: Pinner | null;
+    clock?: { ms: number };
+    trust?: boolean;
+    maxInFlight?: number;
+    bodyDeadlineMs?: number;
+  } = {},
+) {
   const clock = deps.clock ?? { ms: NOW * 1000 };
   return appFor(DB, {
     now: () => clock.ms,
@@ -55,8 +63,44 @@ function appWith(deps: { pinner?: Pinner | null; clock?: { ms: number }; trust?:
         ? createKuboPinner({ url: kubo.url, timeoutMs: 2_000 })
         : deps.pinner,
     ...(deps.trust === false ? { geo: parseGeoPolicy({}) } : {}),
+    ...(deps.maxInFlight === undefined ? {} : { maxUploadsInFlight: deps.maxInFlight }),
+    ...(deps.bodyDeadlineMs === undefined ? {} : { uploadBodyDeadlineMs: deps.bodyDeadlineMs }),
   });
 }
+
+const MULTIPART = 'multipart/form-data; boundary=b';
+
+/** A body that yields `chunks` chunks of 1 KiB, then errors, ends or stalls; counts its pulls. */
+function streamed(chunks: number, then: 'error' | 'end' | 'stall') {
+  const body = { pulls: 0, stream: null as unknown as ReadableStream<Uint8Array> };
+  body.stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      body.pulls++;
+      if (body.pulls <= chunks) controller.enqueue(new Uint8Array(1024));
+      else if (then === 'error') controller.error(new Error('the client went away'));
+      else if (then === 'end') controller.close();
+      else return new Promise<void>(() => {});
+      return undefined;
+    },
+  });
+  return body;
+}
+
+async function post(app: App, body: RequestInit['body'], headers: Record<string, string>) {
+  const res = await app.request(METADATA, {
+    method: 'POST',
+    body,
+    headers,
+    duplex: 'half',
+  } as RequestInit);
+  return {
+    status: res.status,
+    headers: res.headers,
+    body: (await res.json()) as Record<string, unknown>,
+  };
+}
+
+const METADATA = '/v1/metadata';
 
 type App = ReturnType<typeof appWith>;
 
@@ -363,6 +407,121 @@ describe('POST /v1/metadata', () => {
     await captureLogs(async () => {
       const res = await upload(appWith({ pinner: junk }), { image: file(png()) });
       expect([res.status, errorCode(res.body)]).toEqual([503, 'pinning_unavailable']);
+    });
+  });
+
+  it('the 5th concurrent upload is refused while 4 hang on the fake node', async () => {
+    kubo.mode = 'hang';
+    const app = appWith({
+      pinner: createKuboPinner({ url: kubo.url, timeoutMs: 1_000 }),
+      maxInFlight: 4,
+    });
+    await captureLogs(async () => {
+      const hanging = Promise.all(
+        [0, 1, 2, 3].map((i) => upload(app, { image: file(png()) }, from(`198.51.100.${i}`))),
+      );
+      await vi.waitFor(() => expect(kubo.calls).toHaveLength(4));
+      const fifth = streamed(10_000, 'end');
+      const refused = await post(app, fifth.stream, {
+        ...from('198.51.100.9'),
+        'Content-Type': MULTIPART,
+      });
+      expect(refused.status).toBe(503);
+      expect(refused.body).toEqual({
+        error: {
+          code: 'pinning_busy',
+          message: 'Too many uploads are in progress on this server; try again in a few seconds.',
+        },
+      });
+      expect(refused.headers.get('Retry-After')).toBe('5');
+      // Refused before its body was read: at most the stream's own first pull happened.
+      expect(fifth.pulls).toBeLessThanOrEqual(1);
+      expect(kubo.calls).toHaveLength(4);
+      for (const res of await hanging) {
+        expect([res.status, errorCode(res.body)]).toEqual([503, 'pinning_unavailable']);
+      }
+    });
+    // Every slot came back once the node timed out.
+    kubo.mode = 'ok';
+    const after = await Promise.all(
+      [0, 1, 2, 3].map((i) => upload(app, { image: file(png()) }, from(`198.51.100.${20 + i}`))),
+    );
+    expect(after.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+  });
+
+  it('releases the upload slot after every failure mode', async () => {
+    const app = appWith({
+      pinner: createKuboPinner({ url: kubo.url, timeoutMs: 200 }),
+      maxInFlight: 1,
+      bodyDeadlineMs: 300,
+    });
+    let n = 0;
+    const next = () => from(`192.0.2.${++n}`);
+    const succeeds = async () => {
+      kubo.mode = 'ok';
+      expect((await upload(app, { image: file(png()) }, next())).status).toBe(201);
+    };
+    const failures: [string, () => Promise<unknown>, number, string][] = [
+      [
+        'an invalid image',
+        () => upload(app, { image: file(new Uint8Array([1])) }, next()),
+        400,
+        'invalid_image',
+      ],
+      [
+        'a declared body over the cap',
+        () =>
+          post(app, 'x', {
+            ...next(),
+            'Content-Type': MULTIPART,
+            'Content-Length': String(64 * MIB),
+          }),
+        413,
+        'image_too_large',
+      ],
+      [
+        'a streamed body over the cap',
+        () => post(app, streamed(4096, 'end').stream, { ...next(), 'Content-Type': MULTIPART }),
+        413,
+        'image_too_large',
+      ],
+      [
+        'a client that goes away mid-body',
+        () => post(app, streamed(8, 'error').stream, { ...next(), 'Content-Type': MULTIPART }),
+        400,
+        'invalid_field',
+      ],
+      [
+        'a client that stops sending',
+        () => post(app, streamed(8, 'stall').stream, { ...next(), 'Content-Type': MULTIPART }),
+        408,
+        'upload_timeout',
+      ],
+      [
+        'a node that fails',
+        async () => {
+          kubo.mode = 'fail';
+          return upload(app, { image: file(png()) }, next());
+        },
+        503,
+        'pinning_unavailable',
+      ],
+      [
+        'a node that times out',
+        async () => {
+          kubo.mode = 'hang';
+          return upload(app, { image: file(png()) }, next());
+        },
+        503,
+        'pinning_unavailable',
+      ],
+    ];
+    await captureLogs(async () => {
+      for (const [, fail, status, code] of failures) {
+        const res = (await fail()) as { status: number; body: Record<string, unknown> };
+        expect([res.status, errorCode(res.body)]).toEqual([status, code]);
+        await succeeds();
+      }
     });
   });
 

@@ -34,6 +34,8 @@ export const ERROR_CODES = [
   'image_too_large',
   'invalid_field',
   'pinning_unavailable',
+  'pinning_busy',
+  'upload_timeout',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -109,6 +111,22 @@ export const pinningDisabled = () =>
     503,
     'pinning_unavailable',
     'Image uploads are turned off on this server; try again later or ask its operator to turn them on.',
+  );
+
+/** Every upload slot of this process is taken; the request was refused before its body. */
+export const pinningBusy = () =>
+  new ApiError(
+    503,
+    'pinning_busy',
+    'Too many uploads are in progress on this server; try again in a few seconds.',
+  );
+
+/** The body did not arrive within the upload deadline. */
+export const uploadTimeout = (deadlineMs: number) =>
+  new ApiError(
+    408,
+    'upload_timeout',
+    `The upload did not arrive within ${Math.max(1, Math.round(deadlineMs / 1000))} seconds; check the connection and send the form again.`,
   );
 
 /** The IPFS node failed, refused or timed out; the cause is logged, masked. */

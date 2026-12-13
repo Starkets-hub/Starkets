@@ -35,6 +35,10 @@ export interface ApiDeps {
   stream?: StreamDeps;
   /** The IPFS node launch metadata is pinned to; without it `POST /v1/metadata` answers 503. */
   pinner?: Pinner | null;
+  /** Uploads one process handles at once; `DEFAULT_MAX_UPLOADS_IN_FLIGHT` by default. */
+  maxUploadsInFlight?: number;
+  /** Longest an upload's body may take to arrive; 30 s by default. */
+  uploadBodyDeadlineMs?: number;
 }
 
 export interface ApiContext {

@@ -377,7 +377,9 @@
                   "invalid_image",
                   "image_too_large",
                   "invalid_field",
-                  "pinning_unavailable"
+                  "pinning_unavailable",
+                  "pinning_busy",
+                  "upload_timeout"
                 ],
                 "type": "string"
               },
@@ -1828,6 +1830,16 @@
             },
             "description": "`invalid_image`: the image is missing or not PNG, JPEG, GIF or WebP; `invalid_field`: a text field breaks its rule, or the body is not a multipart form."
           },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "`upload_timeout`: the body did not arrive within 30 seconds."
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1876,7 +1888,7 @@
                 }
               }
             },
-            "description": "`pinning_unavailable`: uploads are turned off on this server, or the IPFS node failed or timed out."
+            "description": "`pinning_unavailable`: uploads are turned off on this server, or the IPFS node failed or timed out; `pinning_busy`: every upload slot of the server is taken, refused before the body is read (`Retry-After` says when to try again)."
           }
         },
         "summary": "Pin a token's image and metadata to IPFS",

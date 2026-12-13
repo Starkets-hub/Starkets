@@ -4,7 +4,7 @@
  * `{ error: { code, message } }` body.
  */
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { DEFAULT_WEB_ORIGINS } from './config.ts';
+import { DEFAULT_MAX_UPLOADS_IN_FLIGHT, DEFAULT_WEB_ORIGINS } from './config.ts';
 import { type ApiDeps, createContext } from './context.ts';
 import { webCors } from './cors.ts';
 import { notFound, onError, validationHook } from './errors.ts';
@@ -57,6 +57,10 @@ export function createApp(deps: ApiDeps) {
       pinner: deps.pinner ?? null,
       trustCfHeader: deps.geo.trustCfHeader,
       nowMs: ctx.nowMs,
+      maxInFlight: deps.maxUploadsInFlight ?? DEFAULT_MAX_UPLOADS_IN_FLIGHT,
+      ...(deps.uploadBodyDeadlineMs === undefined
+        ? {}
+        : { bodyDeadlineMs: deps.uploadBodyDeadlineMs }),
     }),
   );
   // Behind the geo edge too: a sanctioned country is refused before the upgrade.

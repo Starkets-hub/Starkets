@@ -31,6 +31,8 @@ export interface ApiConfig {
   webOrigins: readonly string[];
   /** The IPFS node `POST /v1/metadata` pins to (`IPFS_PIN_*`); null when uploads are off. */
   pinning: PinningConfig | null;
+  /** Uploads to `POST /v1/metadata` one process handles at once (`METADATA_MAX_UPLOADS_IN_FLIGHT`). */
+  maxUploadsInFlight: number;
 }
 
 /**
@@ -166,6 +168,12 @@ const MAX_LISTEN_WATCHDOG_SECONDS = 3600;
 export const DEFAULT_IPFS_PIN_TIMEOUT_MS = 20_000;
 const MIN_IPFS_PIN_TIMEOUT_MS = 1_000;
 const MAX_IPFS_PIN_TIMEOUT_MS = 120_000;
+/**
+ * Uploads one process handles at once. Each holds up to about 10 MiB while it is parsed and
+ * pinned, so the default keeps uploads well under 100 MiB of the process's memory.
+ */
+export const DEFAULT_MAX_UPLOADS_IN_FLIGHT = 4;
+const MAX_MAX_UPLOADS_IN_FLIGHT = 64;
 
 /** A whole number from `min` to `max` in `key`, or `fallback` when unset; anything else throws. */
 function wholeNumber(env: Env, key: string, fallback: number, max: number, min = 1): number {
@@ -277,6 +285,12 @@ export function parseApiConfig(env: Env): ApiConfig {
     geo: parseGeoPolicy(env),
     webOrigins: webOrigins(env),
     pinning: pinning(env),
+    maxUploadsInFlight: wholeNumber(
+      env,
+      'METADATA_MAX_UPLOADS_IN_FLIGHT',
+      DEFAULT_MAX_UPLOADS_IN_FLIGHT,
+      MAX_MAX_UPLOADS_IN_FLIGHT,
+    ),
   };
 }
 

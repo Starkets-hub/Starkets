@@ -6,6 +6,7 @@ import {
   DEFAULT_IPFS_GATEWAY,
   DEFAULT_IPFS_PIN_TIMEOUT_MS,
   DEFAULT_LISTEN_WATCHDOG_SECONDS,
+  DEFAULT_MAX_UPLOADS_IN_FLIGHT,
   DEFAULT_PORT,
   DEFAULT_STREAM_MAX_CONNECTIONS,
   DEFAULT_STREAM_SEED_CONCURRENCY,
@@ -39,6 +40,7 @@ describe('parseApiConfig', () => {
       },
       webOrigins: DEFAULT_WEB_ORIGINS,
       pinning: null,
+      maxUploadsInFlight: DEFAULT_MAX_UPLOADS_IN_FLIGHT,
     });
     expect(
       parseApiConfig({
@@ -203,6 +205,18 @@ describe('parseApiConfig', () => {
     for (const IPFS_PIN_TIMEOUT_MS of ['999', '120001', '1.5', 'soon']) {
       expect(refused({ IPFS_PIN_TIMEOUT_MS })).toMatch(
         /^IPFS_PIN_TIMEOUT_MS must be a whole number from 1000 to 120000; .+\.$/,
+      );
+    }
+  });
+
+  it('caps uploads in flight at METADATA_MAX_UPLOADS_IN_FLIGHT, from 1 to 64', () => {
+    expect(DEFAULT_MAX_UPLOADS_IN_FLIGHT).toBe(4);
+    expect(
+      parseApiConfig({ DATABASE_URL: DB, METADATA_MAX_UPLOADS_IN_FLIGHT: '16' }).maxUploadsInFlight,
+    ).toBe(16);
+    for (const METADATA_MAX_UPLOADS_IN_FLIGHT of ['0', '65', '2.5', 'many']) {
+      expect(() => parseApiConfig({ DATABASE_URL: DB, METADATA_MAX_UPLOADS_IN_FLIGHT })).toThrow(
+        /^METADATA_MAX_UPLOADS_IN_FLIGHT must be a whole number from 1 to 64; .+\.$/,
       );
     }
   });
