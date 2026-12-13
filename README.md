@@ -209,3 +209,7 @@ Tested with forge 1.10.1 and solc 0.8.30 (pinned in `phase0/foundry.toml`). Expe
 `ETH_RPC_URL` in `phase0/.env` must serve archive state, because the tests pin a fork block. A `SKIPPED (PAUSED ...)` step in the output is not a GO.
 
 `phase0/lib/` is git-ignored and restored with `forge install`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
