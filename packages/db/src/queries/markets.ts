@@ -64,22 +64,25 @@ const visible = sql`not exists (
 /**
  * Closed 1h `usd` candle volume and open-hour swap volume, one row per contribution. With
  * `decay`, each is a float8 weighted by `0.5^(age / 1 h)`: a closed candle's age is measured
- * from its middle, an open-hour swap's from its own time.
+ * from its middle, an open-hour swap's from its own time. With `tokens`, a query yielding token
+ * addresses, only their rows are read, filtered inside each branch.
  */
-function volumeRows(fromBucket: number, nowSec: number, decay: boolean): SQL {
+function volumeRows(fromBucket: number, nowSec: number, decay: boolean, tokens?: SQL): SQL {
   const h = hourStart(nowSec);
   const weigh = (v: SQL, age: SQL): SQL =>
     decay ? sql`${v}::float8 * power(0.5::float8, (${age})::float8 / ${HOUR})` : v;
+  const only = (column: SQL): SQL =>
+    tokens === undefined ? sql`` : sql` and ${column} in (${tokens})`;
   return sql`
     select c.token,
         ${weigh(sql`c.volume_ray`, sql`${nowSec}::int8 - (c.bucket_start + ${HOUR / 2})`)} as v
       from candles c
       where c.interval = '1h' and c.currency = 'usd'
-        and c.bucket_start >= ${fromBucket}::int8 and c.bucket_start < ${h}::int8
+        and c.bucket_start >= ${fromBucket}::int8 and c.bucket_start < ${h}::int8${only(sql`c.token`)}
     union all
     select s.token, ${weigh(sql`s.volume_usd_ray`, sql`${nowSec}::int8 - s.ts`)} as v
       from swaps s join pools p on p.pool_id = s.pool_id and p.kind in ('launch', 'entry')
-      where s.ts >= ${h}::int8 and s.ts <= ${nowSec}::int8`;
+      where s.ts >= ${h}::int8 and s.ts <= ${nowSec}::int8${only(sql`s.token`)}`;
 }
 
 /**
@@ -226,11 +229,10 @@ export const likePrefix = (text: string): string => `${text.replace(/[\\%_]/g, '
  * Tokens matching a search, best first: those whose address is `address`, whose symbol is
  * `text` in any case, or whose name starts with `text` in any case. Hidden tokens and markets
  * paired with `excludeQuotes` never match. An exact symbol ranks first, then 24 h USD volume
- * (the window of `marketStats`), then ascending address.
+ * (`volumeRows`, as `top` ranks), then ascending address.
  */
 export async function searchTokens(db: Reader, q: SearchQuery): Promise<string[]> {
-  const from = dayWindowStart(q.nowSec);
-  const h = hourStart(q.nowSec);
+  const volumes = volumeRows(dayWindowStart(q.nowSec), q.nowSec, false, sql`select address from m`);
   const exact = sql`lower(t.symbol) = lower(${q.text})`;
   const rows = await queryRows<{ address: string }>(
     db,
@@ -240,16 +242,7 @@ export async function searchTokens(db: Reader, q: SearchQuery): Promise<string[]
             or ${exact}
             or lower(t.name) like lower(${likePrefix(q.text)}) escape '\\')
           and ${visible} and ${quoteNotIn(q.excludeQuotes)}),
-      v as (
-        select x.token, sum(x.v) as volume from (
-          select c.token, c.volume_ray as v from candles c join m on m.address = c.token
-            where c.interval = '1h' and c.currency = 'usd'
-              and c.bucket_start >= ${from}::int8 and c.bucket_start < ${h}::int8
-          union all
-          select s.token, s.volume_usd_ray from swaps s join m on m.address = s.token
-            join pools p on p.pool_id = s.pool_id and p.kind in ('launch', 'entry')
-            where s.ts >= ${h}::int8 and s.ts <= ${q.nowSec}::int8
-        ) x group by x.token)
+      v as (select x.token, sum(x.v) as volume from (${volumes}) x group by x.token)
       select m.address from m left join v on v.token = m.address
       order by m.exact desc, coalesce(v.volume, 0) desc, m.address asc
       limit ${q.limit}`,

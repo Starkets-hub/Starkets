@@ -1,10 +1,15 @@
+import { hourStart } from '@starkets/db/queries';
 import { describe, expect, it } from 'vitest';
 import {
+  addCandle,
+  addReferencePool,
   addSwap,
   addToken,
   appFor,
+  felt,
   freshDb,
   get,
+  HOUR,
   meme,
   moderate,
   NOW,
@@ -53,6 +58,32 @@ describe('GET /v1/search', () => {
     // A symbol matches whole, never by prefix.
     expect(tokensOf((await get(app, '/v1/search?q=PEP')).body)).toEqual([PEPE_WORLD, PEPE_CLASSIC]);
     expect((await get(app, '/v1/search?q=pepe&limit=2')).body.data).toHaveLength(2);
+  });
+
+  it('ranks name matches by 24 h volume, closed hours and market pools only', async () => {
+    const db = await freshDb();
+    await addToken(db, { address: PEPE_CLASSIC, name: 'Pepe Classic', symbol: 'PEPEC' });
+    await addToken(db, { address: PEPE_WORLD, name: 'Pepe World', symbol: 'PW' });
+    await addToken(db, { address: DOG, name: 'Pepe Dog', symbol: 'PDOG' });
+    await addSwap(db, { token: PEPE_WORLD, ts: NOW - 60, volumeUsdRay: usd('900') });
+    // A closed hour inside the window counts; one before it does not.
+    await addCandle(db, {
+      token: PEPE_CLASSIC,
+      bucketStart: hourStart(NOW) - 2 * HOUR,
+      close: usd('1'),
+      volume: usd('1000'),
+    });
+    await addCandle(db, {
+      token: DOG,
+      bucketStart: hourStart(NOW) - 24 * HOUR,
+      close: usd('1'),
+      volume: usd('5000'),
+    });
+    // A reference pool swap is no market trade.
+    await addReferencePool(db, felt(0x5eed), DOG);
+    await addSwap(db, { token: DOG, pool: felt(0x5eed), ts: NOW - 60, volumeUsdRay: usd('5000') });
+    const { body } = await get(appFor(db), '/v1/search?q=pepe');
+    expect(tokensOf(body)).toEqual([PEPE_CLASSIC, PEPE_WORLD, DOG]);
   });
 
   it('treats LIKE wildcards in q as plain characters', async () => {
