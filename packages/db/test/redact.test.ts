@@ -56,6 +56,20 @@ describe('maskUrls', () => {
       expect(text).not.toContain(SECRET);
     }
   });
+
+  it('consumes a raw postgres password holding whitespace, up to the last @ of the line', () => {
+    for (const password of [' x', 'pa ss', 'p\tss', 'p ss@x y', 'p/a ss', 'p:a ss']) {
+      for (const scheme of ['postgres', 'postgresql']) {
+        const text = maskUrls(`connect to ${scheme}://api:${SECRET}${password}@db.test/x failed`);
+        expect(text).toBe(`connect to ${scheme}://db.test/*** failed`);
+        expect(text).not.toContain(SECRET);
+      }
+    }
+    // A line break ends it: the next line is not consumed.
+    expect(maskUrls(`postgres://db.test/x\nmail admin@example.com`)).toBe(
+      'postgres://db.test/***\nmail admin@example.com',
+    );
+  });
 });
 
 describe('reasonOf', () => {

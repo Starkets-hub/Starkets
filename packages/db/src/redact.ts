@@ -12,6 +12,14 @@
  */
 const URL_IN_TEXT = /\b([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)([^\s"'<>()]*)/gi;
 
+/**
+ * A postgres URL's scheme and userinfo running to the last `@` of its line, whitespace included:
+ * a raw password may hold a space, which ends a URL anywhere else. Masked before
+ * `URL_IN_TEXT`, which then reads `***@` as the userinfo. It may consume prose up to an `@`
+ * further on the line, such as an email address; over-masking is safe.
+ */
+const POSTGRES_USERINFO = /\b(postgres(?:ql)?:\/\/)[^\r\n]*@/gi;
+
 /** Sentence punctuation that may follow a URL; never part of what is masked. */
 const TRAILING = /[.,;:!?]+$/;
 
@@ -33,7 +41,8 @@ export function maskUrl(raw: string): string {
 
 /** Every URL in `text` masked as `maskUrl` does, keeping punctuation that follows it. */
 export function maskUrls(text: string): string {
-  return text.replace(URL_IN_TEXT, (url: string) => {
+  const unquoted = text.replace(POSTGRES_USERINFO, '$1***@');
+  return unquoted.replace(URL_IN_TEXT, (url: string) => {
     const tail = TRAILING.exec(url)?.[0] ?? '';
     const body = url.slice(0, url.length - tail.length);
     const m = /^([a-z][a-z0-9+.-]*):\/\/(\S*@)?([^\s/?#@"'<>()]*)(.*)$/is.exec(body);
