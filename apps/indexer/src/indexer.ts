@@ -19,9 +19,10 @@
  * signal exits at once with code 1: Postgres rolls back whatever transaction was open.
  *
  * A fatal poller error (even one that coincides with a signal), a startup failure or the loss
- * of the writer lock stops everything the same way, with exit code 1; the process should be restarted from the committed cursor. The
- * lock is watched from the moment it is taken until every task has stopped: a loss during
- * startup aborts the seeding reads at once, and a loss while stopping still exits 1.
+ * of the writer lock stops everything the same way, with exit code 1; the process should be
+ * restarted from the committed cursor. The lock is watched from the moment it is taken until
+ * every task has stopped: a loss during startup aborts the seeding reads at once, and a loss
+ * while stopping still exits 1.
  */
 import { setTimeout as delay } from 'node:timers/promises';
 import { NETWORK_CONFIGS } from '@starkets/chain';
