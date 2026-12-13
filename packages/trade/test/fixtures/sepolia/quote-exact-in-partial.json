@@ -1,0 +1,43 @@
+{
+  "name": "exact-in-partial",
+  "network": "sepolia",
+  "block": 19608582,
+  "router": "0x0045f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+  "pool": {
+    "token0": "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+    "token1": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+    "fee": "3402823669209384634633746074317682114",
+    "tick_spacing": "1000",
+    "extension": "0x0"
+  },
+  "mode": "exact_in",
+  "tokenIn": "0x074d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+  "tokenOut": "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+  "amount": "1000000000000000000000000000",
+  "request": {
+    "contract_address": "0x45f933adf0607292468ad1c1dedaa74d5ad166392590e72676a34d01d7b763",
+    "entry_point_selector": "0xeea277dc3dcf5fadc280b93b765eaa71c4764ceb7938a2507c2c5e8fc7af",
+    "calldata": [
+      "0x1",
+      "0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+      "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+      "0x28f5c28f5c28f5c28f5c28f5c28f5c2",
+      "0x3e8",
+      "0x0",
+      "0x6f3528fe26840249f4b191ef6dff7928",
+      "0xfffffc080ed7b455",
+      "0x0",
+      "0x74d3c3a5dee5d336313fdbaa055091fec5bd76374818d68187c551276d0f3d4",
+      "0x33b2e3c9fd0803ce8000000",
+      "0x0"
+    ]
+  },
+  "result": [
+    "0x1",
+    "0x138d606b6c3007b0",
+    "0x1",
+    "0x3fc63cb2a724ef4b326",
+    "0x0"
+  ],
+  "outcome": "insufficient_liquidity"
+}

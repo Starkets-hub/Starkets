@@ -8,13 +8,15 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "capture": "node scripts/capture-quotes.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts"
   },
   "dependencies": {
     "@starkets/chain": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "22.20.7",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
