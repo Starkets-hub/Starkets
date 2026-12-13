@@ -140,7 +140,8 @@ describe('seedPricingPools', () => {
 
     await db.transaction((tx) => rebuildPools(tx, seededAt));
     expect(await poolRow(db)).toMatchObject({ sqrtRatio: SQRT, updatedBlock: seededAt });
-    // A fork below the seed block voids the seeded state; the next start seeds again.
+    // A fork below the seed block voids the seeded state; the rollback seeds it again at the
+    // fork (see the pool-priced quote tests).
     await db.transaction((tx) => rebuildPools(tx, seededAt - 1));
     expect(await poolRow(db)).toBeUndefined();
   });

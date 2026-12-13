@@ -11,7 +11,7 @@ import {
   RAY,
   resolveNetwork,
 } from '@starkets/chain';
-import { type ClosableDb, createTestDb, indexerState, swaps, ZERO_FELT } from '@starkets/db';
+import { type ClosableDb, createTestDb, indexerState, pools, swaps, ZERO_FELT } from '@starkets/db';
 import { poolQuotes, poolQuoteUsdRay } from '@starkets/market';
 import { asc, eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -273,6 +273,31 @@ describe('pool-priced quotes in the handlers', () => {
       const straight = await freshDb();
       await indexToHead(await startIndexer(straight, refork(seededChain(), seed), 2000, [], seed));
       expect(await dumpTables(db)).toEqual(await dumpTables(straight));
+    });
+
+    it('seeds the pool again at the fork when a reorg drops the seed block itself', async () => {
+      const chain = seededChain();
+      const db = await freshDb();
+      // A first run indexes the launch and two empty blocks with no reference pool state; the
+      // pool is first seeded by the next start, at its cursor.
+      const first = await startIndexer(db, chain, 1);
+      for (let i = 0; i < 3; i++) await first.step();
+      const [state] = await db.select().from(indexerState);
+      const seed = state?.cursorBlock as number;
+      const poller = await startIndexer(db, chain, 1, [], seed);
+      await indexToHead(poller);
+      expect(await launchPricesUsd(db)).toEqual(new Map([[1n, memeUsd(S2)]]));
+
+      // The fork is below the seed block, so the rollback drops the seeded state with it.
+      const fork = seed - 1;
+      chain.fork(fork);
+      chain.addBlock(launchSwap(4n));
+      chain.addEmptyBlocks(6);
+      await indexToHead(poller);
+
+      expect(await launchPricesUsd(db)).toEqual(new Map([[4n, memeUsd(S0)]]));
+      const [pool] = await db.select().from(pools).where(eq(pools.poolId, strkPool.poolId));
+      expect(pool).toMatchObject({ sqrtRatio: S0, createdBlock: fork, updatedBlock: fork });
     });
   });
 

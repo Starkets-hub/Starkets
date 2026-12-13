@@ -5,6 +5,7 @@
 
 import { poolQuotes } from '@starkets/market';
 import type { BlockRange, Handler, RangeEvent } from '../poller.ts';
+import { type PoolSeed, pricingSeedsAtFork, reseedPricingPools } from '../reference-pools.ts';
 import { rebuildCandles } from './candles-rebuild.ts';
 import type { HandlerDeps } from './deps.ts';
 import { ensurePool, initializePool, PoolDirectory, rebuildPools } from './pools.ts';
@@ -19,6 +20,8 @@ export function createEkuboHandler(deps: HandlerDeps): Handler {
     );
   }
   const directory = new PoolDirectory(network);
+  // Pricing pool states read at the fork before a rollback, for `rebuild` to seed again.
+  let seedsAtFork: { fork: number; seeds: PoolSeed[] } | null = null;
 
   return {
     addresses: () => [network.ekubo.core, network.ekubo.positionsNft],
@@ -73,9 +76,20 @@ export function createEkuboHandler(deps: HandlerDeps): Handler {
       }
     },
 
+    async prepareRollback(db, rpc, fork) {
+      // Cleared first, so a read that fails leaves no other fork's seeds behind.
+      seedsAtFork = null;
+      seedsAtFork = { fork, seeds: await pricingSeedsAtFork(db, rpc, network, fork) };
+    },
+
     async rebuild(tx, fromBlock) {
       directory.reset();
       await rebuildPools(tx, fromBlock);
+      // A pricing pool seeded above the fork lost its only price: seed it again at the fork,
+      // before the book loads, so the next valued swap still finds a price.
+      if (seedsAtFork?.fork === fromBlock)
+        await reseedPricingPools(tx, seedsAtFork.seeds, fromBlock);
+      seedsAtFork = null;
       await poolPrices?.load(tx);
       await rebuildPositions(tx);
       await rebuildCandles(tx, network);
