@@ -503,10 +503,12 @@ describe('runIndexer', () => {
     });
     drop = h.dropLock;
     expect(await h.run).toBe(1);
-    expect(h.lines).toContain(
+    // The aborted seeding read is the lock loss itself, so no failure line of its own follows.
+    expect(h.lines).toEqual([
+      'Starkets indexer (sepolia) holds the writer lock.',
+      'Seeded the FeeRouter state.',
       'error: Writer lock lost (the lock connection closed); stopping indexing.',
-    );
-    expect(h.lines.some((l) => l.includes('startup failed'))).toBe(false);
+    ]);
     expect(h.methods).not.toContain('starknet_getEvents');
     expect(h.events).toEqual(['db close (sleeps in flight: 0)', 'lock close']);
   });
