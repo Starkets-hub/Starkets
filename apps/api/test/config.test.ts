@@ -170,6 +170,37 @@ describe('parseApiConfig', () => {
     expect(parseApiConfig({ DATABASE_URL: DB, IPFS_PIN_URL: '' }).pinning).toBeNull();
   });
 
+  it('refuses node credentials over plain http unless the node is on loopback', () => {
+    const CLEARTEXT =
+      'IPFS_PIN_URL is plain http to another machine, so its credentials would cross the network in cleartext; use https, or a node on 127.0.0.1.';
+    const pinningOf = (env: Record<string, string>) => {
+      try {
+        return parseApiConfig({ DATABASE_URL: DB, ...env }).pinning;
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    for (const env of [
+      { IPFS_PIN_URL: 'http://user:hunter2@pin.example:5001' },
+      { IPFS_PIN_URL: 'http://user@pin.example' },
+      { IPFS_PIN_URL: 'http://10.0.0.5:5001', IPFS_PIN_AUTHORIZATION: 'Bearer hunter2' },
+      { IPFS_PIN_URL: 'http://127.0.0.1.pin.example', IPFS_PIN_AUTHORIZATION: 'Bearer hunter2' },
+    ]) {
+      expect(pinningOf(env)).toBe(CLEARTEXT);
+    }
+    for (const env of [
+      { IPFS_PIN_URL: 'http://user:pass@127.0.0.1:5001' },
+      { IPFS_PIN_URL: 'http://user:pass@127.8.9.10:5001' },
+      { IPFS_PIN_URL: 'http://user:pass@localhost:5001' },
+      { IPFS_PIN_URL: 'http://[::1]:5001', IPFS_PIN_AUTHORIZATION: 'Bearer token' },
+      { IPFS_PIN_URL: 'https://user:pass@pin.example' },
+      { IPFS_PIN_URL: 'https://pin.example', IPFS_PIN_AUTHORIZATION: 'Bearer token' },
+      { IPFS_PIN_URL: 'http://pin.example:5001' },
+    ]) {
+      expect(pinningOf(env)).toMatchObject({ url: env.IPFS_PIN_URL });
+    }
+  });
+
   it('refuses a bad IPFS_PIN_* setting at startup, never echoing a secret', () => {
     const refused = (env: Record<string, string>): string => {
       try {

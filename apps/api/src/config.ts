@@ -339,6 +339,12 @@ function pinning(env: Env): PinningConfig | null {
       );
     }
   }
+  const credentials = parsed.username !== '' || parsed.password !== '' || authHeader !== undefined;
+  if (credentials && parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new Error(
+      'IPFS_PIN_URL is plain http to another machine, so its credentials would cross the network in cleartext; use https, or a node on 127.0.0.1.',
+    );
+  }
   if (authHeader === undefined) return { url, timeoutMs };
   if (parsed.username !== '' || parsed.password !== '') {
     throw new Error(
@@ -424,6 +430,11 @@ function countryList(env: Env, key: string, fallback: readonly string[]): Readon
     }
   }
   return new Set(codes);
+}
+
+/** This machine: `localhost`, 127.0.0.0/8 or `[::1]`, as the URL parser spells them. */
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname);
 }
 
 const gatewayError = (raw: string) =>
