@@ -70,6 +70,17 @@ describe('maskUrls', () => {
       'postgres://db.test/***\nmail admin@example.com',
     );
   });
+
+  it('keeps file: URLs whole, so stack frames keep their source locations', () => {
+    expect(maskUrls('at run (file:///srv/app/src/main.ts:12:5)')).toBe(
+      'at run (file:///srv/app/src/main.ts:12:5)',
+    );
+    expect(maskUrls('at file:///srv/app/src/main.ts:12:5')).toBe(
+      'at file:///srv/app/src/main.ts:12:5',
+    );
+    // One that names credentials anyway is masked as any URL.
+    expect(maskUrls(`at file://u:${SECRET}@host/x`)).toBe('at file://host/***');
+  });
 });
 
 describe('reasonOf', () => {
@@ -130,6 +141,24 @@ describe('reasonWithStack', () => {
     expect(lines.length).toBeGreaterThan(1);
     for (const line of lines.slice(1)) expect(line).toMatch(/^ {4}at /);
     expect(lines.join('\n')).not.toContain(SECRET);
+  });
+
+  it('keeps the file: locations of ESM stack frames', () => {
+    const err = new Error('boom');
+    err.stack = [
+      'Error: boom',
+      '    at run (file:///srv/app/src/main.ts:12:5)',
+      '    at file:///srv/app/src/main.ts:30:1',
+      '    at node:internal/modules/esm/module_job:271:25',
+    ].join('\n');
+    expect(reasonWithStack(err)).toBe(
+      [
+        'boom',
+        '    at run (file:///srv/app/src/main.ts:12:5)',
+        '    at file:///srv/app/src/main.ts:30:1',
+        '    at node:internal/modules/esm/module_job:271:25',
+      ].join('\n'),
+    );
   });
 
   it('gives the reason alone for a value that is not an Error', () => {

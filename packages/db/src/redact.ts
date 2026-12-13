@@ -39,7 +39,11 @@ export function maskUrl(raw: string): string {
   return masked(m[1] as string, m[2] ?? '', m[3] as string, m[4] as string);
 }
 
-/** Every URL in `text` masked as `maskUrl` does, keeping punctuation that follows it. */
+/**
+ * Every URL in `text` masked as `maskUrl` does, keeping punctuation that follows it. A `file:`
+ * URL without userinfo is kept whole: it names a local source file (a stack frame's location)
+ * and carries no credentials.
+ */
 export function maskUrls(text: string): string {
   const unquoted = text.replace(POSTGRES_USERINFO, '$1***@');
   return unquoted.replace(URL_IN_TEXT, (url: string) => {
@@ -53,6 +57,7 @@ export function maskUrls(text: string): string {
     const rest = m[4] as string;
     // A bare scheme names a kind of URL ("a postgres:// URL") and holds nothing to hide.
     if (userinfo === '' && host === '' && rest === '') return url;
+    if (userinfo === '' && scheme.toLowerCase() === 'file') return url;
     return `${masked(scheme, userinfo, host, rest)}${tail}`;
   });
 }
