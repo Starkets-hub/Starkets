@@ -1,11 +1,13 @@
 /**
  * The API's environment: where the database is and how long to wait for it, where the live
  * stream listens for the indexer, which network it serves, the port, the IPFS gateway image
- * links are rewritten onto, the geoblocking policy and the web origins CORS lets in. Invalid values fail at startup, never on
- * a request; a URL in an error shows only its scheme and host (`maskUrl`).
+ * links are rewritten onto, the IPFS node launch metadata is pinned to, the geoblocking policy
+ * and the web origins CORS lets in. Invalid values fail at startup, never on a request; a URL
+ * in an error shows only its scheme and host (`maskUrl`), and a secret is never echoed.
  */
 import type { NetworkName } from '@starkets/chain';
 import { maskUrl } from '@starkets/db';
+import type { PinningConfig } from './pinning.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -27,6 +29,8 @@ export interface ApiConfig {
   geo: GeoPolicy;
   /** Origins of the web app that browsers may call the API from (`WEB_ORIGINS`). */
   webOrigins: readonly string[];
+  /** The IPFS node `POST /v1/metadata` pins to (`IPFS_PIN_*`); null when uploads are off. */
+  pinning: PinningConfig | null;
 }
 
 /**
@@ -158,6 +162,10 @@ const MAX_STREAM_SEED_CONCURRENCY = 64;
 export const DEFAULT_LISTEN_WATCHDOG_SECONDS = 60;
 const MIN_LISTEN_WATCHDOG_SECONDS = 10;
 const MAX_LISTEN_WATCHDOG_SECONDS = 3600;
+/** Longest one pin to the IPFS node may take: a 2 MiB upload to a node across the internet. */
+export const DEFAULT_IPFS_PIN_TIMEOUT_MS = 20_000;
+const MIN_IPFS_PIN_TIMEOUT_MS = 1_000;
+const MAX_IPFS_PIN_TIMEOUT_MS = 120_000;
 
 /** A whole number from `min` to `max` in `key`, or `fallback` when unset; anything else throws. */
 function wholeNumber(env: Env, key: string, fallback: number, max: number, min = 1): number {
@@ -268,7 +276,58 @@ export function parseApiConfig(env: Env): ApiConfig {
     },
     geo: parseGeoPolicy(env),
     webOrigins: webOrigins(env),
+    pinning: pinning(env),
   };
+}
+
+/**
+ * `IPFS_PIN_URL`, `IPFS_PIN_AUTHORIZATION` and `IPFS_PIN_TIMEOUT_MS`; null when the URL is
+ * unset. The URL is the node's RPC base, http or https, and may carry credentials (sent as
+ * Basic auth); the authorization is a whole header value, such as `Bearer <token>`. Errors
+ * show the URL masked and never the authorization.
+ */
+function pinning(env: Env): PinningConfig | null {
+  const url = value(env, 'IPFS_PIN_URL');
+  const authHeader = value(env, 'IPFS_PIN_AUTHORIZATION');
+  const timeoutMs = wholeNumber(
+    env,
+    'IPFS_PIN_TIMEOUT_MS',
+    DEFAULT_IPFS_PIN_TIMEOUT_MS,
+    MAX_IPFS_PIN_TIMEOUT_MS,
+    MIN_IPFS_PIN_TIMEOUT_MS,
+  );
+  if (url === undefined) {
+    if (authHeader !== undefined) {
+      throw new Error(
+        'IPFS_PIN_AUTHORIZATION is set but IPFS_PIN_URL is not; set IPFS_PIN_URL to the IPFS node, or unset both.',
+      );
+    }
+    return null;
+  }
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  if (
+    parsed === null ||
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.hostname === '' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
+    throw new Error(
+      `IPFS_PIN_URL must be the http or https RPC URL of an IPFS node, like http://127.0.0.1:5001, with no query; got ${maskUrl(url)}.`,
+    );
+  }
+  if (authHeader === undefined) return { url, timeoutMs };
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error(
+      'IPFS_PIN_URL carries credentials and IPFS_PIN_AUTHORIZATION is set too; keep only one of them.',
+    );
+  }
+  if (!/^[\x21-\x7e][\x20-\x7e]*$/.test(authHeader)) {
+    throw new Error(
+      'IPFS_PIN_AUTHORIZATION must be one line of printable ASCII, like "Bearer <token>"; check its value.',
+    );
+  }
+  return { url, authHeader, timeoutMs };
 }
 
 /**

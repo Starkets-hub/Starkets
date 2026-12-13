@@ -15,6 +15,7 @@ import { loadNetwork, type Network } from '@starkets/chain';
 import { createDb, createNotifier, installCrashHandlers, reasonOf } from '@starkets/db';
 import { createApp } from './app.ts';
 import { type ApiConfig, geoStartupWarning, parseApiConfig } from './config.ts';
+import { pinnerFromConfig } from './pinning.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;
@@ -49,6 +50,7 @@ const app = createApp({
   ipfsGateway: config.ipfsGateway,
   geo: config.geo,
   webOrigins: config.webOrigins,
+  pinner: pinnerFromConfig(config.pinning),
   stream: {
     notifier,
     maxConnections: config.stream.maxConnections,

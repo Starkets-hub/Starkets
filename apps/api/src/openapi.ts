@@ -13,12 +13,14 @@ import { parseGeoPolicy } from './config.ts';
 export const OPENAPI_PATH = fileURLToPath(new URL('../openapi.json', import.meta.url));
 
 const DESCRIPTION = [
-  'Public read API of Starkets, a stock-paired launchpad on Starknet.',
+  'Public API of Starkets, a stock-paired launchpad on Starknet: reads, plus one write that pins',
+  "a token's launch metadata to IPFS.",
   '',
   'Conventions:',
   '- Every success is `{ data, meta }`; `meta` says how fresh the data is (`indexed_block`,',
   '  `lag_seconds`). Paginated lists add `meta.next_cursor`, an opaque cursor to send back unchanged.',
-  '  `/v1/geo` reads no indexed data and answers `{ data }` alone.',
+  '  `/v1/geo` reads no indexed data and answers `{ data }` alone. `POST /v1/metadata` answers',
+  '  201 `{ uri, image }`.',
   '- Every error is `{ error: { code, message } }`, the message one sentence naming the cause and the fix.',
   '- Amounts, prices and USD values are exact decimal strings, never JSON numbers: token amounts in',
   '  whole tokens (decimals applied), prices per whole token, at most 27 fractional digits.',
@@ -75,6 +77,7 @@ export function buildOpenApiDocument() {
       { name: 'points' },
       { name: 'accounts' },
       { name: 'protocol' },
+      { name: 'metadata' },
       { name: 'stream' },
     ],
   });

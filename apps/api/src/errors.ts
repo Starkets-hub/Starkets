@@ -30,6 +30,10 @@ export const ERROR_CODES = [
   'rate_limited',
   'channel_unavailable',
   'connection_limit',
+  'invalid_image',
+  'image_too_large',
+  'invalid_field',
+  'pinning_unavailable',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -71,6 +75,50 @@ export const regionUnavailable = () =>
  */
 export const stocksUnavailable = () =>
   new ApiError(451, 'stocks_unavailable', 'Stock-paired markets are not available in your region.');
+
+export const invalidImage = () =>
+  new ApiError(
+    400,
+    'invalid_image',
+    'The image is not a PNG, JPEG, GIF or WebP file; attach an image in one of those formats.',
+  );
+
+export const imageTooLarge = () =>
+  new ApiError(
+    413,
+    'image_too_large',
+    'The image is larger than 2 MB; attach an image of at most 2 MB.',
+  );
+
+/** A form field that breaks its rule; `message` names the field, the rule and the fix. */
+export const invalidField = (message: string) => new ApiError(400, 'invalid_field', message);
+
+/** Too many uploads from one client; `retryAfterSeconds` is when the next one fits. */
+export function uploadsRateLimited(limit: number, retryAfterSeconds: number): ApiError {
+  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return new ApiError(
+    429,
+    'rate_limited',
+    `This IP address has made ${limit} uploads in the past hour; try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`,
+  );
+}
+
+/** Pinning is turned off: the server runs without `IPFS_PIN_URL`. */
+export const pinningDisabled = () =>
+  new ApiError(
+    503,
+    'pinning_unavailable',
+    'Image uploads are turned off on this server; try again later or ask its operator to turn them on.',
+  );
+
+/** The IPFS node failed, refused or timed out; the cause is logged, masked. */
+export const pinningFailed = (cause: unknown) =>
+  new ApiError(
+    503,
+    'pinning_unavailable',
+    'The IPFS node did not take the upload; try again in a few minutes.',
+    { cause },
+  );
 
 const queryTimeout = () =>
   new ApiError(

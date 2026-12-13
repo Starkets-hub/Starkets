@@ -11,6 +11,7 @@ import {
   StockReferenceCache,
 } from '@starkets/market';
 import type { GeoPolicy } from './config.ts';
+import type { Pinner } from './pinning.ts';
 import type { StreamDeps } from './stream.ts';
 
 /** Per-request statement timeout: no request can keep a query running longer. */
@@ -32,6 +33,8 @@ export interface ApiDeps {
   webOrigins?: readonly string[];
   /** The live stream's notifier; without it `/v1/stream` answers every request with 426. */
   stream?: StreamDeps;
+  /** The IPFS node launch metadata is pinned to; without it `POST /v1/metadata` answers 503. */
+  pinner?: Pinner | null;
 }
 
 export interface ApiContext {

@@ -1,6 +1,7 @@
 /**
- * The public read API. Routes are grouped per resource; every group shares the validation hook,
- * and the root turns any error into the `{ error: { code, message } }` body.
+ * The public API: reads, plus one write that pins launch metadata to IPFS. Routes are grouped
+ * per resource; every group shares the validation hook, and the root turns any error into the
+ * `{ error: { code, message } }` body.
  */
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { DEFAULT_WEB_ORIGINS } from './config.ts';
@@ -12,6 +13,7 @@ import { accountsRoutes } from './routes/accounts.ts';
 import { geoRoutes } from './routes/geo.ts';
 import { healthRoutes } from './routes/health.ts';
 import { marketsRoutes } from './routes/markets.ts';
+import { metadataRoutes } from './routes/metadata.ts';
 import { pointsRoutes } from './routes/points.ts';
 import { protocolRoutes } from './routes/protocol.ts';
 import { quotesRoutes } from './routes/quotes.ts';
@@ -49,6 +51,14 @@ export function createApp(deps: ApiDeps) {
   app.route('/', pointsRoutes(ctx));
   app.route('/', accountsRoutes(ctx));
   app.route('/', protocolRoutes(ctx));
+  app.route(
+    '/',
+    metadataRoutes({
+      pinner: deps.pinner ?? null,
+      trustCfHeader: deps.geo.trustCfHeader,
+      nowMs: ctx.nowMs,
+    }),
+  );
   // Behind the geo edge too: a sanctioned country is refused before the upgrade.
   app.route('/', streamRoutes(live?.upgrade ?? null));
 

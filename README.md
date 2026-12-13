@@ -65,6 +65,9 @@ set -a; . ./.env; set +a
 | `STREAM_MAX_CONNECTIONS`                 | API           | `10000`                           | Sockets per process; upgrades past it answer 503.                |
 | `STREAM_SEED_CONCURRENCY`                | API           | `4`                               | Subscription reads at once, out of the 10-connection query pool. |
 | `STREAM_LISTEN_WATCHDOG_SECONDS`         | API           | `60`                              | See "Live stream" below (10 to 3600).                            |
+| `IPFS_PIN_URL`                           | API           | unset (uploads off)               | Kubo RPC URL for `POST /v1/metadata`; may carry credentials.     |
+| `IPFS_PIN_AUTHORIZATION`                 | API           | unset                             | Authorization header value for the node; never logged.           |
+| `IPFS_PIN_TIMEOUT_MS`                    | API           | `20000`                           | Longest one pin may take (1000 to 120000).                       |
 
 An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host.
 

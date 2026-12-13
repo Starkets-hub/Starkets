@@ -1,0 +1,320 @@
+/**
+ * `POST /v1/metadata`: pins a creator's token image, then the metadata JSON that points at it,
+ * to the IPFS node, and answers both `ipfs://` URIs for the launch transaction to carry.
+ *
+ * Everything in the request is hostile:
+ * - The rate limit is counted first, for every request past the geo edge, failed ones
+ *   included, so probing is not free.
+ * - The body is capped before anything is buffered: a declared `Content-Length` over the cap is
+ *   refused unread, and a body without one is read only up to the cap.
+ * - The image type comes from its first bytes alone (PNG, JPEG, GIF, WebP); the declared type
+ *   and file name are ignored, so an SVG or HTML file is refused whatever it claims to be.
+ * - Text fields follow the indexer's own rules (`@starkets/market` links), so nothing pinned
+ *   here is dropped when the indexer reads it back. Unknown or repeated fields are refused.
+ * - The JSON has exactly the indexer's shape, keys in a fixed order and absent ones omitted.
+ */
+import { createRoute, z } from '@hono/zod-openapi';
+import { reasonOf } from '@starkets/db';
+import { publicWebLink, SOCIAL_HOSTS, type SocialPlatform, socialLink } from '@starkets/market';
+import type { MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import {
+  imageTooLarge,
+  invalidField,
+  invalidImage,
+  pinningDisabled,
+  pinningFailed,
+  respondError,
+  uploadsRateLimited,
+} from '../errors.ts';
+import type { Pinner } from '../pinning.ts';
+import { clientKey, SlidingWindowLimiter } from '../rate-limit.ts';
+import { router } from '../router.ts';
+import { errorResponse, internalErrorResponse } from '../schemas.ts';
+
+export const METADATA_PATH = '/v1/metadata';
+
+/** Largest image accepted: 2 MiB exactly (the web app says "2 MB"). */
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** Room for the text fields and the multipart framing on top of the image. */
+const MAX_FORM_OVERHEAD_BYTES = 64 * 1024;
+export const MAX_DESCRIPTION_CODE_POINTS = 240;
+
+/** Uploads one client may make in any hour, failed attempts included. */
+export const UPLOADS_PER_HOUR = 10;
+const HOUR_MS = 3_600_000;
+/** Clients tracked at once; past it the least recently seen one is forgotten. */
+const MAX_TRACKED_CLIENTS = 100_000;
+
+const TEXT_FIELDS = ['description', 'website', 'x', 'telegram'] as const;
+type TextField = (typeof TEXT_FIELDS)[number];
+const FIELDS: ReadonlySet<string> = new Set(['image', ...TEXT_FIELDS]);
+
+type ImageKind = 'png' | 'jpeg' | 'gif' | 'webp';
+
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG = [0xff, 0xd8, 0xff];
+const ascii = (text: string) => Array.from(text, (ch) => ch.charCodeAt(0));
+const GIF87A = ascii('GIF87a');
+const GIF89A = ascii('GIF89a');
+const RIFF = ascii('RIFF');
+const WEBP = ascii('WEBP');
+
+const startsWith = (bytes: Uint8Array, magic: readonly number[], at = 0) =>
+  bytes.length >= at + magic.length && magic.every((b, i) => bytes[at + i] === b);
+
+/** The image format named by the first bytes, or undefined for anything else. */
+export function sniffImage(bytes: Uint8Array): ImageKind | undefined {
+  if (startsWith(bytes, PNG)) return 'png';
+  if (startsWith(bytes, JPEG)) return 'jpeg';
+  if (startsWith(bytes, GIF87A) || startsWith(bytes, GIF89A)) return 'gif';
+  if (startsWith(bytes, RIFF) && startsWith(bytes, WEBP, 8)) return 'webp';
+  return undefined;
+}
+
+/** The pinned metadata, in the indexer's shape; key order is fixed by construction. */
+interface PinnedMetadata {
+  description?: string;
+  image: string;
+  website?: string;
+  x?: string;
+  telegram?: string;
+}
+
+const socialError = (platform: SocialPlatform) => {
+  const [first, second] = SOCIAL_HOSTS[platform];
+  return `${platform} must be an https link on ${first} or ${second}; check the link and send it again.`;
+};
+
+const FIELD_RULES: Record<TextField, (value: string) => string> = {
+  description: (value) => {
+    if (Array.from(value).length > MAX_DESCRIPTION_CODE_POINTS) {
+      throw invalidField(
+        `description is longer than ${MAX_DESCRIPTION_CODE_POINTS} characters; shorten it and send it again.`,
+      );
+    }
+    return value;
+  },
+  website: (value) => {
+    const link = publicWebLink(value);
+    if (link === undefined) {
+      throw invalidField(
+        'website must be a public https link of at most 2048 characters; check the link and send it again.',
+      );
+    }
+    return link;
+  },
+  x: (value) => {
+    const link = socialLink(value, 'x');
+    if (link === undefined) throw invalidField(socialError('x'));
+    return link;
+  },
+  telegram: (value) => {
+    const link = socialLink(value, 'telegram');
+    if (link === undefined) throw invalidField(socialError('telegram'));
+    return link;
+  },
+};
+
+const notMultipart = () =>
+  invalidField(
+    'The request is not a valid multipart/form-data form; send the image and fields as multipart/form-data.',
+  );
+
+/** The validated form: the image bytes and kind, and the text fields that were sent. */
+async function readForm(raw: Request): Promise<{
+  image: Uint8Array;
+  kind: ImageKind;
+  text: Partial<Record<TextField, string>>;
+}> {
+  const type = raw.headers.get('content-type') ?? '';
+  if (!/^multipart\/form-data\s*;/i.test(type)) throw notMultipart();
+  let form: FormData;
+  try {
+    form = await raw.formData();
+  } catch {
+    throw notMultipart();
+  }
+  const seen = new Set<string>();
+  for (const key of form.keys()) {
+    if (!FIELDS.has(key)) {
+      throw invalidField(
+        'The form has a field this endpoint does not take; send only image, description, website, x and telegram.',
+      );
+    }
+    if (seen.has(key)) {
+      throw invalidField(`${key} is sent more than once; send each field at most once.`);
+    }
+    seen.add(key);
+  }
+  const text: Partial<Record<TextField, string>> = {};
+  for (const key of TEXT_FIELDS) {
+    const value = form.get(key);
+    if (value === null) continue;
+    if (typeof value !== 'string') {
+      throw invalidField(`${key} must be text, not a file; send it as a plain form field.`);
+    }
+    // An empty input is how a browser form sends a field left blank.
+    if (value.trim() === '') continue;
+    text[key] = FIELD_RULES[key](value);
+  }
+  const file = form.get('image');
+  if (!(file instanceof File)) throw invalidImage();
+  if (file.size > MAX_IMAGE_BYTES) throw imageTooLarge();
+  const image = new Uint8Array(await file.arrayBuffer());
+  const kind = sniffImage(image);
+  if (kind === undefined) throw invalidImage();
+  return { image, kind, text };
+}
+
+export interface MetadataDeps {
+  /** Null when `IPFS_PIN_URL` is unset: the route answers 503. */
+  pinner: Pinner | null;
+  /** Whether `CF-Connecting-IP` names the client (`TRUST_CF_HEADER`). */
+  trustCfHeader: boolean;
+  nowMs: () => number;
+}
+
+const MetadataPin = z
+  .object({
+    uri: z.string().openapi({
+      description: 'The metadata JSON, `ipfs://<cid>`: the token URI the launch carries.',
+      example: 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
+    }),
+    image: z.string().openapi({
+      description: 'The image, `ipfs://<cid>`, as the metadata names it.',
+      example: 'ipfs://bafkreidvbhs33ighmljlvr7zbv2ywwzcmp5adtf4kqvlly67cy56bdtmve',
+    }),
+  })
+  .openapi('MetadataPin');
+
+const linkField = (description: string) => ({
+  type: 'string' as const,
+  maxLength: 2048,
+  description,
+});
+
+export function metadataRoutes(deps: MetadataDeps) {
+  const limiter = new SlidingWindowLimiter({
+    limit: UPLOADS_PER_HOUR,
+    windowMs: HOUR_MS,
+    maxKeys: MAX_TRACKED_CLIENTS,
+    now: deps.nowMs,
+  });
+
+  const rateLimit: MiddlewareHandler = async (c, next) => {
+    const admission = limiter.take(clientKey(c, deps.trustCfHeader));
+    if (!admission.allowed) {
+      const res = respondError(
+        c,
+        uploadsRateLimited(UPLOADS_PER_HOUR, admission.retryAfterSeconds),
+      );
+      res.headers.set('Retry-After', String(admission.retryAfterSeconds));
+      return res;
+    }
+    await next();
+    return undefined;
+  };
+
+  const enabled: MiddlewareHandler = async (_c, next) => {
+    if (deps.pinner === null) throw pinningDisabled();
+    await next();
+  };
+
+  const capped = bodyLimit({
+    maxSize: MAX_IMAGE_BYTES + MAX_FORM_OVERHEAD_BYTES,
+    onError: () => {
+      throw imageTooLarge();
+    },
+  });
+
+  const route = createRoute({
+    method: 'post',
+    path: METADATA_PATH,
+    tags: ['metadata'],
+    summary: "Pin a token's image and metadata to IPFS",
+    description: [
+      'Pins the image, then the metadata JSON `{ description?, image, website?, x?, telegram? }`',
+      'that points at it, and answers both `ipfs://` URIs. Send the launch with `uri` as its',
+      'metadata URI. Empty text fields count as absent; any other field, or one sent twice, is',
+      `refused. ${UPLOADS_PER_HOUR} requests per client IP per hour, failed ones included; the`,
+      'client IP is `CF-Connecting-IP` when the server trusts the Cloudflare headers, else the',
+      'socket address, and an IPv6 client counts by its /64.',
+    ].join(' '),
+    middleware: [rateLimit, enabled, capped] as const,
+    request: {
+      body: {
+        required: true,
+        content: {
+          // A plain schema, not a validator: the handler checks every byte itself.
+          'multipart/form-data': {
+            schema: {
+              type: 'object',
+              required: ['image'],
+              properties: {
+                image: {
+                  type: 'string',
+                  format: 'binary',
+                  description:
+                    'PNG, JPEG, GIF or WebP, recognised by its first bytes; at most 2,097,152 bytes (2 MiB).',
+                },
+                description: {
+                  type: 'string',
+                  description: `At most ${MAX_DESCRIPTION_CODE_POINTS} characters (Unicode code points).`,
+                },
+                website: linkField('A public https link.'),
+                x: linkField('An https link on x.com or twitter.com.'),
+                telegram: linkField('An https link on t.me or telegram.me.'),
+              },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      201: {
+        content: { 'application/json': { schema: MetadataPin } },
+        description: 'Both pinned.',
+      },
+      400: errorResponse(
+        '`invalid_image`: the image is missing or not PNG, JPEG, GIF or WebP; `invalid_field`: a text field breaks its rule, or the body is not a multipart form.',
+      ),
+      413: errorResponse('`image_too_large`: the image is over 2 MiB.'),
+      429: errorResponse(
+        '`rate_limited`: this client IP made too many uploads in the past hour; `Retry-After` says when the next one fits.',
+      ),
+      ...internalErrorResponse,
+      451: errorResponse('`region_unavailable`: not available in the region of the request.'),
+      503: errorResponse(
+        '`pinning_unavailable`: uploads are turned off on this server, or the IPFS node failed or timed out.',
+      ),
+    },
+  });
+
+  return router().openapi(route, async (c) => {
+    const pinner = deps.pinner;
+    if (pinner === null) throw pinningDisabled();
+    const { image, kind, text } = await readForm(c.req.raw);
+    let imageCid: string;
+    let uriCid: string;
+    try {
+      imageCid = await pinner.pin(image, `image.${kind}`);
+      const metadata: PinnedMetadata = {
+        ...(text.description === undefined ? {} : { description: text.description }),
+        image: `ipfs://${imageCid}`,
+        ...(text.website === undefined ? {} : { website: text.website }),
+        ...(text.x === undefined ? {} : { x: text.x }),
+        ...(text.telegram === undefined ? {} : { telegram: text.telegram }),
+      };
+      uriCid = await pinner.pin(
+        new TextEncoder().encode(JSON.stringify(metadata)),
+        'metadata.json',
+      );
+    } catch (err) {
+      // The pinner's messages never hold the node URL; `reasonOf` masks any URL regardless.
+      console.error(`Metadata pin failed (${reasonOf(err)}); answered 503.`);
+      throw pinningFailed(err);
+    }
+    return c.json({ uri: `ipfs://${uriCid}`, image: `ipfs://${imageCid}` }, 201);
+  });
+}

@@ -4,6 +4,7 @@ import {
   DEFAULT_GEO_SITE_BLOCKED,
   DEFAULT_GEO_STOCKS_BLOCKED,
   DEFAULT_IPFS_GATEWAY,
+  DEFAULT_IPFS_PIN_TIMEOUT_MS,
   DEFAULT_LISTEN_WATCHDOG_SECONDS,
   DEFAULT_PORT,
   DEFAULT_STREAM_MAX_CONNECTIONS,
@@ -37,6 +38,7 @@ describe('parseApiConfig', () => {
         stocksBlocked: new Set(DEFAULT_GEO_STOCKS_BLOCKED),
       },
       webOrigins: DEFAULT_WEB_ORIGINS,
+      pinning: null,
     });
     expect(
       parseApiConfig({
@@ -142,6 +144,65 @@ describe('parseApiConfig', () => {
     ]) {
       expect(() => parseApiConfig({ DATABASE_URL: DB, WEB_ORIGINS }), WEB_ORIGINS).toThrow(
         /^WEB_ORIGINS must list origins .+; got .+\.$/,
+      );
+    }
+  });
+
+  it('turns pinning on with IPFS_PIN_URL, with an optional authorization and timeout', () => {
+    expect(DEFAULT_IPFS_PIN_TIMEOUT_MS).toBe(20_000);
+    expect(
+      parseApiConfig({ DATABASE_URL: DB, IPFS_PIN_URL: 'http://127.0.0.1:5001' }).pinning,
+    ).toEqual({ url: 'http://127.0.0.1:5001', timeoutMs: DEFAULT_IPFS_PIN_TIMEOUT_MS });
+    expect(
+      parseApiConfig({
+        DATABASE_URL: DB,
+        IPFS_PIN_URL: 'https://pin.example/rpc/',
+        IPFS_PIN_AUTHORIZATION: 'Bearer abc.def',
+        IPFS_PIN_TIMEOUT_MS: '5000',
+      }).pinning,
+    ).toEqual({
+      url: 'https://pin.example/rpc/',
+      authHeader: 'Bearer abc.def',
+      timeoutMs: 5000,
+    });
+    expect(parseApiConfig({ DATABASE_URL: DB, IPFS_PIN_URL: '' }).pinning).toBeNull();
+  });
+
+  it('refuses a bad IPFS_PIN_* setting at startup, never echoing a secret', () => {
+    const refused = (env: Record<string, string>): string => {
+      try {
+        parseApiConfig({ DATABASE_URL: DB, ...env });
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return '';
+    };
+    for (const [IPFS_PIN_URL, shown] of [
+      ['ftp://user:hunter2@pin.example/', 'ftp://pin.example/***'],
+      ['https://pin.example/?key=hunter2', 'https://pin.example/***'],
+      ['hunter2', '(not a URL)'],
+    ]) {
+      expect(refused({ IPFS_PIN_URL: IPFS_PIN_URL as string })).toBe(
+        `IPFS_PIN_URL must be the http or https RPC URL of an IPFS node, like http://127.0.0.1:5001, with no query; got ${shown}.`,
+      );
+    }
+    for (const message of [
+      refused({ IPFS_PIN_AUTHORIZATION: 'Bearer hunter2' }),
+      refused({
+        IPFS_PIN_URL: 'https://u:hunter2@pin.example',
+        IPFS_PIN_AUTHORIZATION: 'Bearer hunter2',
+      }),
+      refused({
+        IPFS_PIN_URL: 'https://pin.example',
+        IPFS_PIN_AUTHORIZATION: 'Bearer hunter2\r\nX: 1',
+      }),
+    ]) {
+      expect(message).toMatch(/^IPFS_PIN_[A-Z_]+ .+; .+\.$/);
+      expect(message).not.toContain('hunter2');
+    }
+    for (const IPFS_PIN_TIMEOUT_MS of ['999', '120001', '1.5', 'soon']) {
+      expect(refused({ IPFS_PIN_TIMEOUT_MS })).toMatch(
+        /^IPFS_PIN_TIMEOUT_MS must be a whole number from 1000 to 120000; .+\.$/,
       );
     }
   });
