@@ -125,6 +125,15 @@ describe('openapi.json', () => {
     );
   });
 
+  it('bounds the search text: 1 to 64 characters, or 66 for a full address', () => {
+    type Param = { name: string; schema: { minLength?: number; maxLength?: number } };
+    const doc = JSON.parse(renderOpenApi()) as {
+      paths: Record<string, { get: { parameters: Param[] } }>;
+    };
+    const q = doc.paths['/v1/search']?.get.parameters.find((p) => p.name === 'q');
+    expect(q?.schema).toMatchObject({ minLength: 1, maxLength: 66 });
+  });
+
   it('keeps the PoolKey component generic, each use describing its own pool', () => {
     type Field = { $ref?: string; allOf?: { $ref?: string; description?: string }[] };
     type Schema = {

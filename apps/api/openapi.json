@@ -2090,6 +2090,7 @@
             "schema": {
               "description": "1 to 64 characters, or a full address.",
               "example": "PEPE",
+              "maxLength": 66,
               "minLength": 1,
               "type": "string"
             }

@@ -53,6 +53,8 @@ const route = createRoute({
         .refine((s) => s.length <= SEARCH_MAX_LENGTH || HEX.test(s), { error: qTooLong })
         .openapi({
           param: { name: 'q', in: 'query' },
+          // The refine above is invisible to the document: 0x and 64 digits is the longest q.
+          maxLength: 2 + 64,
           example: 'PEPE',
           description: `1 to ${SEARCH_MAX_LENGTH} characters, or a full address.`,
         }),
