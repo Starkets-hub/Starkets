@@ -2,9 +2,11 @@
  * Turns a creator's metadata JSON into the stored `TokenMetadata`. Only the five known fields
  * survive; each is validated on its own, and one that fails is dropped without costing the
  * others. Nothing is interpreted: HTML stays text, and links are only parsed and re-serialised.
+ * The indexer applies it to every metadata JSON it fetches, and the API to what it pins, so a
+ * pinned field always reads back unchanged.
  */
 import type { TokenMetadata } from '@starkets/db';
-import { parseIpfsLink, publicWebLink, socialLink } from '@starkets/market';
+import { parseIpfsLink, publicWebLink, socialLink } from './links.ts';
 
 export const MAX_DESCRIPTION_CODE_POINTS = 500;
 

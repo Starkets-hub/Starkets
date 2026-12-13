@@ -28,8 +28,8 @@ import {
   type TokenMetadata,
   tokens,
 } from '@starkets/db';
+import { sanitizeMetadata } from '@starkets/market';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { sanitizeMetadata } from './metadata-sanitize.ts';
 import {
   fetchMetadataJson,
   MetadataFetchError,
