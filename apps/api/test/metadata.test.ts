@@ -5,6 +5,7 @@
  * and credentials never reach a log. The node is a fake on 127.0.0.1.
  */
 import * as schema from '@starkets/db';
+import { sanitizeMetadata } from '@starkets/market';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseApiConfig, parseGeoPolicy } from '../src/config.ts';
@@ -176,6 +177,37 @@ describe('POST /v1/metadata', () => {
       uri: `ipfs://${fakeCid(second?.bytes ?? new Uint8Array())}`,
       image: `ipfs://${imageCid}`,
     });
+  });
+
+  it.each([
+    ['plain fields', { description: 'A meme.', x: 'https://x.com/starkets' }],
+    [
+      'text the indexer would rewrite',
+      {
+        description: '  Line one\r\nline\ttwo\u200b\u202e\n\n\n\n\nend \u{1F600}\u200d\u{1F525}  ',
+        website: 'https://Example.COM/a b?q=1#top',
+      },
+    ],
+    [
+      'links in other spellings',
+      {
+        website: 'https://example.com:443/./x/../y',
+        x: 'https://www.twitter.com/starkets',
+        telegram: 'https://telegram.me/starkets',
+      },
+    ],
+    ['a description of 240 code points', { description: `${'\u{1F600}'.repeat(239)}a` }],
+  ])('pins JSON that reads back unchanged through the indexer sanitizer: %s', async (_, fields) => {
+    const res = await upload(appWith(), { image: file(png()), ...fields });
+    expect(res.status).toBe(201);
+    const pinned = JSON.parse(new TextDecoder().decode(kubo.calls[1]?.bytes)) as Record<
+      string,
+      unknown
+    >;
+    expect(sanitizeMetadata(pinned)).toEqual(pinned);
+    expect(Object.keys(pinned)).toEqual(
+      ['description', 'image', 'website', 'x', 'telegram'].filter((k) => k in pinned),
+    );
   });
 
   it('pins only the image key when no text field is sent, and treats empty fields as absent', async () => {

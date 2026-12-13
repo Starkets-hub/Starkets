@@ -1776,7 +1776,7 @@
               "schema": {
                 "properties": {
                   "description": {
-                    "description": "At most 240 characters (Unicode code points).",
+                    "description": "At most 240 characters (Unicode code points), counted once it is cleaned as the indexer cleans it: line breaks as \\n, tabs as spaces, control and format characters but the zero-width joiner removed, runs of blank lines shortened, ends trimmed. The cleaned text is what is pinned.",
                     "type": "string"
                   },
                   "image": {

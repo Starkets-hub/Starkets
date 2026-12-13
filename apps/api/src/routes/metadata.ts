@@ -13,13 +13,20 @@
  *   arrived within the deadline is dropped (408).
  * - The image type comes from its first bytes alone (PNG, JPEG, GIF, WebP); the declared type
  *   and file name are ignored, so an SVG or HTML file is refused whatever it claims to be.
- * - Text fields follow the indexer's own rules (`@starkets/market` links), so nothing pinned
- *   here is dropped when the indexer reads it back. Unknown or repeated fields are refused.
+ * - Text fields follow the indexer's own rules (`@starkets/market`): links are parsed as it
+ *   parses them and the description is cleaned as it cleans it, so the JSON reads back through
+ *   its sanitizer unchanged. Unknown or repeated fields are refused.
  * - The JSON has exactly the indexer's shape, keys in a fixed order and absent ones omitted.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import { reasonOf } from '@starkets/db';
-import { publicWebLink, SOCIAL_HOSTS, type SocialPlatform, socialLink } from '@starkets/market';
+import {
+  publicWebLink,
+  SOCIAL_HOSTS,
+  type SocialPlatform,
+  sanitizeDescription,
+  socialLink,
+} from '@starkets/market';
 import type { MiddlewareHandler } from 'hono';
 import {
   imageTooLarge,
@@ -96,9 +103,13 @@ const socialError = (platform: SocialPlatform) => {
   return `${platform} must be an https link on ${first} or ${second}; check the link and send it again.`;
 };
 
-const FIELD_RULES: Record<TextField, (value: string) => string> = {
-  description: (value) => {
-    if (Array.from(value).length > MAX_DESCRIPTION_CODE_POINTS) {
+/** Each text field, checked and in the form the indexer reads back; undefined when absent. */
+const FIELD_RULES: Record<TextField, (value: string) => string | undefined> = {
+  // Cleaned as the indexer cleans it (line breaks, controls, blank lines, ends), then measured:
+  // what is pinned is exactly what will be shown.
+  description: (raw) => {
+    const value = sanitizeDescription(raw);
+    if (value !== undefined && Array.from(value).length > MAX_DESCRIPTION_CODE_POINTS) {
       throw invalidField(
         `description is longer than ${MAX_DESCRIPTION_CODE_POINTS} characters; shorten it and send it again.`,
       );
@@ -217,7 +228,8 @@ async function readForm(
     }
     // An empty input is how a browser form sends a field left blank.
     if (value.trim() === '') continue;
-    text[key] = FIELD_RULES[key](value);
+    const checked = FIELD_RULES[key](value);
+    if (checked !== undefined) text[key] = checked;
   }
   const file = form.get('image');
   if (!(file instanceof File)) throw invalidImage();
@@ -336,7 +348,7 @@ export function metadataRoutes(deps: MetadataDeps) {
                 },
                 description: {
                   type: 'string',
-                  description: `At most ${MAX_DESCRIPTION_CODE_POINTS} characters (Unicode code points).`,
+                  description: `At most ${MAX_DESCRIPTION_CODE_POINTS} characters (Unicode code points), counted once it is cleaned as the indexer cleans it: line breaks as \\n, tabs as spaces, control and format characters but the zero-width joiner removed, runs of blank lines shortened, ends trimmed. The cleaned text is what is pinned.`,
                 },
                 website: linkField('A public https link.'),
                 x: linkField('An https link on x.com or twitter.com.'),
