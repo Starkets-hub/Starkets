@@ -69,6 +69,7 @@ export function buildOpenApiDocument() {
       { name: 'markets' },
       { name: 'tokens' },
       { name: 'stocks' },
+      { name: 'quotes' },
       { name: 'points' },
       { name: 'accounts' },
       { name: 'protocol' },

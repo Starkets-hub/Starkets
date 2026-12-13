@@ -1,16 +1,21 @@
 /**
  * What every stock surface shows beside the pool price: the issuer provenance, the NYSE session
- * state and the Pyth reference with the pool's deviation from it.
+ * state, the Pyth reference with the pool's deviation from it, and the entry pool's depth and
+ * the status it gives the stock.
  */
 import type { StockAsset } from '@starkets/chain';
+import { poolLiquidityRanges, poolSqrtRatio, quoteEnabled } from '@starkets/db/queries';
 import {
   calendarCovers,
   DEVIATION_WARN_PCT,
   deviationMicroPct,
+  entryDepth,
   marketState,
+  poolQuotes,
   stockReference,
 } from '@starkets/market';
 import type { ApiContext } from '../context.ts';
+import type { ReadScope } from '../read.ts';
 import { micro, rayOrNull } from '../serialize.ts';
 
 // Built from a code point: source files stay ASCII, and the formatter would turn a string escape
@@ -85,3 +90,39 @@ export async function referenceView(
     deviation_warn: deviation !== null && (deviation >= WARN_MICRO || deviation <= -WARN_MICRO),
   };
 }
+
+/** Entry pool depth from which a stock is live (spec 5.5), RAY-scaled USD. */
+export const LIVE_DEPTH_USD_RAY = 2_000n * 10n ** 27n;
+
+export interface StockState {
+  stock: StockAsset;
+  priceUsdRay: bigint | null;
+  depthUsdRay: bigint;
+  inventory: bigint;
+  enabled: boolean;
+}
+
+/** The stock's entry pool price, depth and inventory, and its QuoteRegistry switch. */
+export async function stockState(
+  ctx: ApiContext,
+  scope: ReadScope,
+  stock: StockAsset,
+): Promise<StockState> {
+  const pq = poolQuotes(ctx.network).find((p) => p.quote.address === stock.address);
+  const sqrtRatio = pq === undefined ? null : await poolSqrtRatio(scope.tx, pq.poolId);
+  const depth =
+    pq === undefined || sqrtRatio === null
+      ? { depthUsdRay: 0n, stockInventory: 0n }
+      : entryDepth(pq, sqrtRatio, await poolLiquidityRanges(scope.tx, pq.poolId));
+  return {
+    stock,
+    priceUsdRay: await scope.quoteUsd(stock.address),
+    depthUsdRay: depth.depthUsdRay,
+    inventory: depth.stockInventory,
+    enabled: await quoteEnabled(scope.tx, stock.address),
+  };
+}
+
+/** Live once the entry pool holds at least $2,000 and the QuoteRegistry has the stock enabled. */
+export const stockStatus = (s: StockState): 'live' | 'warming_up' =>
+  s.enabled && s.depthUsdRay >= LIVE_DEPTH_USD_RAY ? 'live' : 'warming_up';

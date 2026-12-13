@@ -736,6 +736,96 @@
         ],
         "type": "object"
       },
+      "QuoteListing": {
+        "properties": {
+          "address": {
+            "description": "A Starknet address: 0x and 64 lowercase hex digits.",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "decimals": {
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Whether the QuoteRegistry accepts launches against it now; false before any config.",
+            "type": "boolean"
+          },
+          "entry_depth_usd": {
+            "description": "Stocks only: as `entry_depth_usd` of `/v1/stocks`.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "crypto",
+              "stock"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "Native",
+              "Stable",
+              "Crypto",
+              "Stock"
+            ],
+            "type": "string"
+          },
+          "market_state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MarketState"
+              },
+              {
+                "description": "Stocks only."
+              }
+            ]
+          },
+          "price_usd": {
+            "description": "USD per whole token at the end of the indexed block; null without a fresh price.",
+            "example": "0.000000000001",
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_tick": {
+            "description": "The launch pool's start tick from the latest executed QuoteRegistry config; null before any.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Stocks only: as `status` of `/v1/stocks`.",
+            "enum": [
+              "live",
+              "warming_up"
+            ],
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "ticker": {
+            "description": "Stocks only.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "symbol",
+          "decimals",
+          "kind",
+          "label",
+          "enabled",
+          "start_tick",
+          "price_usd"
+        ],
+        "type": "object"
+      },
       "SearchResult": {
         "properties": {
           "data": {
@@ -1845,6 +1935,82 @@
         ]
       }
     },
+    "/v1/quotes": {
+      "get": {
+        "description": "One row per quote asset of the network config, in config order: the crypto quotes, then the listed stocks. Where stock-paired markets are restricted (see `/v1/geo`), every stock quote is left out, a quote any executed QuoteRegistry config marked as a stock included.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/QuoteListing"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Quote assets, in config order."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A parameter is malformed or out of range."
+          },
+          "451": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available in the region of the request (see `/v1/geo`): `region_unavailable` from a sanctioned country, on every route; `stocks_unavailable` where stock-paired markets are restricted or the country is unknown, on stock routes and stock-paired tokens."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The server failed unexpectedly; the cause is logged, never returned."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The database is unreachable, the query timed out, or nothing is indexed."
+          }
+        },
+        "summary": "Quote assets and their launch config",
+        "tags": [
+          "quotes"
+        ]
+      }
+    },
     "/v1/search": {
       "get": {
         "description": "`q` matches a full address in any valid spelling, a symbol whole and in any case, or the start of a name in any case; `%` and `_` match themselves. An exact symbol ranks first, then 24 h USD volume. Hidden tokens never match, and where stock-paired markets are restricted (see `/v1/geo`) they never match either.",
@@ -2749,6 +2915,9 @@
     },
     {
       "name": "stocks"
+    },
+    {
+      "name": "quotes"
     },
     {
       "name": "points"

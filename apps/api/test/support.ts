@@ -361,7 +361,7 @@ export async function addQuoteConfig(
   db: Db,
   token: string,
   c:
-    | { event: 'executed'; isStock: boolean; enabled: boolean; block: number }
+    | { event: 'executed'; isStock: boolean; enabled: boolean; block: number; startTick?: bigint }
     | {
         event: 'enabled';
         enabled: boolean;
@@ -376,7 +376,7 @@ export async function addQuoteConfig(
     ts: NOW - 30 * DAY + c.block,
     token,
     event: c.event,
-    startTick: c.event === 'executed' ? 0n : null,
+    startTick: c.event === 'executed' ? (c.startTick ?? 0n) : null,
     isStock: c.event === 'executed' ? c.isStock : null,
     enabled: c.enabled,
   });

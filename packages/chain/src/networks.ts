@@ -115,6 +115,9 @@ export interface NetworkConfig {
 // with read-only `symbol()` and `decimals()` calls on each network.
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ETH = '0x049d36570d4e46f48e99674bd3fcc84644ddd6b96f7c741b1562b82f9e004dc7';
+
+/** STRK, Starknet's native fee token, at the same address on every network; normalised. */
+export const NATIVE_FEE_TOKEN = STRK;
 // Circle native USDC, 6 decimals. Source: https://developers.circle.com/stablecoins/usdc-contract-addresses
 const SEPOLIA_USDC = '0x0512feAc6339Ff7889822cb5aA2a86C848e9D392bB0E3E237C008674feeD8343';
 const MAINNET_USDC = '0x033068f6539f8e6e6b131e6b2b814e6c34a5224bc66947c47dab9dfee93b35fb';

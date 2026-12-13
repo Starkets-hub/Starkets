@@ -12,6 +12,7 @@ import { healthRoutes } from './routes/health.ts';
 import { marketsRoutes } from './routes/markets.ts';
 import { pointsRoutes } from './routes/points.ts';
 import { protocolRoutes } from './routes/protocol.ts';
+import { quotesRoutes } from './routes/quotes.ts';
 import { searchRoutes } from './routes/search.ts';
 import { stocksRoutes } from './routes/stocks.ts';
 import { tokensRoutes } from './routes/tokens.ts';
@@ -35,6 +36,7 @@ export function createApp(deps: ApiDeps) {
   app.route('/', searchRoutes(ctx));
   app.route('/', tokensRoutes(ctx));
   app.route('/', stocksRoutes(ctx));
+  app.route('/', quotesRoutes(ctx));
   app.route('/', pointsRoutes(ctx));
   app.route('/', accountsRoutes(ctx));
   app.route('/', protocolRoutes(ctx));

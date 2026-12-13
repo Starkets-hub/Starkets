@@ -3,18 +3,12 @@
  * entry pool depth, and the LPs of that pool. Both are closed by the stock tier of the geo edge.
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import type { StockAsset } from '@starkets/chain';
-import {
-  lpLeaderboard,
-  poolLiquidityRanges,
-  poolSqrtRatio,
-  quoteEnabled,
-} from '@starkets/db/queries';
-import { entryDepth, poolQuotes } from '@starkets/market';
+import { lpLeaderboard } from '@starkets/db/queries';
+import { poolQuotes } from '@starkets/market';
 import type { ApiContext } from '../context.ts';
 import { ApiError } from '../errors.ts';
 import { stocksTier } from '../geo.ts';
-import { type ReadScope, read } from '../read.ts';
+import { read } from '../read.ts';
 import { router } from '../router.ts';
 import {
   Address,
@@ -28,10 +22,14 @@ import {
   StockReference,
 } from '../schemas.ts';
 import { ray, rayOrNull, units } from '../serialize.ts';
-import { marketStateView, PROVENANCE, referenceView } from '../views/stock.ts';
-
-/** Entry pool depth from which a stock is live (spec 5.5), RAY-scaled USD. */
-export const LIVE_DEPTH_USD_RAY = 2_000n * 10n ** 27n;
+import {
+  marketStateView,
+  PROVENANCE,
+  referenceView,
+  type StockState,
+  stockState,
+  stockStatus,
+} from '../views/stock.ts';
 
 const Stock = z
   .object({
@@ -100,34 +98,6 @@ const leaderboardRoute = createRoute({
   },
 });
 
-interface StockState {
-  stock: StockAsset;
-  priceUsdRay: bigint | null;
-  depthUsdRay: bigint;
-  inventory: bigint;
-  enabled: boolean;
-}
-
-async function stockState(
-  ctx: ApiContext,
-  scope: ReadScope,
-  stock: StockAsset,
-): Promise<StockState> {
-  const pq = poolQuotes(ctx.network).find((p) => p.quote.address === stock.address);
-  const sqrtRatio = pq === undefined ? null : await poolSqrtRatio(scope.tx, pq.poolId);
-  const depth =
-    pq === undefined || sqrtRatio === null
-      ? { depthUsdRay: 0n, stockInventory: 0n }
-      : entryDepth(pq, sqrtRatio, await poolLiquidityRanges(scope.tx, pq.poolId));
-  return {
-    stock,
-    priceUsdRay: await scope.quoteUsd(stock.address),
-    depthUsdRay: depth.depthUsdRay,
-    inventory: depth.stockInventory,
-    enabled: await quoteEnabled(scope.tx, stock.address),
-  };
-}
-
 export function stocksRoutes(ctx: ApiContext) {
   return router()
     .openapi(stocksRoute, async (c) => {
@@ -149,10 +119,7 @@ export function stocksRoutes(ctx: ApiContext) {
           market_state: marketState,
           entry_depth_usd: ray(s.depthUsdRay),
           stock_inventory: units(s.inventory, s.stock.decimals),
-          status:
-            s.enabled && s.depthUsdRay >= LIVE_DEPTH_USD_RAY
-              ? ('live' as const)
-              : ('warming_up' as const),
+          status: stockStatus(s),
         })),
       );
       return c.json({ data, meta }, 200);
