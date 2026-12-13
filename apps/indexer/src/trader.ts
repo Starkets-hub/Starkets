@@ -1,15 +1,28 @@
 /**
  * Who traded in a swap transaction. A direct trade is sent by the trader's own account, so the
  * trader is the transaction's `sender_address`. A gasless trade is a SNIP-9 outside execution:
- * a relayer (such as the AVNU paymaster) sends the transaction from its own account, calling
- * `execute_from_outside_v2` (or v1 `execute_from_outside`) on the trader's account, which then
- * makes the trade. There the sender is the relayer, and the trader is the target of that call.
+ * a relayer sends the transaction from its own account, and `execute_from_outside_v2` (or v1
+ * `execute_from_outside`) runs on the trader's account, which then makes the trade. There the
+ * sender is the relayer, and the trader is the account the outside execution ran on.
+ *
+ * A swap routed by the TradeRouter needs none of this: the router's `Swapped` event, emitted
+ * after the Ekubo swaps it routes, names its caller as `trader`, and that wins whatever wraps
+ * the call. The calldata is read only for swaps the router did not route.
  *
  * The relayer's account is a Cairo 1 account, whose `__execute__` calldata is the multicall
- * `[n_calls, (to, selector, data_len, data...) * n_calls]`. Only that layout is read. Anything
- * else (a Cairo 0 account's layout, a truncated or padded list, a value that is not a felt)
- * names the sender, and nothing here ever throws: a transaction the indexer cannot read must
- * not halt it.
+ * `[n_calls, (to, selector, data_len, data...) * n_calls]`. An outside execution is found in a
+ * top-level call in either of two shapes:
+ *
+ * - direct: the call's `to` is the trader's account and its selector an outside execution one;
+ * - forwarded, as the AVNU paymaster's Forwarder takes it (`execute`, or `execute_sponsored`):
+ *   the call's data begins `[account, entrypoint, calldata_len, ...]` with `entrypoint` an
+ *   outside execution selector, and the forwarder calls `entrypoint` on `account`. No forwarder
+ *   address is assumed: the shape alone is matched. A selector is a 250-bit hash, so data that
+ *   matches by chance is negligible.
+ *
+ * Only the Cairo 1 multicall layout is read. Anything else (a Cairo 0 account's layout, a
+ * truncated or padded list, a value that is not a felt) names the sender, and nothing here ever
+ * throws: a transaction the indexer cannot read must not halt it.
  */
 import { normalizeAddress, selectorOf } from '@starkets/chain';
 import type { TransactionOrigin } from './rpc.ts';
@@ -28,7 +41,10 @@ const OUTSIDE_EXECUTION_SELECTORS: ReadonlySet<string> = new Set(
 export interface SwapOrigin {
   /** `sender_address`, or null for kinds without one (L1 handlers). */
   sender: string | null;
-  /** Distinct targets of the top-level outside execution calls, in calldata order. */
+  /**
+   * Distinct accounts the top-level calls run an outside execution on, directly or through a
+   * forwarder, in calldata order.
+   */
   outsideTargets: readonly string[];
 }
 
@@ -51,8 +67,23 @@ function countOrNull(v: string | undefined, limit: number): number | null {
 }
 
 /**
- * The targets (`to`) of the top-level outside execution calls in Cairo 1 multicall calldata,
- * in calldata order, or null when the calldata is not exactly that layout.
+ * The account a forwarded outside execution runs on, when a call's `data` begins
+ * `[account, entrypoint, calldata_len, ...]` with an outside execution `entrypoint` and a
+ * `calldata_len` the data holds; otherwise null.
+ */
+function forwardedTarget(data: readonly string[]): string | null {
+  const account = feltOrNull(data[0]);
+  const entrypoint = feltOrNull(data[1]);
+  if (account === null || entrypoint === null || !OUTSIDE_EXECUTION_SELECTORS.has(entrypoint)) {
+    return null;
+  }
+  return countOrNull(data[2], data.length - 3) === null ? null : account;
+}
+
+/**
+ * The accounts the top-level calls of Cairo 1 multicall calldata run an outside execution on,
+ * directly or forwarded, in calldata order, or null when the calldata is not exactly that
+ * layout.
  */
 export function outsideExecutionTargets(calldata: readonly string[] | null): string[] | null {
   if (calldata === null) return null;
@@ -67,6 +98,10 @@ export function outsideExecutionTargets(calldata: readonly string[] | null): str
     const dataLen = countOrNull(calldata[at + 2], calldata.length - (at + 3));
     if (to === null || selector === null || dataLen === null) return null;
     if (OUTSIDE_EXECUTION_SELECTORS.has(selector)) targets.push(to);
+    else {
+      const forwarded = forwardedTarget(calldata.slice(at + 3, at + 3 + dataLen));
+      if (forwarded !== null) targets.push(forwarded);
+    }
     at += 3 + dataLen;
   }
   return at === calldata.length ? targets : null;
@@ -79,21 +114,23 @@ export function swapOrigin(tx: TransactionOrigin): SwapOrigin {
 }
 
 /**
- * The trader of a swap in a transaction of `origin`:
+ * The trader of a swap in a transaction of `origin`. `routerTrader` is the `trader` of the
+ * TradeRouter `Swapped` that routed it: the first one after the swap in the same transaction
+ * (the TradeRouter emits its event after the Ekubo swaps it routes), or null for a swap the
+ * router did not route.
  *
- * - no sender (an L1 handler): null;
+ * - routed by the TradeRouter: the router's trader, whatever relays or wraps the call, so
+ *   `swaps.trader` always equals `trade_router_swaps.trader`;
+ * - otherwise, no sender (an L1 handler): null;
  * - no outside execution: the sender;
  * - outside executions on one account, however many: that account;
  * - outside executions on several accounts: ambiguous, since the calldata does not say which
- *   one made this swap. `routerTrader` decides: the `trader` of the TradeRouter `Swapped` that
- *   routed it, the first one after the swap in the same transaction (the TradeRouter emits its
- *   event after the Ekubo swaps it routes). A swap not routed by the TradeRouter (null) falls
- *   back to the sender.
+ *   one made this swap, so the sender.
  */
 export function traderOf(origin: SwapOrigin, routerTrader: string | null): string | null {
+  if (routerTrader !== null) return routerTrader;
   if (origin.sender === null) return null;
   const [only, ...others] = origin.outsideTargets;
-  if (only === undefined) return origin.sender;
-  if (others.length === 0) return only;
-  return routerTrader ?? origin.sender;
+  if (only === undefined || others.length > 0) return origin.sender;
+  return only;
 }

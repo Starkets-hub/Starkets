@@ -91,9 +91,9 @@ export interface EventMeta {
   eventIndex: number;
   /**
    * The trader of a `SENDER_KINDS` event in a pool of a launch token or an enrolled stock: the
-   * transaction's sender, or the user's account when a relayer sent it as an outside execution
-   * (`traderOf` in `trader.ts`). Null for every other event, and for transactions without a
-   * sender.
+   * trader of the TradeRouter `Swapped` that routed it; else the transaction's sender, or the
+   * user's account when a relayer sent it as an outside execution (`traderOf` in `trader.ts`).
+   * Null for every other event, and for unrouted swaps in transactions without a sender.
    */
   trader: string | null;
 }
@@ -442,11 +442,14 @@ export function createPoller(opts: PollerOptions): Poller {
       }
     }
 
-    // Held per range too, so a range with more swap transactions than the cache still has
-    // every origin at commit time.
+    // A swap the TradeRouter routed is named by the router's event; the transaction is read
+    // only for the others. Held per range too, so a range with more swap transactions than the
+    // cache still has every origin at commit time.
+    const routerSwaps = routerSwapsByTx(decoded);
     const rangeOrigins = new Map<string, SwapOrigin>();
     for (const { ev, raw } of decoded) {
       if (!needsSender(ev, withLaunched, stocks) || rangeOrigins.has(raw.txHash)) continue;
+      if (routerTraderAfter(routerSwaps, raw) !== null) continue;
       let origin = origins.get(raw.txHash);
       if (origin === undefined) {
         origin = swapOrigin(await rpc.getTransactionOrigin(raw.txHash));
@@ -454,11 +457,12 @@ export function createPoller(opts: PollerOptions): Poller {
       }
       rangeOrigins.set(raw.txHash, origin);
     }
-    const routerSwaps = routerSwapsByTx(decoded);
     const traderAt = (ev: EmittedEvent, raw: ChainEvent): string | null => {
+      if (!needsSender(ev, withLaunched, stocks)) return null;
+      const routerTrader = routerTraderAfter(routerSwaps, raw);
+      if (routerTrader !== null) return routerTrader;
       const origin = rangeOrigins.get(raw.txHash);
-      if (!needsSender(ev, withLaunched, stocks) || origin === undefined) return null;
-      return traderOf(origin, routerTraderAfter(routerSwaps, raw));
+      return origin === undefined ? null : traderOf(origin, null);
     };
 
     const rangeEvents: RangeEvent[] = decoded.map(({ ev, raw }) => ({

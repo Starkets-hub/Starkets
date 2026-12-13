@@ -24,6 +24,7 @@ import {
   positionUpdates,
   swaps,
   tokens,
+  tradeRouterSwaps,
   ZERO_FELT,
 } from '@starkets/db';
 import { eq, gt } from 'drizzle-orm';
@@ -165,6 +166,95 @@ describe('swap traders', () => {
       { block: chain.head, trader: RELAYER },
       { block: chain.head, trader: RELAYER },
     ]);
+  });
+
+  /**
+   * A relayer's multicall in the AVNU paymaster's layout: one call to its Forwarder, whose data
+   * names the account and the outside execution entry point to run on it, then the gas fee.
+   */
+  const forwarded = (entry: 'execute' | 'execute_sponsored', account: string): string[] => [
+    '0x1',
+    felt(0xf0e),
+    selectorOf(entry),
+    '0x8',
+    account,
+    selectorOf('execute_from_outside_v2'),
+    '0x2',
+    '0x1',
+    '0x2',
+    STRK,
+    '0x2a',
+    '0x0',
+  ];
+  const routedBy = (trader: string) =>
+    tradeRouterSwapped(sepolia, {
+      trader,
+      tokenIn: STRK,
+      tokenOut: SMOKE_TOKEN,
+      amountIn: 10n ** 17n,
+      amountOut: 1000n * 10n ** 18n,
+    });
+
+  it('stores a swap relayed through the AVNU Forwarder under the user, both modes', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    chain.addBlock({ sender: RELAYER, calldata: forwarded('execute', ALICE), events: [buy()] });
+    chain.addBlock({
+      sender: RELAYER,
+      calldata: forwarded('execute_sponsored', BOB),
+      events: [buy()],
+    });
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db
+      .select({ block: swaps.blockNumber, trader: swaps.trader })
+      .from(swaps)
+      .where(gt(swaps.blockNumber, SMOKE_BLOCKS.launch))
+      .orderBy(swaps.blockNumber);
+    expect(rows).toEqual([
+      { block: chain.head - 1, trader: ALICE },
+      { block: chain.head, trader: BOB },
+    ]);
+  });
+
+  it('stores a routed swap under the TradeRouter trader, whatever wraps it', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    for (const calldata of [
+      // A wrapping this indexer does not know.
+      ['0x1', felt(0x3a9), selectorOf('relay'), '0x2', ALICE, '0x0'],
+      forwarded('execute', ALICE),
+      // Calldata the node did not serve.
+      undefined,
+    ]) {
+      const events = [buy(), routedBy(ALICE)];
+      chain.addBlock(
+        calldata === undefined
+          ? { sender: RELAYER, events }
+          : { sender: RELAYER, calldata, events },
+      );
+    }
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db
+      .select({ trader: swaps.trader })
+      .from(swaps)
+      .where(gt(swaps.blockNumber, SMOKE_BLOCKS.launch));
+    const routed = await db
+      .select({ trader: tradeRouterSwaps.trader })
+      .from(tradeRouterSwaps)
+      .where(gt(tradeRouterSwaps.blockNumber, SMOKE_BLOCKS.launch));
+    expect(rows).toEqual([{ trader: ALICE }, { trader: ALICE }, { trader: ALICE }]);
+    expect(routed).toEqual(rows);
+  });
+
+  it('stores a swap under the sender when its forwarder data is malformed', async () => {
+    const { chain } = smokeChain(sepolia, 'launch');
+    // The Forwarder call's calldata length runs past its data.
+    const calldata = forwarded('execute', ALICE).map((v, i) => (i === 6 ? '0x99' : v));
+    chain.addBlock({ sender: RELAYER, calldata, events: [buy()] });
+    const db = await indexChain(chain, sepolia);
+
+    const rows = await db.select().from(swaps).where(eq(swaps.blockNumber, chain.head));
+    expect(rows).toEqual([expect.objectContaining({ trader: RELAYER })]);
   });
 
   it('stores a swap under the sender when its calldata cannot be read', async () => {
