@@ -61,7 +61,7 @@ set -a; . ./.env; set +a
 | `DATABASE_CONNECT_TIMEOUT_SECONDS`       | API           | `5`                               | Past it a request answers 503.                                   |
 | `TRUST_CF_HEADER`                        | API           | `false`                           | See "Cloudflare" below.                                          |
 | `GEO_SITE_BLOCKED`, `GEO_STOCKS_BLOCKED` | API           | spec lists                        | Comma-separated ISO country codes.                               |
-| `WEB_ORIGINS`                            | API           | `http://localhost:3000`           | Comma-separated web app origins CORS lets in; no credentials.    |
+| `WEB_ORIGINS`                            | API           | `http://localhost:3001`           | Comma-separated web app origins CORS lets in; no credentials.    |
 | `STREAM_MAX_CONNECTIONS`                 | API           | `10000`                           | Sockets per process; upgrades past it answer 503.                |
 | `STREAM_SEED_CONCURRENCY`                | API           | `4`                               | Subscription reads at once, out of the 10-connection query pool. |
 | `STREAM_LISTEN_WATCHDOG_SECONDS`         | API           | `60`                              | See "Live stream" below (10 to 3600).                            |

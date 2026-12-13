@@ -114,13 +114,13 @@ describe('parseApiConfig', () => {
   });
 
   it('reads WEB_ORIGINS as comma-separated origins, trimmed, replacing the default', () => {
-    expect(DEFAULT_WEB_ORIGINS).toEqual(['http://localhost:3000']);
+    expect(DEFAULT_WEB_ORIGINS).toEqual(['http://localhost:3001']);
     expect(
       parseApiConfig({
         DATABASE_URL: DB,
-        WEB_ORIGINS: ' https://starkets.fun , http://localhost:3000,https://app.example:8443',
+        WEB_ORIGINS: ' https://starkets.fun , http://localhost:3001,https://app.example:8443',
       }).webOrigins,
-    ).toEqual(['https://starkets.fun', 'http://localhost:3000', 'https://app.example:8443']);
+    ).toEqual(['https://starkets.fun', 'http://localhost:3001', 'https://app.example:8443']);
     expect(parseApiConfig({ DATABASE_URL: DB, WEB_ORIGINS: '' }).webOrigins).toEqual(
       DEFAULT_WEB_ORIGINS,
     );
@@ -136,7 +136,7 @@ describe('parseApiConfig', () => {
       'ftp://starkets.fun',
       'https://STARKETS.fun',
       'https://starkets.fun:443',
-      'https://starkets.fun,,http://localhost:3000',
+      'https://starkets.fun,,http://localhost:3001',
       'https://user@starkets.fun',
       'null',
     ]) {

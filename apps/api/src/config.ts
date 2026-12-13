@@ -138,8 +138,8 @@ const CODE_FIXES: Readonly<Record<string, string>> = {
 };
 
 export const DEFAULT_PORT = 3000;
-/** The web app in development. */
-export const DEFAULT_WEB_ORIGINS: readonly string[] = ['http://localhost:3000'];
+/** The web app in development, on port 3001: the API itself defaults to 3000. */
+export const DEFAULT_WEB_ORIGINS: readonly string[] = ['http://localhost:3001'];
 export const DEFAULT_IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
 // Well under the 30 s driver default: an API request should fail fast and say so, while the
 // indexer, which retries on its own, keeps the default.
@@ -289,7 +289,7 @@ function webOrigins(env: Env): readonly string[] {
       url.origin !== origin
     ) {
       throw new Error(
-        `WEB_ORIGINS must list origins separated by commas, like https://starkets.fun,http://localhost:3000, each a scheme and lowercase host with no path; got ${JSON.stringify(raw)}.`,
+        `WEB_ORIGINS must list origins separated by commas, like https://starkets.fun,http://localhost:3001, each a scheme and lowercase host with no path; got ${JSON.stringify(raw)}.`,
       );
     }
   }

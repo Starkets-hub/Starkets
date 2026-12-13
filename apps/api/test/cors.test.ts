@@ -3,7 +3,7 @@ import { DEFAULT_WEB_ORIGINS } from '../src/config.ts';
 import { appFor, freshDb, OPEN_COUNTRY } from './support.ts';
 
 const WEB = 'https://app.starkets.test';
-const LOCAL = 'http://localhost:3000';
+const LOCAL = 'http://localhost:3001';
 
 /** Every CORS header of a response, by lowercase name. */
 const corsHeaders = (res: Response): Record<string, string> =>
@@ -58,7 +58,7 @@ describe('CORS', () => {
       'https://evil.test',
       `${WEB}/`,
       'http://app.starkets.test',
-      'http://localhost:3001',
+      'http://localhost:3000',
       'null',
     ]) {
       const res = await app.request('/v1/search?q=pepe', from(origin));
@@ -79,5 +79,8 @@ describe('CORS', () => {
     const pre = await app.request('/v1/geo', preflight(LOCAL));
     expect(pre.headers.get('access-control-allow-credentials')).toBeNull();
     expect(corsHeaders(await app.request('/v1/geo', { headers: { Origin: WEB } }))).toEqual({});
+    // Port 3000 is the API's own default port, not the web app's.
+    const api = await app.request('/v1/geo', { headers: { Origin: 'http://localhost:3000' } });
+    expect(corsHeaders(api)).toEqual({});
   });
 });
