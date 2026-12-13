@@ -6,17 +6,24 @@
  * PgBouncer.
  *
  * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 when that stop takes longer than
- * `SHUTDOWN_DEADLINE_MS`, 2 on invalid configuration or a network it cannot serve, before it
- * connects anywhere.
+ * `SHUTDOWN_DEADLINE_MS` or on an unhandled rejection or exception (reported masked, as the
+ * indexer does), 2 on invalid configuration or a network it cannot serve, before it connects
+ * anywhere.
  */
 import { serve } from '@hono/node-server';
 import { loadNetwork, type Network } from '@starkets/chain';
-import { createDb, createNotifier, reasonOf } from '@starkets/db';
+import { createDb, createNotifier, installCrashHandlers, reasonOf } from '@starkets/db';
 import { createApp } from './app.ts';
 import { type ApiConfig, geoStartupWarning, parseApiConfig } from './config.ts';
 
 /** Wait before listening again when the database refused the listen connection. */
 const LISTEN_RETRY_MS = 5_000;
+
+installCrashHandlers(
+  process,
+  (text) => console.error(text),
+  (code) => process.exit(code),
+);
 
 let config: ApiConfig;
 let network: Network;

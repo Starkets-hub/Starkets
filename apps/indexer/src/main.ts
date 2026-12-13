@@ -8,10 +8,10 @@
  * Exit codes: 0 after a clean stop on SIGINT or SIGTERM, 1 on a failure, a lost writer lock, a
  * second signal or an unhandled rejection or exception, 2 on invalid configuration.
  */
-import { createDb, createSessionDb, reasonOf } from '@starkets/db';
+import { createDb, createSessionDb, installCrashHandlers, reasonOf } from '@starkets/db';
 import { type IndexerConfig, parseIndexerConfig } from './config.ts';
 import { dnsResolveHost } from './dns-resolve.ts';
-import { installCrashHandlers, runIndexer } from './indexer.ts';
+import { runIndexer } from './indexer.ts';
 import { pinnedHttpsFetch } from './pinned-https.ts';
 import { createRpc } from './rpc.ts';
 
