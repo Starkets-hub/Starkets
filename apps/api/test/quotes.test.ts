@@ -119,6 +119,17 @@ describe('GET /v1/quotes', () => {
     expect(rows[3]?.entry_depth_usd).toBe(stock?.entry_depth_usd);
   });
 
+  it('reads enabled once: a disabled stock is not enabled and not live', async () => {
+    const db = await configured();
+    await addQuoteConfig(db, STOCK, { event: 'enabled', enabled: false, block: 900 });
+    const app = appFor(db);
+    const row = ((await get(app, '/v1/quotes')).body.data as QuoteRow[]).at(-1);
+    expect(row).toMatchObject({ address: STOCK, enabled: false, status: 'warming_up' });
+    expect(Number(row?.entry_depth_usd)).toBeGreaterThan(2000);
+    const [stock] = (await get(app, '/v1/stocks')).body.data as QuoteRow[];
+    expect(stock?.status).toBe('warming_up');
+  });
+
   it('quotes omits stocks for a restricted region', async () => {
     const db = await configured();
     // ETH marked a stock on chain is a stock quote for good, whatever the config calls it.

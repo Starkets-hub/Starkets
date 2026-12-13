@@ -97,13 +97,14 @@ export function quotesRoutes(ctx: ApiContext) {
       const rows: Row[] = [];
       for (const quote of quotes) {
         const config = configs.get(quote.address);
+        const enabled = config?.enabled ?? false;
         const stock = ctx.network.stocks.find((s) => s.address === quote.address);
         rows.push({
           quote,
-          enabled: config?.enabled ?? false,
+          enabled,
           startTick: config?.startTick ?? null,
           priceUsdRay: await scope.quoteUsd(quote.address),
-          stock: stock === undefined ? null : await stockState(ctx, scope, stock),
+          stock: stock === undefined ? null : await stockState(ctx, scope, stock, enabled),
         });
       }
       return { meta: scope.meta, rows };

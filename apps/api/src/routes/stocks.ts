@@ -3,7 +3,7 @@
  * entry pool depth, and the LPs of that pool. Both are closed by the stock tier of the geo edge.
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import { lpLeaderboard } from '@starkets/db/queries';
+import { lpLeaderboard, quoteConfigStates } from '@starkets/db/queries';
 import { poolQuotes } from '@starkets/market';
 import type { ApiContext } from '../context.ts';
 import { ApiError } from '../errors.ts';
@@ -107,7 +107,14 @@ export function stocksRoutes(ctx: ApiContext) {
     .openapi(stocksRoute, async (c) => {
       const { meta, states } = await read(ctx, async (scope) => {
         const states: StockState[] = [];
-        for (const stock of ctx.network.stocks) states.push(await stockState(ctx, scope, stock));
+        const configs = await quoteConfigStates(
+          scope.tx,
+          ctx.network.stocks.map((s) => s.address),
+        );
+        for (const stock of ctx.network.stocks) {
+          const enabled = configs.get(stock.address)?.enabled ?? false;
+          states.push(await stockState(ctx, scope, stock, enabled));
+        }
         return { meta: scope.meta, states };
       });
       const marketState = marketStateView(ctx.nowMs());

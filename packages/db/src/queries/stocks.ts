@@ -1,7 +1,7 @@
 /**
  * Stock reads: the quotes the QuoteRegistry marked as stocks, the entry pool liquidity ranges
- * that make up its depth, whether the QuoteRegistry has the stock enabled, and the LP
- * leaderboard.
+ * that make up its depth, and the LP leaderboard. Whether the QuoteRegistry has a stock enabled
+ * is `quoteConfigStates` (`quotes.ts`), as for every quote.
  */
 import { eq, sql } from 'drizzle-orm';
 import type { Db, DbTx } from '../client.ts';
@@ -63,16 +63,6 @@ export async function stockQuoteTokens(db: Reader): Promise<string[]> {
       order by token`,
   );
   return rows.map((r) => r.token);
-}
-
-/** Whether the QuoteRegistry's latest config event enables `token`; false with none. */
-export async function quoteEnabled(db: Reader, token: string): Promise<boolean> {
-  const [row] = await queryRows<{ enabled: boolean }>(
-    db,
-    sql`select enabled from quote_configs where token = ${token}
-      order by block_number desc, tx_index desc, event_index desc limit 1`,
-  );
-  return row?.enabled ?? false;
 }
 
 export interface LpLeaderboardEntry {

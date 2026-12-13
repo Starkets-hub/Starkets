@@ -4,7 +4,7 @@
  * the status it gives the stock.
  */
 import type { StockAsset } from '@starkets/chain';
-import { poolLiquidityRanges, poolSqrtRatio, quoteEnabled } from '@starkets/db/queries';
+import { poolLiquidityRanges, poolSqrtRatio } from '@starkets/db/queries';
 import {
   calendarCovers,
   DEVIATION_WARN_PCT,
@@ -102,11 +102,16 @@ export interface StockState {
   enabled: boolean;
 }
 
-/** The stock's entry pool price, depth and inventory, and its QuoteRegistry switch. */
+/**
+ * The stock's entry pool price, depth and inventory. `enabled` is its QuoteRegistry switch as
+ * the caller read it with `quoteConfigStates`, the one source of that rule, so a row and its
+ * status can never disagree.
+ */
 export async function stockState(
   ctx: ApiContext,
   scope: ReadScope,
   stock: StockAsset,
+  enabled: boolean,
 ): Promise<StockState> {
   const pq = poolQuotes(ctx.network).find((p) => p.quote.address === stock.address);
   const sqrtRatio = pq === undefined ? null : await poolSqrtRatio(scope.tx, pq.poolId);
@@ -119,7 +124,7 @@ export async function stockState(
     priceUsdRay: await scope.quoteUsd(stock.address),
     depthUsdRay: depth.depthUsdRay,
     inventory: depth.stockInventory,
-    enabled: await quoteEnabled(scope.tx, stock.address),
+    enabled,
   };
 }
 
