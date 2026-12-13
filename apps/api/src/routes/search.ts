@@ -16,7 +16,8 @@ import { TokenItem, tokenItems } from '../views/token-item.ts';
 export const SEARCH_MAX_LENGTH = 64;
 export const SEARCH_MAX_LIMIT = 20;
 
-const qError = `q must be 1 to ${SEARCH_MAX_LENGTH} characters after trimming, or a full address; send a shorter search text.`;
+const qMissing = `q must hold 1 to ${SEARCH_MAX_LENGTH} characters after trimming; send a search text.`;
+const qTooLong = `q must be 1 to ${SEARCH_MAX_LENGTH} characters after trimming, or a full address; send a shorter search text.`;
 
 const HEX = /^0x[0-9a-f]{1,64}$/i;
 
@@ -45,11 +46,11 @@ const route = createRoute({
   request: {
     query: z.object({
       q: z
-        .string({ error: qError })
+        .string({ error: qMissing })
         .trim()
-        .min(1, { error: qError })
+        .min(1, { error: qMissing })
         // An address spelled in full, 0x and 64 digits, is longer than any other search text.
-        .refine((s) => s.length <= SEARCH_MAX_LENGTH || HEX.test(s), { error: qError })
+        .refine((s) => s.length <= SEARCH_MAX_LENGTH || HEX.test(s), { error: qTooLong })
         .openapi({
           param: { name: 'q', in: 'query' },
           example: 'PEPE',

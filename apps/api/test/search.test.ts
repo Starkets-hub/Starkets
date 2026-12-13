@@ -108,10 +108,21 @@ describe('GET /v1/search', () => {
     const long = await get(app, `/v1/search?q=${'a'.repeat(65)}`);
     expect(long.status).toBe(400);
     expect(long.body).toEqual({
-      error: { code: 'invalid_parameter', message: expect.stringMatching(/^q must .+; .+\.$/) },
+      error: {
+        code: 'invalid_parameter',
+        message: expect.stringMatching(/^q must .+; send a shorter search text\.$/),
+      },
     });
+    // Missing or blank: the fix is to send something, not something shorter.
     for (const path of ['/v1/search', '/v1/search?q=', '/v1/search?q=%20%20']) {
-      expect((await get(app, path)).status, path).toBe(400);
+      const { status, body } = await get(app, path);
+      expect(status, path).toBe(400);
+      expect(body, path).toEqual({
+        error: {
+          code: 'invalid_parameter',
+          message: 'q must hold 1 to 64 characters after trimming; send a search text.',
+        },
+      });
     }
     const max = await get(app, `/v1/search?q=${'a'.repeat(64)}`);
     expect(max.status).toBe(200);
