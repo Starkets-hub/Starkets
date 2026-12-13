@@ -148,6 +148,8 @@ pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"
 
 `hidden` takes the token out of every list and stream, `flagged` keeps it listed with its status, `clear` removes the decision, and `refetch` retries metadata that could not be fetched. Each change commits with a `NOTIFY` on the `starkets_moderation` channel (the metadata worker also notifies there when metadata arrives); `markets` stream subscribers see it at once: `removed` for a hidden token, an updated item otherwise. A malformed notice is logged as `stream: malformed moderation notification ignored` and changes nothing.
 
+A reorg that drops a launch block drops the token row with it, and its fetched metadata. If the launch is included again, the token comes back without metadata, and the metadata worker fetches it again (and flags it `metadata_unavailable` again if that fails). Moderation decisions are kept by token address, outside the rolled-back tables, so a hidden or flagged token stays so through the reorg.
+
 ### Cloudflare and the edge
 
 - Set `TRUST_CF_HEADER=true` only behind Cloudflare with IP Geolocation on, and only when the origin accepts nothing but Cloudflare (Cloudflare Tunnel, Authenticated Origin Pulls, or a firewall allowing Cloudflare's IP ranges). Otherwise anyone can send `CF-IPCountry` and choose a country. Without it every country is unknown: stock-paired markets are closed to all, and the site is open to all.
