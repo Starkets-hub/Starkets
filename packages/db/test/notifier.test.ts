@@ -205,6 +205,39 @@ describe('notifierOver reconnect', () => {
     await notifier.close();
     expect(Date.now() - started).toBeLessThan(2_000);
   });
+
+  it('bounds close by one end timeout in all when an UNLISTEN hangs and so does the end', async () => {
+    const stuck = fakeClient();
+    stuck.end = () => new Promise<void>(() => {});
+    const listen = stuck.listen;
+    stuck.listen = async (...args: Parameters<typeof listen>) => {
+      await listen(...args);
+      return { unlisten: () => new Promise<void>(() => {}) };
+    };
+    const notifier = notifierOver(() => stuck, { endTimeoutMs: 1_000 });
+    const unlisten = await notifier.listen('starkets_events', () => {}, vi.fn());
+    void unlisten();
+    const started = Date.now();
+    await notifier.close();
+    const took = Date.now() - started;
+    expect(took).toBeGreaterThanOrEqual(900);
+    expect(took).toBeLessThan(1_800);
+  });
+
+  it('ends a connection whose reconnect is still listening when close is asked', async () => {
+    const first = fakeClient();
+    const next = fakeClient();
+    next.listen = () => new Promise<never>(() => {});
+    const clients = [first, next];
+    let opened = 0;
+    const notifier = notifierOver(() => clients[opened++] as ReturnType<typeof fakeClient>, {
+      endTimeoutMs: 50,
+    });
+    await notifier.listen('starkets_events', () => {}, vi.fn());
+    void notifier.reconnect();
+    await notifier.close();
+    expect([first.ended, next.ended]).toEqual([1, 1]);
+  });
 });
 
 describe('createNotifier (postgres.js)', () => {

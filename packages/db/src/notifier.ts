@@ -82,6 +82,8 @@ export function notifierOver(
    */
   let queue: Promise<unknown> = Promise.resolve();
   const ending = new Set<Promise<void>>();
+  /** Clients a reconnect opened and has not yet made current or ended. */
+  const opening = new Set<ListenClient>();
 
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
     const run = queue.then(work, work);
@@ -105,22 +107,31 @@ export function notifierOver(
     return unlisten;
   }
 
-  /**
-   * Ends `c` within `endTimeoutMs`: the driver destroys the connection at that bound, and the
-   * timer stops the wait even for a client that still never settles. Never rejects.
-   */
-  function endWithin(c: ListenClient): Promise<void> {
+  /** Settles when `p` settles or after `ms`, whichever is first. Never rejects. */
+  function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, endTimeoutMs);
+      timer = setTimeout(resolve, ms);
       timer.unref?.();
     });
-    const ended = c.end({ timeout: Math.ceil(endTimeoutMs / 1000) }).catch(() => {});
-    return Promise.race([ended, bound]).finally(() => clearTimeout(timer));
+    const settled = p.then(
+      () => {},
+      () => {},
+    );
+    return Promise.race([settled, bound]).finally(() => clearTimeout(timer));
   }
 
-  function end(old: ListenClient): void {
-    const done = endWithin(old);
+  /**
+   * Ends `c` within `ms`: the driver destroys the connection at that bound (rounded up to
+   * seconds), and the timer stops the wait even for a client that still never settles. Never
+   * rejects.
+   */
+  function endWithin(c: ListenClient, ms = endTimeoutMs): Promise<void> {
+    return settleWithin(c.end({ timeout: Math.ceil(ms / 1000) }), ms);
+  }
+
+  function end(old: ListenClient, ms = endTimeoutMs): void {
+    const done = endWithin(old, ms);
     ending.add(done);
     void done.then(() => ending.delete(done));
   }
@@ -140,13 +151,16 @@ export function notifierOver(
     reconnect: () =>
       serial(async () => {
         const next = open();
+        opening.add(next);
         const attached: [Listener, () => Promise<void>][] = [];
         try {
           for (const l of listeners) attached.push([l, await attach(next, l)]);
         } catch (err) {
-          end(next);
+          if (opening.delete(next)) end(next);
           throw err;
         }
+        // Closed meanwhile: close ended it.
+        if (!opening.delete(next)) return;
         const old = client;
         client = next;
         for (const [l, unlisten] of attached) l.unlisten = unlisten;
@@ -155,9 +169,17 @@ export function notifierOver(
         for (const l of listeners) l.onReconnect();
       }),
 
+    /**
+     * Lets the listens, unlistens and reconnects in flight finish, then ends every connection;
+     * within `endTimeoutMs` in all, so a hung UNLISTEN or a silent connection cannot hold it up.
+     */
     async close() {
-      await queue;
-      await endWithin(client);
+      const deadline = Date.now() + endTimeoutMs;
+      await settleWithin(queue, endTimeoutMs);
+      const left = Math.max(0, deadline - Date.now());
+      for (const c of opening) end(c, left);
+      opening.clear();
+      await endWithin(client, left);
       await Promise.all(ending);
     },
   };
