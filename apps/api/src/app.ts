@@ -3,7 +3,9 @@
  * and the root turns any error into the `{ error: { code, message } }` body.
  */
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { DEFAULT_WEB_ORIGINS } from './config.ts';
 import { type ApiDeps, createContext } from './context.ts';
+import { webCors } from './cors.ts';
 import { notFound, onError, validationHook } from './errors.ts';
 import { geoEdge } from './geo.ts';
 import { accountsRoutes } from './routes/accounts.ts';
@@ -27,7 +29,9 @@ export function createApp(deps: ApiDeps) {
   app.onError(onError);
   app.notFound(notFound);
 
-  // Before any route, so it sees every request, unknown paths included.
+  // Before any route, so they see every request, unknown paths included; CORS first, so every
+  // answer to the web app, the geo edge's own included, carries its header.
+  app.use(webCors(deps.webOrigins ?? DEFAULT_WEB_ORIGINS));
   app.use(geoEdge(deps.geo));
 
   app.route('/', geoRoutes());

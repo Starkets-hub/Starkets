@@ -1,7 +1,7 @@
 /**
  * The API's environment: where the database is and how long to wait for it, where the live
  * stream listens for the indexer, which network it serves, the port, the IPFS gateway image
- * links are rewritten onto and the geoblocking policy. Invalid values fail at startup, never on
+ * links are rewritten onto, the geoblocking policy and the web origins CORS lets in. Invalid values fail at startup, never on
  * a request; a URL in an error shows only its scheme and host (`maskUrl`).
  */
 import type { NetworkName } from '@starkets/chain';
@@ -25,6 +25,8 @@ export interface ApiConfig {
   /** Limits of the live stream, and how long its listen may stay silent while blocks commit. */
   stream: { maxConnections: number; seedConcurrency: number; listenWatchdogSeconds: number };
   geo: GeoPolicy;
+  /** Origins of the web app that browsers may call the API from (`WEB_ORIGINS`). */
+  webOrigins: readonly string[];
 }
 
 /**
@@ -136,6 +138,8 @@ const CODE_FIXES: Readonly<Record<string, string>> = {
 };
 
 export const DEFAULT_PORT = 3000;
+/** The web app in development. */
+export const DEFAULT_WEB_ORIGINS: readonly string[] = ['http://localhost:3000'];
 export const DEFAULT_IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
 // Well under the 30 s driver default: an API request should fail fast and say so, while the
 // indexer, which retries on its own, keeps the default.
@@ -263,7 +267,33 @@ export function parseApiConfig(env: Env): ApiConfig {
       ),
     },
     geo: parseGeoPolicy(env),
+    webOrigins: webOrigins(env),
   };
+}
+
+/**
+ * `WEB_ORIGINS`: comma-separated origins, each trimmed, replacing the default; unset or empty
+ * keeps it. Each must be an http or https origin exactly as a browser sends it in `Origin`
+ * (lowercase host, no default port, no path), since CORS compares them as strings: any other
+ * spelling would silently match nothing.
+ */
+function webOrigins(env: Env): readonly string[] {
+  const raw = value(env, 'WEB_ORIGINS');
+  if (raw === undefined) return DEFAULT_WEB_ORIGINS;
+  const origins = raw.split(',').map((o) => o.trim());
+  for (const origin of origins) {
+    const url = URL.canParse(origin) ? new URL(origin) : null;
+    if (
+      url === null ||
+      (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+      url.origin !== origin
+    ) {
+      throw new Error(
+        `WEB_ORIGINS must list origins separated by commas, like https://starkets.fun,http://localhost:3000, each a scheme and lowercase host with no path; got ${JSON.stringify(raw)}.`,
+      );
+    }
+  }
+  return origins;
 }
 
 /**

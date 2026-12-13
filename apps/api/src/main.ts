@@ -48,6 +48,7 @@ const app = createApp({
   hermesFetch: (url, init) => fetch(url, init),
   ipfsGateway: config.ipfsGateway,
   geo: config.geo,
+  webOrigins: config.webOrigins,
   stream: {
     notifier,
     maxConnections: config.stream.maxConnections,

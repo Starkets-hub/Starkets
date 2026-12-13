@@ -8,6 +8,7 @@ import {
   DEFAULT_PORT,
   DEFAULT_STREAM_MAX_CONNECTIONS,
   DEFAULT_STREAM_SEED_CONCURRENCY,
+  DEFAULT_WEB_ORIGINS,
   geoStartupWarning,
   ISO_COUNTRIES,
   parseApiConfig,
@@ -35,6 +36,7 @@ describe('parseApiConfig', () => {
         siteBlocked: new Set(DEFAULT_GEO_SITE_BLOCKED),
         stocksBlocked: new Set(DEFAULT_GEO_STOCKS_BLOCKED),
       },
+      webOrigins: DEFAULT_WEB_ORIGINS,
     });
     expect(
       parseApiConfig({
@@ -109,6 +111,39 @@ describe('parseApiConfig', () => {
     expect(parseApiConfig({ DATABASE_URL: 'postgresql://api@db.internal/x' }).databaseUrl).toBe(
       'postgresql://api@db.internal/x',
     );
+  });
+
+  it('reads WEB_ORIGINS as comma-separated origins, trimmed, replacing the default', () => {
+    expect(DEFAULT_WEB_ORIGINS).toEqual(['http://localhost:3000']);
+    expect(
+      parseApiConfig({
+        DATABASE_URL: DB,
+        WEB_ORIGINS: ' https://starkets.fun , http://localhost:3000,https://app.example:8443',
+      }).webOrigins,
+    ).toEqual(['https://starkets.fun', 'http://localhost:3000', 'https://app.example:8443']);
+    expect(parseApiConfig({ DATABASE_URL: DB, WEB_ORIGINS: '' }).webOrigins).toEqual(
+      DEFAULT_WEB_ORIGINS,
+    );
+  });
+
+  it('refuses a WEB_ORIGINS entry that is not a bare http or https origin', () => {
+    for (const WEB_ORIGINS of [
+      '*',
+      'starkets.fun',
+      'https://starkets.fun/',
+      'https://starkets.fun/app',
+      'https://starkets.fun?x=1',
+      'ftp://starkets.fun',
+      'https://STARKETS.fun',
+      'https://starkets.fun:443',
+      'https://starkets.fun,,http://localhost:3000',
+      'https://user@starkets.fun',
+      'null',
+    ]) {
+      expect(() => parseApiConfig({ DATABASE_URL: DB, WEB_ORIGINS }), WEB_ORIGINS).toThrow(
+        /^WEB_ORIGINS must list origins .+; got .+\.$/,
+      );
+    }
   });
 
   it('refuses a listen watchdog outside 10 to 3600 seconds', () => {

@@ -569,7 +569,8 @@ describe('cache safety', () => {
         path,
         headers,
         status: expected,
-        vary: 'CF-IPCountry',
+        // Origin too: whether the CORS header is there depends on it.
+        vary: 'CF-IPCountry, Origin',
         cache: 'private, no-store',
       });
     }

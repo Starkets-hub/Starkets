@@ -30,6 +30,8 @@ const DESCRIPTION = [
   '- Token images are third-party URLs. Load them through your own image proxy: fetching them',
   '  directly reveals visitor IP addresses to their hosts.',
   '- Each request runs with a 5 s database statement timeout.',
+  '- Browsers may call the API from the web app origins the server lists (`WEB_ORIGINS`), with',
+  '  GET and POST and never with credentials; any other origin gets no CORS header.',
   '',
   'Regions (`GET /v1/geo` says what the region of a request may use):',
   '- The country is read from the `CF-IPCountry` header, and only when the server runs with',

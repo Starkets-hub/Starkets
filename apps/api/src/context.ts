@@ -28,6 +28,8 @@ export interface ApiDeps {
   statementTimeoutMs?: number;
   /** Who may use what, parsed once at startup. */
   geo: GeoPolicy;
+  /** Web app origins CORS lets in; `DEFAULT_WEB_ORIGINS` by default. */
+  webOrigins?: readonly string[];
   /** The live stream's notifier; without it `/v1/stream` answers every request with 426. */
   stream?: StreamDeps;
 }
