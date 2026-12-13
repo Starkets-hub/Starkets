@@ -181,10 +181,16 @@ E2E_POSTGRES=1 pnpm --filter api test e2e.postgres
 
 In shells without the `VAR=value command` prefix, export or set the flag first, then run the command without it.
 
-If a run was killed outright and left a container behind, remove it (this matches only the suite's own containers):
+If a run was killed outright and left a container behind, remove it. Both forms match only the suite's own containers, and do nothing when there are none. In a POSIX shell:
 
 ```
-docker rm --force --volumes $(docker ps --all --quiet --filter name=^starkets-e2e-)
+ids=$(docker ps --all --quiet --filter name=^starkets-e2e-); [ -z "$ids" ] || docker rm --force --volumes $ids
+```
+
+In PowerShell:
+
+```
+docker ps --all --quiet --filter name=^starkets-e2e- | ForEach-Object { docker rm --force --volumes $_ }
 ```
 
 ## Phase 0 setup
