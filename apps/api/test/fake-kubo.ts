@@ -1,7 +1,8 @@
 /**
  * A stand-in for a Kubo node's RPC API on 127.0.0.1, port 0: it answers `POST /api/v0/add` as
  * Kubo does, with one JSON line naming the CID, and records every call. `mode` makes it fail
- * (HTTP 500) or hang (never answer) instead. No test talks to a real IPFS node.
+ * (HTTP 500), hang (never answer), answer a bad CID (`junk`), answer more than 64 KiB (`huge`)
+ * or redirect to `redirectTo` instead. No test talks to a real IPFS node.
  */
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -15,7 +16,7 @@ export interface KuboCall {
   bytes: Uint8Array;
 }
 
-export type KuboMode = 'ok' | 'fail' | 'hang';
+export type KuboMode = 'ok' | 'fail' | 'hang' | 'junk' | 'huge' | 'redirect';
 
 export interface FakeKubo {
   /** `http://127.0.0.1:<port>`, no trailing slash. */
@@ -23,6 +24,8 @@ export interface FakeKubo {
   port: number;
   calls: KuboCall[];
   mode: KuboMode;
+  /** Where `redirect` mode sends the client. */
+  redirectTo: string;
   close(): Promise<void>;
 }
 
@@ -42,6 +45,7 @@ export async function fakeKubo(): Promise<FakeKubo> {
     port: 0,
     calls: [],
     mode: 'ok',
+    redirectTo: '',
     close: async () => {},
   };
   const server = createServer(async (req, res) => {
@@ -63,6 +67,21 @@ export async function fakeKubo(): Promise<FakeKubo> {
       bytes,
     });
     if (kubo.mode === 'hang') return;
+    if (kubo.mode === 'redirect') {
+      res.writeHead(307, { location: kubo.redirectTo });
+      res.end();
+      return;
+    }
+    if (kubo.mode === 'junk') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"Name":"x","Hash":"../x","Size":"1"}\n');
+      return;
+    }
+    if (kubo.mode === 'huge') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(`${JSON.stringify({ Name: 'x'.repeat(70 * 1024), Hash: fakeCid(bytes) })}\n`);
+      return;
+    }
     if (kubo.mode === 'fail' || req.method !== 'POST' || path !== '/api/v0/add') {
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end('{"Message":"boom","Code":0,"Type":"error"}\n');

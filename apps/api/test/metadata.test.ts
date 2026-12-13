@@ -397,7 +397,7 @@ describe('POST /v1/metadata', () => {
     expect(logs.join('\n')).toContain('did not answer within 200 ms');
   });
 
-  it('answers 503 when the node fails or answers without a CID', async () => {
+  it('answers 503 when the node answers HTTP 500 or the pinner throws', async () => {
     kubo.mode = 'fail';
     await captureLogs(async () => {
       const res = await upload(appWith(), { image: file(png()) });
@@ -408,6 +408,32 @@ describe('POST /v1/metadata', () => {
       const res = await upload(appWith({ pinner: junk }), { image: file(png()) });
       expect([res.status, errorCode(res.body)]).toEqual([503, 'pinning_unavailable']);
     });
+  });
+
+  it.each([
+    ['an answer without a valid CID', 'junk', 'the IPFS node answered without a valid CID'],
+    ['an answer over 64 KiB', 'huge', 'the IPFS node answered more than 65536 bytes'],
+    ['a redirect, never followed', 'redirect', 'the IPFS node could not be reached'],
+  ] as const)('answers 503 for %s', async (_, mode, reason) => {
+    const elsewhere = await fakeKubo();
+    try {
+      kubo.mode = mode;
+      kubo.redirectTo = `${elsewhere.url}/api/v0/add?cid-version=1&pin=true`;
+      const app = appWith({
+        pinner: createKuboPinner({ url: kubo.url, authHeader: 'Bearer tok-1', timeoutMs: 2_000 }),
+      });
+      let res: Awaited<ReturnType<typeof upload>> | undefined;
+      const logs = await captureLogs(async () => {
+        res = await upload(app, { image: file(png()) });
+      });
+      expect([res?.status, errorCode(res?.body ?? {})]).toEqual([503, 'pinning_unavailable']);
+      expect(logs.join('\n')).toContain(reason);
+      expect(kubo.calls).toHaveLength(1);
+      // The authorization header never followed the redirect anywhere.
+      expect(elsewhere.calls).toHaveLength(0);
+    } finally {
+      await elsewhere.close();
+    }
   });
 
   it('the 5th concurrent upload is refused while 4 hang on the fake node', async () => {
