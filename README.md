@@ -154,11 +154,36 @@ pnpm --filter indexer moderate <token> hidden|flagged|clear|refetch "<reason>"
 
 A reorg that drops a launch block drops the token row with it, and its fetched metadata. If the launch is included again, the token comes back without metadata, and the metadata worker fetches it again (and flags it `metadata_unavailable` again if that fails). Moderation decisions are kept by token address, outside the rolled-back tables, so a hidden or flagged token stays so through the reorg.
 
+### Metadata pinning (`POST /v1/metadata`)
+
+The launch form uploads a token's image and links here. The API checks them, pins the image and then the metadata JSON `{ description?, image, website?, x?, telegram? }` to an IPFS node, and answers `{ uri, image }` as `ipfs://<cid>` URIs; the launch carries `uri`. The JSON has exactly the shape the indexer reads, and its links pass the same rules (`@starkets/market`), so the indexer never drops what was pinned.
+
+**The node.** Any service that speaks the Kubo RPC API works: the API calls `POST <IPFS_PIN_URL>/api/v0/add?cid-version=1&pin=true`. The zero-cost setup is a Kubo node next to the API:
+
+1. Install Kubo, then `ipfs init --profile server` and start `ipfs daemon`.
+2. Keep the RPC port on loopback (`Addresses.API` is `/ip4/127.0.0.1/tcp/5001` by default) and set `IPFS_PIN_URL=http://127.0.0.1:5001`. Never expose the RPC port: anyone reaching it can pin, unpin and reconfigure the node.
+3. Open the swarm port (4001) so public gateways, and the one in `IPFS_GATEWAY`, can fetch what the node pins.
+
+A node on another host must sit behind TLS and authentication: set Kubo's `API.Authorizations`, then put the credentials in the URL (`https://user:password@pin.example`, sent as Basic auth) or the whole header value in `IPFS_PIN_AUTHORIZATION` (such as `Bearer <token>`). A paid pinning service with a Kubo-compatible RPC works the same way. Neither the URL nor the header is ever logged, and redirects from the node are refused. Without `IPFS_PIN_URL`, uploads are off and the endpoint answers `503 pinning_unavailable`.
+
+**Limits.**
+
+- Image: PNG, JPEG, GIF or WebP, recognised by its first bytes (the declared type and name are ignored, so SVG and HTML are refused), at most 2,097,152 bytes (2 MiB; the web app says "2 MB"). Over it: `413 image_too_large`.
+- Body: at most 2 MiB plus 64 KiB, enforced before anything is buffered: a larger `Content-Length` is refused unread, and a body without one is read only up to the cap.
+- Text: `description` at most 240 code points; `website` a public https link; `x` on x.com or twitter.com; `telegram` on t.me or telegram.me. Unknown or repeated fields are refused (`400 invalid_field`).
+- Each pin: `IPFS_PIN_TIMEOUT_MS` (20 s by default), from connecting to the node's answer.
+- Rate: 10 requests per client IP per hour (`429 rate_limited` with `Retry-After`), failed ones included, so probing costs the same as uploading. The client IP is `CF-Connecting-IP` when `TRUST_CF_HEADER=true`, else the socket address; an IPv6 client counts by its /64. The window lives in each API process's memory (at most 100,000 clients, the least recently seen forgotten first), so N processes allow up to 10 x N, and a restart forgets. It is a second line: add a Cloudflare rate-limiting rule on `POST /v1/metadata` per IP. Behind a proxy other than Cloudflare, every client shares the proxy's address and therefore one allowance.
+
+**Log line.** `Metadata pin failed (<reason>); answered 503.`, where the reason is one of `the IPFS node answered HTTP <status>`, `the IPFS node did not answer within <ms> ms`, `the IPFS node could not be reached (<code>)` or `the IPFS node answered without a valid CID`. Check that the node is up and reachable from the API, and its own logs.
+
+**Storage.** Pins are never removed by the API. An upload that is never launched, or whose JSON pin failed after its image pin, stays pinned. To reclaim space, unpin the CIDs (`ipfs pin ls --type=recursive`) that no indexed token's metadata names, then run `ipfs repo gc`.
+
 ### Cloudflare and the edge
 
 - Set `TRUST_CF_HEADER=true` only behind Cloudflare with IP Geolocation on, and only when the origin accepts nothing but Cloudflare (Cloudflare Tunnel, Authenticated Origin Pulls, or a firewall allowing Cloudflare's IP ranges). Otherwise anyone can send `CF-IPCountry` and choose a country. Without it every country is unknown: stock-paired markets are closed to all, and the site is open to all.
 - The same rules apply to WebSocket upgrades.
-- Per-IP limits are not enforced by the API: add Cloudflare rate-limiting rules on `/v1/*` requests and on `/v1/stream` upgrades per IP. `STREAM_MAX_CONNECTIONS` is the per-process ceiling only.
+- Per-IP limits are not enforced by the API, apart from the upload limit of `POST /v1/metadata` (see "Metadata pinning"): add Cloudflare rate-limiting rules on `/v1/*` requests, on `POST /v1/metadata` and on `/v1/stream` upgrades per IP. `STREAM_MAX_CONNECTIONS` is the per-process ceiling only.
+- With `TRUST_CF_HEADER=true` the API also takes `CF-Connecting-IP` as the client address for the upload limit; the same origin lock-down makes it trustworthy.
 - The stream pings every 25 s, inside Cloudflare's idle timeout.
 
 ### Before mainnet
