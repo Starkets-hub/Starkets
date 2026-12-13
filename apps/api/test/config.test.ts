@@ -202,6 +202,12 @@ describe('parseApiConfig', () => {
       expect(message).toMatch(/^IPFS_PIN_[A-Z_]+ .+; .+\.$/);
       expect(message).not.toContain('hunter2');
     }
+    for (const IPFS_PIN_URL of ['http://us%zz:p@127.0.0.1:5001', 'http://u:hunter2%@127.0.0.1']) {
+      const message = refused({ IPFS_PIN_URL });
+      expect(message).toBe(
+        'IPFS_PIN_URL has a malformed percent escape in its user name or password; write a literal % as %25.',
+      );
+    }
     for (const IPFS_PIN_TIMEOUT_MS of ['999', '120001', '1.5', 'soon']) {
       expect(refused({ IPFS_PIN_TIMEOUT_MS })).toMatch(
         /^IPFS_PIN_TIMEOUT_MS must be a whole number from 1000 to 120000; .+\.$/,

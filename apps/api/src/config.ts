@@ -330,6 +330,15 @@ function pinning(env: Env): PinningConfig | null {
       `IPFS_PIN_URL must be the http or https RPC URL of an IPFS node, like http://127.0.0.1:5001, with no query; got ${maskUrl(url)}.`,
     );
   }
+  for (const part of [parsed.username, parsed.password]) {
+    try {
+      decodeURIComponent(part);
+    } catch {
+      throw new Error(
+        'IPFS_PIN_URL has a malformed percent escape in its user name or password; write a literal % as %25.',
+      );
+    }
+  }
   if (authHeader === undefined) return { url, timeoutMs };
   if (parsed.username !== '' || parsed.password !== '') {
     throw new Error(

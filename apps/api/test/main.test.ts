@@ -106,4 +106,17 @@ describe('main', () => {
     );
     expect(`${r.stdout}${r.stderr}`).not.toContain('hunter2');
   });
+
+  it('exits 2 with one line for a malformed escape in the IPFS_PIN_URL credentials', () => {
+    const r = runMain({
+      DATABASE_URL: 'postgres://api:hunter2@db.test/starkets',
+      IPFS_PIN_URL: 'http://pinner:hunter2%zz@127.0.0.1:5001',
+    });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr.trim().split('\n')).toEqual([
+      'IPFS_PIN_URL has a malformed percent escape in its user name or password; write a literal % as %25.',
+    ]);
+    expect(`${r.stdout}${r.stderr}`).not.toContain('hunter2');
+  });
 });
