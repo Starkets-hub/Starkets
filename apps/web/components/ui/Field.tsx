@@ -37,7 +37,10 @@ export const controlClass = cx(
 export function Field({ label, hint, error, aside, children, className }: FieldProps) {
   const id = useId();
   const messageId = `${id}-message`;
-  const message = error ?? hint;
+  // An error of false or '' (as in error={touched && message}) is no error: the hint stays.
+  const hasError = Boolean(error);
+  const message = hasError ? error : hint;
+  const hasMessage = Boolean(message);
   return (
     <div className={cx('flex flex-col gap-2', className)}>
       <div className="flex items-baseline justify-between gap-4">
@@ -48,15 +51,15 @@ export function Field({ label, hint, error, aside, children, className }: FieldP
       </div>
       {children({
         id,
-        ...(message ? { 'aria-describedby': messageId } : {}),
-        ...(error ? { 'aria-invalid': true as const } : {}),
+        ...(hasMessage ? { 'aria-describedby': messageId } : {}),
+        ...(hasError ? { 'aria-invalid': true as const } : {}),
       })}
-      {message && (
+      {hasMessage && (
         <p
           id={messageId}
-          className={cx('flex items-start gap-1.5 text-13', error ? 'text-warn' : 'text-fg-2')}
+          className={cx('flex items-start gap-1.5 text-13', hasError ? 'text-warn' : 'text-fg-2')}
         >
-          {error && (
+          {hasError && (
             <Warning size={16} weight="light" aria-hidden="true" className="mt-0.5 shrink-0" />
           )}
           <span>{message}</span>

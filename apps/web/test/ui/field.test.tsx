@@ -31,6 +31,22 @@ describe('Field', () => {
     expect(screen.queryByText('Up to 10 characters')).toBeNull();
   });
 
+  it('keeps the hint when error is false or empty, as error={touched && message} passes', () => {
+    for (const error of [false, '']) {
+      const { unmount } = render(
+        <Field label="Ticker" hint="Up to 10 characters" error={error}>
+          {(control) => <input {...control} className={controlClass} />}
+        </Field>,
+      );
+      const input = screen.getByLabelText('Ticker');
+      const hint = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+      expect(hint?.textContent, String(error)).toBe('Up to 10 characters');
+      expect(hint?.className).toContain('text-fg-2');
+      expect(input.hasAttribute('aria-invalid')).toBe(false);
+      unmount();
+    }
+  });
+
   it('control styling shows an accent border on focus and an amber one when invalid', () => {
     expect(controlClass).toContain('focus-visible:border-accent');
     expect(controlClass).toContain('aria-invalid:border-warn');
@@ -70,6 +86,25 @@ describe('AmountInput', () => {
       fireEvent.change(input, { target: { value: text } });
       expect(onValueChange).toHaveBeenLastCalledWith(text);
       expect(input.value).toBe(text);
+    }
+  });
+
+  it('keeps the quote-asset line when error is false or empty', () => {
+    for (const error of [false, '']) {
+      const { unmount } = render(
+        <AmountInput
+          label="Amount in USD"
+          hint="≈ 0.000143 NVDAon"
+          error={error}
+          value=""
+          onValueChange={() => {}}
+        />,
+      );
+      const input = screen.getByLabelText('Amount in USD');
+      const hint = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+      expect(hint?.textContent, String(error)).toBe('≈ 0.000143 NVDAon');
+      expect(input.hasAttribute('aria-invalid')).toBe(false);
+      unmount();
     }
   });
 
