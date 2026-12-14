@@ -108,6 +108,8 @@ describe('Toast over an open sheet', () => {
     act(() => show(FILLED));
     const dialog = screen.getByRole('dialog', { name: 'Confirm launch' });
     const region = screen.getByRole('status');
+    // The page behind the sheet is inert, but the toast layer is not.
+    expect(region.closest('[inert]')).toBeNull();
     expect(layer(region)).toBeGreaterThan(layer(dialog));
     expect(layer(region)).toBeGreaterThan(
       layer(document.querySelector('[data-sheet-backdrop]') as Element),

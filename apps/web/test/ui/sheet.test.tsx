@@ -161,15 +161,14 @@ describe('Sheet', () => {
       </>,
     );
     expect(closeFirst).toHaveBeenCalledOnce();
-    // Only the newest sheet traps focus, so the two never fight over it: focus that lands in the
-    // first one settles in the second.
+    // Only the newest sheet is live: the stale one is inert behind it, so the two never fight
+    // over focus, and focus stays in the second.
     const second = screen.getByRole('dialog', { name: 'Second' });
-    const focusins = vi.fn();
-    document.addEventListener('focusin', focusins);
-    act(() => (screen.getByRole('dialog', { name: 'First' }) as HTMLElement).focus());
-    document.removeEventListener('focusin', focusins);
-    expect(document.activeElement).toBe(second);
-    expect(focusins).toHaveBeenCalledTimes(2);
+    const first = screen.getByRole('dialog', { name: 'First', hidden: true });
+    expect(first.hasAttribute('inert')).toBe(true);
+    expect(second.closest('[inert]')).toBeNull();
+    act(() => first.focus());
+    expect(second.contains(document.activeElement)).toBe(true);
   });
 
   it('locks page scroll while any sheet is open, across a hand-over', () => {
@@ -221,5 +220,49 @@ describe('Sheet', () => {
     act(() => close.focus());
     fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(screen.getByRole('radio', { name: '1%' }));
+  });
+
+  it('makes the page behind it inert, and gives it back on close and across a hand-over', () => {
+    restore = mockReducedMotion(true);
+    const { container } = render(
+      <>
+        <main>
+          <button type="button">Behind</button>
+        </main>
+        <TwoSheets />
+      </>,
+    );
+    const page = container;
+    expect(page.hasAttribute('inert')).toBe(true);
+    expect(screen.getByRole('dialog', { name: 'First' }).closest('[inert]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open second' }));
+    expect(page.hasAttribute('inert')).toBe(true);
+    const second = screen.getByRole('dialog', { name: 'Second' });
+    expect(second.closest('[inert]')).toBeNull();
+    // Its backdrop still takes the click that closes it.
+    expect(document.querySelector('[data-sheet-backdrop]')?.closest('[inert]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+  });
+
+  it('leaves content that was already inert as it was', () => {
+    restore = mockReducedMotion(true);
+    const before = document.createElement('div');
+    before.setAttribute('inert', '');
+    document.body.append(before);
+    const { rerender } = render(
+      <Sheet open title="Trade" onClose={() => {}}>
+        x
+      </Sheet>,
+    );
+    rerender(
+      <Sheet open={false} title="Trade" onClose={() => {}}>
+        x
+      </Sheet>,
+    );
+    expect(before.hasAttribute('inert')).toBe(true);
+    before.remove();
   });
 });

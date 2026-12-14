@@ -120,6 +120,41 @@ function lockScroll(): () => void {
   };
 }
 
+/**
+ * Makes everything in the page inert except the given elements and their ancestors, so screen
+ * readers that ignore aria-modal cannot browse behind the sheet. Content that was inert already
+ * is left alone. Returns the undo, which is safe to call twice.
+ */
+function inertOutside(keep: Element[]): () => void {
+  const ancestors = new Set<Element>();
+  for (const el of keep) {
+    for (
+      let node = el.parentElement;
+      node !== null && node !== document.body;
+      node = node.parentElement
+    ) {
+      ancestors.add(node);
+    }
+  }
+  const marked: Element[] = [];
+  const visit = (parent: Element) => {
+    for (const child of parent.children) {
+      if (keep.includes(child) || ['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK'].includes(child.tagName)) {
+        continue;
+      }
+      if (ancestors.has(child)) visit(child);
+      else if (!child.hasAttribute('inert')) {
+        child.setAttribute('inert', '');
+        marked.push(child);
+      }
+    }
+  };
+  visit(document.body);
+  return () => {
+    for (const el of marked.splice(0)) el.removeAttribute('inert');
+  };
+}
+
 const noop = () => () => {};
 
 /**
@@ -136,6 +171,7 @@ export function Sheet({ open, onClose, title, description, children, className }
     () => false,
   );
   const panel = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
   const requestClose = useEffectEvent(() => onClose());
 
   // Stays mounted while it slides out.
@@ -174,11 +210,17 @@ export function Sheet({ open, onClose, title, description, children, className }
       }
     };
     const unlock = lockScroll();
+    const keep = [panel.current, backdrop.current, ...aboveModal()].filter(
+      (el): el is HTMLElement => el !== null,
+    );
+    const restoreInert = inertOutside(keep);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKeyDown);
+    // Undone before focus goes back to the opener, which cannot take focus while inert.
     const release = () => {
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('keydown', onKeyDown);
+      restoreInert();
       unlock();
     };
 
@@ -209,6 +251,7 @@ export function Sheet({ open, onClose, title, description, children, className }
   return createPortal(
     <>
       <div
+        ref={backdrop}
         aria-hidden="true"
         data-sheet-backdrop=""
         data-state={state}
