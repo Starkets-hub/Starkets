@@ -1,4 +1,4 @@
-import type { WebConfig } from './config.ts';
+import type { PublicConfig } from './config.ts';
 
 /**
  * The Cartridge Controller keychain, the only page the app may frame (passkey sign-in). It is
@@ -44,7 +44,7 @@ export interface PolicyOptions {
  * The browser connects only to this app and the configured API, stream, RPC and paymaster,
  * frames only the Cartridge keychain, and is framed by no one.
  */
-export function contentSecurityPolicy(config: WebConfig, { nonce, dev }: PolicyOptions): string {
+export function contentSecurityPolicy(config: PublicConfig, { nonce, dev }: PolicyOptions): string {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(nonce)) {
     throw new Error('The nonce must be base64.');
   }

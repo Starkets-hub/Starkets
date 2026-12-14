@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { webConfig } from './lib/config.ts';
+import { publicConfig } from './lib/config.ts';
 import { contentSecurityPolicy, createNonce } from './lib/security-headers.ts';
 
 /**
@@ -7,7 +7,7 @@ import { contentSecurityPolicy, createNonce } from './lib/security-headers.ts';
  * on the scripts it renders, which is why every page renders on request (see app/layout.tsx).
  */
 export function proxy(request: NextRequest): NextResponse {
-  const policy = contentSecurityPolicy(webConfig(), {
+  const policy = contentSecurityPolicy(publicConfig(), {
     nonce: createNonce(),
     dev: process.env.NODE_ENV === 'development',
   });

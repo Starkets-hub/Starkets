@@ -7,7 +7,8 @@
 
 export type Network = 'sepolia' | 'mainnet';
 
-export interface WebConfig {
+/** The settings the browser sees: each is built into the page. */
+export interface PublicConfig {
   /** Base URL of the Starkets API (NEXT_PUBLIC_API_URL). */
   apiUrl: string;
   /** Live stream WebSocket URL (NEXT_PUBLIC_WS_URL). */
@@ -17,6 +18,9 @@ export interface WebConfig {
   rpcUrl: string;
   /** SNIP-29 paymaster (NEXT_PUBLIC_PAYMASTER_URL). */
   paymasterUrl: string;
+}
+
+export interface WebConfig extends PublicConfig {
   /** Server only: the gateway creator images are fetched through by next/image (IPFS_GATEWAY). */
   ipfsGateway: URL;
 }
@@ -36,6 +40,10 @@ const DEFAULT_PAYMASTER_URL: Record<Network, string> = {
 };
 
 export function parseWebConfig(env: WebEnv): WebConfig {
+  return { ...parsePublicConfig(env), ipfsGateway: ipfsGateway(env) };
+}
+
+export function parsePublicConfig(env: WebEnv): PublicConfig {
   const network = value(env, 'NEXT_PUBLIC_NETWORK') ?? 'sepolia';
   if (network !== 'sepolia' && network !== 'mainnet') {
     throw new Error(
@@ -51,24 +59,23 @@ export function parseWebConfig(env: WebEnv): WebConfig {
       'http:',
       'https:',
     ]),
-    ipfsGateway: ipfsGateway(env),
   };
 }
 
-let current: WebConfig | undefined;
+let current: PublicConfig | undefined;
 
 /**
- * The settings of this build. Each NEXT_PUBLIC_ variable is named in full so that Next.js
- * inlines it, and the browser bundle sees the same values the server does.
+ * The public settings of this build. Each NEXT_PUBLIC_ variable is named in full so that Next.js
+ * inlines it: the browser bundle and the server see the same values, which the build validated.
+ * Server-only settings stay out, so a runtime value the build never saw cannot break a page.
  */
-export function webConfig(): WebConfig {
-  current ??= parseWebConfig({
+export function publicConfig(): PublicConfig {
+  current ??= parsePublicConfig({
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
     NEXT_PUBLIC_WS_URL: process.env.NEXT_PUBLIC_WS_URL,
     NEXT_PUBLIC_NETWORK: process.env.NEXT_PUBLIC_NETWORK,
     NEXT_PUBLIC_RPC_URL: process.env.NEXT_PUBLIC_RPC_URL,
     NEXT_PUBLIC_PAYMASTER_URL: process.env.NEXT_PUBLIC_PAYMASTER_URL,
-    IPFS_GATEWAY: process.env.IPFS_GATEWAY,
   });
   return current;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseWebConfig } from '../lib/config.ts';
+import { parsePublicConfig, parseWebConfig } from '../lib/config.ts';
 
 describe('parseWebConfig', () => {
   it('falls back to the keyless defaults of .env.example', () => {
@@ -62,5 +62,13 @@ describe('parseWebConfig', () => {
         new RegExp(`^${name} must [^\\n]+\\.$`),
       );
     }
+  });
+});
+
+describe('parsePublicConfig', () => {
+  it('reads only the public settings and ignores the server-only gateway', () => {
+    const config = parsePublicConfig({ IPFS_GATEWAY: 'not a url' });
+    expect(config).not.toHaveProperty('ipfsGateway');
+    expect(config.apiUrl).toBe('http://localhost:3000');
   });
 });

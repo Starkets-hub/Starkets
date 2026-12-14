@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { proxy } from '../proxy.ts';
 
 describe('proxy', () => {
@@ -23,5 +23,20 @@ describe('proxy', () => {
     expect(response.headers.get('x-middleware-request-content-security-policy')).not.toContain(
       'chosen',
     );
+  });
+});
+
+describe('proxy settings', () => {
+  it('reads only the public settings, so a bad server-only value cannot fail every page', async () => {
+    vi.stubEnv('IPFS_GATEWAY', 'http://not-https.example/ipfs');
+    vi.resetModules();
+    try {
+      const { proxy: fresh } = await import('../proxy.ts');
+      const response = fresh(new NextRequest('http://localhost:3001/'));
+      expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
