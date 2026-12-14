@@ -180,6 +180,17 @@ describe('explainRevert', () => {
     }
   });
 
+  it('matches revert felts zero-padded to 64 hex digits', () => {
+    const padded = (s: string): string => `0x${hex(s).slice(2).padStart(64, '0')}`;
+    expect(explainRevert(`[${padded('CLEAR_AT_LEAST_MINIMUM')}]`, ctx)).toBe(
+      'Price moved more than 1%. Try again or raise slippage.',
+    );
+    expect(
+      explainRevert(padded('LAUNCH_GUARD_CAP').toUpperCase().replace('0X', '0x'), ctx),
+    ).toMatch(/launch cap/);
+    expect(explainRevert(`(${padded('ERC20: insufficient balance')})`, ctx)).toMatch(/balance/);
+  });
+
   it('falls back to the unknown message', () => {
     expect(UNKNOWN_REVERT_MESSAGE).toBe(
       'The transaction failed on-chain. Nothing was spent beyond gas; try again.',

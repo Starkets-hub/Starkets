@@ -109,10 +109,15 @@ function shortStringHex(s: string): string {
   return `0x${[...s].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** True when `reason` carries `error` as text or as its short-string felt. */
+/**
+ * True when `reason` carries `error` as text or as its short-string felt. Felts are compared
+ * without leading zeros, so a felt printed zero-padded to 64 hex digits matches too.
+ */
 function carries(reason: string, error: string): boolean {
   const lower = reason.toLowerCase();
-  return lower.includes(error.toLowerCase()) || lower.includes(shortStringHex(error));
+  if (lower.includes(error.toLowerCase())) return true;
+  const unpadded = lower.replace(/0x0+(?=[0-9a-f])/g, '0x');
+  return unpadded.includes(shortStringHex(error));
 }
 
 /** Ekubo Router: `clear_minimum` received less than the minimum. */
