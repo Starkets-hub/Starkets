@@ -173,6 +173,20 @@ describe('Toast over an open sheet', () => {
     const region = screen.getByRole('status');
     // The page behind the sheet is inert, but the toast layer is not.
     expect(region.closest('[inert]')).toBeNull();
+    // It keeps clear of the sheet's actions while a sheet is open: below 768px the sheet rises
+    // from the bottom with its action bar there, so the toast moves to the top of the window;
+    // above, the 440px side panel fills the right edge, so the toast moves left of it.
+    expect(document.documentElement.hasAttribute('data-sheet-open')).toBe(true);
+    const classes = region.className.split(' ');
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        'bottom-4',
+        'in-data-sheet-open:max-md:top-4',
+        'in-data-sheet-open:max-md:bottom-auto',
+        'in-data-sheet-open:md:left-6',
+        'in-data-sheet-open:md:right-[calc(440px+12px+24px)]',
+      ]),
+    );
     expect(layer(region)).toBeGreaterThan(layer(dialog));
     expect(layer(region)).toBeGreaterThan(
       layer(document.querySelector('[data-sheet-backdrop]') as Element),

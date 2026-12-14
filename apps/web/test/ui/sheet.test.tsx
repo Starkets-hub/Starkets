@@ -184,15 +184,19 @@ describe('Sheet', () => {
     expect(closeFirst).toHaveBeenCalledOnce();
   });
 
-  it('locks page scroll while any sheet is open, across a hand-over', () => {
+  it('locks page scroll and marks the page while any sheet is open, across a hand-over', () => {
     restore = mockReducedMotion(true);
     const root = document.documentElement;
     render(<TwoSheets />);
     expect(root.style.overflow).toBe('hidden');
+    // The mark lets layers above the sheet, such as the toast, keep clear of it.
+    expect(root.hasAttribute('data-sheet-open')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Open second' }));
     expect(root.style.overflow).toBe('hidden');
+    expect(root.hasAttribute('data-sheet-open')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(root.style.overflow).toBe('');
+    expect(root.hasAttribute('data-sheet-open')).toBe(false);
   });
 
   it('wraps Tab over the real stops: one per radio group, and nothing hidden', () => {

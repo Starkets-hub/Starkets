@@ -76,9 +76,15 @@ export function ToastProvider({ children, duration = 6000 }: ToastProviderProps)
         aria-live="polite"
         aria-atomic="true"
         // Above an open sheet, and reachable from it: a filled trade's toast appears while the
-        // trade sheet is still open.
+        // trade sheet is still open. It then keeps clear of the sheet's actions: at the top of
+        // the window over a bottom sheet, and left of the side panel (440px wide, 12px from the
+        // edge, plus a 24px gap).
         data-above-modal=""
-        className="pointer-events-none fixed inset-x-4 bottom-4 z-60 flex justify-center md:inset-x-auto md:right-6 md:bottom-6"
+        className={cx(
+          'pointer-events-none fixed inset-x-4 bottom-4 z-60 flex justify-center md:inset-x-auto md:right-6 md:bottom-6',
+          'in-data-sheet-open:max-md:top-4 in-data-sheet-open:max-md:bottom-auto',
+          'in-data-sheet-open:md:left-6 in-data-sheet-open:md:right-[calc(440px+12px+24px)]',
+        )}
       >
         {toast && <Toast key={toast.id} toast={toast} onDismiss={dismiss} onHold={setHeld} />}
       </div>

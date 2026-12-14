@@ -149,7 +149,11 @@ function cycleTab(event: globalThis.KeyboardEvent, panel: HTMLElement): void {
  */
 let current: { id: string; supersede: () => Element | null } | null = null;
 
-/** Open sheets hold the page scroll lock together, so a hand-over never lets the page scroll. */
+/**
+ * Open sheets hold the page lock together, so a hand-over never lets go of it: the page does not
+ * scroll, and <html> carries data-sheet-open, which layers above the sheet, such as the toast,
+ * use to keep clear of the sheet's actions.
+ */
 let locks = 0;
 let unlockedOverflow = '';
 
@@ -158,12 +162,16 @@ function lockScroll(): () => void {
   if (locks === 0) unlockedOverflow = root.style.overflow;
   locks += 1;
   root.style.overflow = 'hidden';
+  root.setAttribute('data-sheet-open', '');
   let held = true;
   return () => {
     if (!held) return;
     held = false;
     locks -= 1;
-    if (locks === 0) root.style.overflow = unlockedOverflow;
+    if (locks === 0) {
+      root.style.overflow = unlockedOverflow;
+      root.removeAttribute('data-sheet-open');
+    }
   };
 }
 
