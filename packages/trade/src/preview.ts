@@ -24,12 +24,12 @@ import {
   TICK_SPACING,
   TOTAL_SUPPLY,
   taxToPoolFee,
+  U128_LIMIT,
   WAD,
 } from './protocol.ts';
 import { minOut } from './swap-calls.ts';
 
 const Q128 = 1n << 128n;
-const U128_LIMIT = 1n << 128n;
 const BPS = BigInt(BPS_DENOMINATOR);
 
 /** Largest tick a launch position may reach: `max_usable()` in ticks.cairo. */

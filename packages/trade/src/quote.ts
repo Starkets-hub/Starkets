@@ -16,6 +16,7 @@
  * therefore encoded from the output side.
  */
 import { MAX_SQRT_RATIO, MIN_SQRT_RATIO, normalizeAddress, selectorOf } from '@starkets/chain';
+import { U128_LIMIT } from './protocol.ts';
 import { checkPoolKey, type Route } from './routes.ts';
 
 /** A contract call, in the shape wallets and starknet.js accept. */
@@ -60,8 +61,6 @@ export function isQuoteFresh(quotedAt: number, now: number): boolean {
   if (!Number.isFinite(quotedAt) || !Number.isFinite(now)) return false;
   return now >= quotedAt && now - quotedAt <= QUOTE_MAX_AGE_MS;
 }
-
-const U128_LIMIT = 1n << 128n;
 
 /** A felt as calldata: `0x` and lowercase hex without leading zeros. */
 export function felt(v: bigint): string {

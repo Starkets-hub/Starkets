@@ -1,7 +1,13 @@
 /**
- * Protocol constants the launch calls and the launch preview mirror. Each value is copied from
- * `contracts/src/constants.cairo`; the name on the right of each comment is the Cairo constant.
+ * Constants shared inside the package: the Cairo type limits, and the protocol constants the
+ * launch calls and the launch preview mirror. Each protocol value is copied from
+ * `contracts/src/constants.cairo`; the name in each comment is the Cairo constant.
  */
+
+/** One above the largest u128: amounts, fees and tick spacings must be below it. */
+export const U128_LIMIT = 1n << 128n;
+/** The Starknet field prime, 2^251 + 17 * 2^192 + 1: every felt252 is below it. */
+export const FELT_PRIME = 2n ** 251n + 17n * 2n ** 192n + 1n;
 
 /** Launch tokens have 18 decimals (`WAD`). */
 export const MEME_DECIMALS = 18;

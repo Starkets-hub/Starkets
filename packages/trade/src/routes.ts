@@ -9,6 +9,7 @@
  * A pool with a stock token on either side is a stock hop. Routes cross at most three pools.
  */
 import { type Network, normalizeAddress, type PoolKey } from '@starkets/chain';
+import { U128_LIMIT } from './protocol.ts';
 
 /** One pool crossing: `tokenIn` is paid into `pool` and `tokenOut` is received from it. */
 export type Hop = { pool: PoolKey; tokenIn: string; tokenOut: string };
@@ -40,7 +41,6 @@ export interface PoolGraph {
 /** Most pools a route may cross. */
 export const MAX_HOPS = 3;
 
-const U128_LIMIT = 1n << 128n;
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
 
 /** A pool key as the API serialises it: integers as decimal strings. */

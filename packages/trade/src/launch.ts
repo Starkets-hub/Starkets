@@ -16,11 +16,13 @@ import { decodeEvent, type Network, normalizeAddress, type RawEvent } from '@sta
 import {
   BPS_DENOMINATOR,
   DEV_BUY_MAX_OUT,
+  FELT_PRIME,
   GUARD_OPTIONS,
   type GuardSeconds,
   isValidTax,
   NAME_MAX_BYTES,
   SYMBOL_MAX_BYTES,
+  U128_LIMIT,
 } from './protocol.ts';
 import {
   addressFelt,
@@ -65,8 +67,6 @@ export interface DevBuyPayment {
   maxIn: bigint;
 }
 
-const U128_LIMIT = 1n << 128n;
-const FELT_PRIME = 2n ** 251n + 17n * 2n ** 192n + 1n;
 const SYMBOL = /^[A-Z0-9]+$/;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
