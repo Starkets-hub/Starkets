@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "capture": "node scripts/capture-quotes.ts",
+    "capture": "node --experimental-strip-types scripts/capture-quotes.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts"
   },

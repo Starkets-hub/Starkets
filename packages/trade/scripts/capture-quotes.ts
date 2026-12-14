@@ -7,6 +7,10 @@
  * no key. The RPC is `STARKNET_RPC_URL` or the Sepolia default from `@starkets/chain`.
  *
  * Usage: pnpm --filter @starkets/trade capture
+ *
+ * The script is TypeScript run by Node directly. The `capture` command passes
+ * `--experimental-strip-types`, which Node 22.12 to 22.17 need (later versions strip types by
+ * default), so it runs on every Node the repository supports.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
