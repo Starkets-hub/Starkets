@@ -1,0 +1,184 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Sheet } from '../../components/ui/Sheet.tsx';
+import { mockReducedMotion } from './motion.ts';
+
+function Confirm({ onClose }: { onClose?: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Review launch
+      </button>
+      <Sheet
+        open={open}
+        title="Confirm launch"
+        onClose={() => {
+          setOpen(false);
+          onClose?.();
+        }}
+      >
+        <p>Supply 1,000,000,000 · fixed</p>
+        <button type="button">Edit</button>
+        <button type="button">Launch token</button>
+      </Sheet>
+    </>
+  );
+}
+
+/** Two sheets with one owner: the first opens the second. */
+function TwoSheets() {
+  const [which, setWhich] = useState<'none' | 'a' | 'b'>('a');
+  return (
+    <>
+      <Sheet open={which === 'a'} title="First" onClose={() => setWhich('none')}>
+        <button type="button" onClick={() => setWhich('b')}>
+          Open second
+        </button>
+      </Sheet>
+      <Sheet open={which === 'b'} title="Second" onClose={() => setWhich('none')}>
+        y
+      </Sheet>
+    </>
+  );
+}
+
+let restore: (() => void) | undefined;
+afterEach(() => {
+  restore?.();
+  restore = undefined;
+  vi.useRealTimers();
+});
+
+describe('Sheet', () => {
+  it('Sheet traps focus and closes on Esc', () => {
+    restore = mockReducedMotion(true);
+    const onClose = vi.fn();
+    render(<Confirm onClose={onClose} />);
+    const opener = screen.getByRole('button', { name: 'Review launch' });
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = screen.getByRole('dialog', { name: 'Confirm launch' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const close = screen.getByRole('button', { name: 'Close' });
+    const last = screen.getByRole('button', { name: 'Launch token' });
+    // Tab from the last control wraps to the first, Shift+Tab from the first wraps to the last.
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    // Focus that lands outside is brought back in.
+    act(() => opener.focus());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Focus goes back to the control that opened it.
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes from its close button and from the backdrop', () => {
+    restore = mockReducedMotion(true);
+    const onClose = vi.fn();
+    render(<Confirm onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Review launch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Review launch' }));
+    fireEvent.click(document.querySelector('[data-sheet-backdrop]') as Element);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is a bottom sheet below 768px and a side panel above', () => {
+    restore = mockReducedMotion(true);
+    render(
+      <Sheet open title="Trade" onClose={() => {}}>
+        x
+      </Sheet>,
+    );
+    const classes = screen.getByRole('dialog').className.split(' ');
+    expect(classes).toEqual(
+      expect.arrayContaining(['bottom-0', 'rounded-t-panel', 'md:right-3', 'md:rounded-panel']),
+    );
+  });
+
+  it('slides out before it leaves, and only transform and opacity move', () => {
+    restore = mockReducedMotion(false);
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <Sheet open title="Trade" onClose={() => {}}>
+        x
+      </Sheet>,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('transition-transform');
+    expect(dialog.className).toContain('duration-base');
+    expect(dialog.className).toContain('ease-standard');
+    rerender(
+      <Sheet open={false} title="Trade" onClose={() => {}}>
+        x
+      </Sheet>,
+    );
+    expect(screen.getByRole('dialog', { hidden: true }).dataset.state).toBe('closed');
+    act(() => vi.advanceTimersByTime(240));
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+  });
+
+  it('is never stacked: opening a second sheet closes the first', () => {
+    restore = mockReducedMotion(true);
+    render(<TwoSheets />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open second' }));
+    expect(
+      screen.getAllByRole('dialog').map((d) => d.getAttribute('aria-labelledby')),
+    ).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Second' })).toBeDefined();
+  });
+
+  it('closes an earlier sheet even when its owner forgets to', () => {
+    restore = mockReducedMotion(true);
+    const closeFirst = vi.fn();
+    const { rerender } = render(
+      <Sheet open title="First" onClose={closeFirst}>
+        x
+      </Sheet>,
+    );
+    rerender(
+      <>
+        <Sheet open title="First" onClose={closeFirst}>
+          x
+        </Sheet>
+        <Sheet open title="Second" onClose={() => {}}>
+          y
+        </Sheet>
+      </>,
+    );
+    expect(closeFirst).toHaveBeenCalledOnce();
+    // Only the newest sheet traps focus, so the two never fight over it: focus that lands in the
+    // first one settles in the second.
+    const second = screen.getByRole('dialog', { name: 'Second' });
+    const focusins = vi.fn();
+    document.addEventListener('focusin', focusins);
+    act(() => (screen.getByRole('dialog', { name: 'First' }) as HTMLElement).focus());
+    document.removeEventListener('focusin', focusins);
+    expect(document.activeElement).toBe(second);
+    expect(focusins).toHaveBeenCalledTimes(2);
+  });
+
+  it('locks page scroll while any sheet is open, across a hand-over', () => {
+    restore = mockReducedMotion(true);
+    const root = document.documentElement;
+    render(<TwoSheets />);
+    expect(root.style.overflow).toBe('hidden');
+    fireEvent.click(screen.getByRole('button', { name: 'Open second' }));
+    expect(root.style.overflow).toBe('hidden');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(root.style.overflow).toBe('');
+  });
+});
