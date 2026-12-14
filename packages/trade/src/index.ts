@@ -3,6 +3,7 @@
  * `buildSwapCalls`, with its minimum-output guard, and every launch by `buildLaunchCalls`,
  * after `validateLaunch`.
  */
+export { buildClaimCalls } from './claim.ts';
 export {
   buildLaunchCalls,
   type DevBuyPayment,

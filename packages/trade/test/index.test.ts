@@ -10,6 +10,7 @@ describe('package entry point', () => {
         'QuoteError',
         'UNKNOWN_REVERT_MESSAGE',
         'autoSlippageBps',
+        'buildClaimCalls',
         'buildLaunchCalls',
         'buildPoolGraph',
         'buildSwapCalls',
