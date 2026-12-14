@@ -155,6 +155,15 @@ describe('explainRevert', () => {
     );
   });
 
+  it('never throws: a malformed slippage gives the CLEAR sentence without a percentage', () => {
+    for (const slippageBps of [Number.NaN, -1, 1.5, 10_000, Number.POSITIVE_INFINITY]) {
+      expect(
+        explainRevert('CLEAR_AT_LEAST_MINIMUM', { ...ctx, slippageBps }),
+        String(slippageBps),
+      ).toBe('Price moved more than your slippage allows. Try again or raise slippage.');
+    }
+  });
+
   it("maps an insufficient balance, the launch guard's wallet cap and a user rejection", () => {
     const balance = 'Your USDC balance is too low for this trade; lower the amount and try again.';
     expect(explainRevert('ERC20: insufficient balance', ctx)).toBe(balance);

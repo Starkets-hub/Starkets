@@ -130,15 +130,18 @@ export const UNKNOWN_REVERT_MESSAGE =
 
 /**
  * A one-sentence explanation of a failed trade, naming the cause and the fix. `reason` is the
- * revert or wallet error as reported, in plain text or with hex felts.
+ * revert or wallet error as reported, in plain text or with hex felts. Never throws: it runs in
+ * error handlers, so a malformed `slippageBps` only drops the percentage from the message.
  */
 export function explainRevert(
   reason: string,
   ctx: { slippageBps: number; symbolIn: string },
 ): string {
   if (carries(reason, CLEAR_AT_LEAST_MINIMUM)) {
-    checkBps(ctx.slippageBps);
-    return `Price moved more than ${percent(ctx.slippageBps)}. Try again or raise slippage.`;
+    const bps = ctx.slippageBps;
+    const valid = Number.isInteger(bps) && bps >= 0 && bps < 10_000;
+    const limit = valid ? percent(bps) : 'your slippage allows';
+    return `Price moved more than ${limit}. Try again or raise slippage.`;
   }
   if (carries(reason, LAUNCH_GUARD_CAP)) {
     return 'This buy would take your wallet over the 3% launch cap; buy a smaller amount or wait until the launch window closes.';
