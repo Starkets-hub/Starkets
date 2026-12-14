@@ -34,9 +34,15 @@ describe('border states', () => {
   });
 
   it('the amount box: hover only when not focused, focus in the accent, an error in amber alone', () => {
-    const box = (error?: string) => {
+    const box = (error?: string, disabled?: boolean) => {
       const { unmount } = render(
-        <AmountInput label="Amount" value="" onValueChange={() => {}} error={error} />,
+        <AmountInput
+          label="Amount"
+          value=""
+          onValueChange={() => {}}
+          error={error}
+          disabled={disabled}
+        />,
       );
       const className = (screen.getByLabelText('Amount').parentElement as HTMLElement).className;
       unmount();
@@ -48,12 +54,14 @@ describe('border states', () => {
       'has-focus-visible:border-accent',
     ]);
     expect(borders(box('Enter an amount like 25 or 0.5'))).toEqual(['border-warn']);
+    // Disabled: no hover and no focus border.
+    expect(borders(box(undefined, true))).toEqual(['border-line']);
   });
 
-  it('a text control: hover, focus and invalid each exclude the others', () => {
+  it('a text control: hover, focus and invalid each exclude the others, and disabled has no hover', () => {
     expect(borders(controlClass)).toEqual([
       'border-line',
-      'hover:not-focus-visible:not-aria-invalid:border-line-hover',
+      'enabled:hover:not-focus-visible:not-aria-invalid:border-line-hover',
       'focus-visible:not-aria-invalid:border-accent',
       'aria-invalid:border-warn',
     ]);

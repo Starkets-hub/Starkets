@@ -46,10 +46,13 @@ export function AmountInput({
         <div
           className={cx(
             'flex h-14 items-center gap-2 rounded-input border bg-surface-1 px-4',
-            // One border colour per state: an error stays amber, and hover gives way to focus.
+            // One border colour per state: an error stays amber, hover gives way to focus, and a
+            // disabled box has neither.
             error
               ? 'border-warn'
-              : 'border-line hover:not-has-focus-visible:border-line-hover has-focus-visible:border-accent',
+              : disabled
+                ? 'border-line'
+                : 'border-line hover:not-has-focus-visible:border-line-hover has-focus-visible:border-accent',
             // The input's own ring is off; the whole box carries it.
             'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
           )}

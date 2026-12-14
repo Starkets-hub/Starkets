@@ -25,11 +25,11 @@ export interface FieldProps {
 
 /**
  * The look of a text control inside a Field. Hover, focus and invalid each set the border alone:
- * invalid stays amber, and hover gives way to focus.
+ * invalid stays amber, hover gives way to focus, and a disabled control has no hover.
  */
 export const controlClass = cx(
   'h-10 w-full rounded-input border border-line bg-surface-1 px-3 text-14 text-fg-1 placeholder:text-fg-3',
-  'hover:not-focus-visible:not-aria-invalid:border-line-hover focus-visible:not-aria-invalid:border-accent aria-invalid:border-warn',
+  'enabled:hover:not-focus-visible:not-aria-invalid:border-line-hover focus-visible:not-aria-invalid:border-accent aria-invalid:border-warn',
   'disabled:cursor-not-allowed disabled:text-fg-3',
 );
 
