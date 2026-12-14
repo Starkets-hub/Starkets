@@ -1,7 +1,18 @@
 /**
  * The public trade API. The calldata encoders stay internal so that every swap is built by
- * `buildSwapCalls`, with its minimum-output guard.
+ * `buildSwapCalls`, with its minimum-output guard, and every launch by `buildLaunchCalls`,
+ * after `validateLaunch`.
  */
+export {
+  buildLaunchCalls,
+  type DevBuyPayment,
+  type GuardSeconds,
+  type LaunchInput,
+  type LaunchReceipt,
+  launchedTokenFromReceipt,
+  randomSalt,
+  validateLaunch,
+} from './launch.ts';
 export {
   type BlockId,
   type Call,

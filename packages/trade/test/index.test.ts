@@ -10,6 +10,7 @@ describe('package entry point', () => {
         'QuoteError',
         'UNKNOWN_REVERT_MESSAGE',
         'autoSlippageBps',
+        'buildLaunchCalls',
         'buildPoolGraph',
         'buildSwapCalls',
         'explainRevert',
@@ -17,11 +18,14 @@ describe('package entry point', () => {
         'formatUnits',
         'isQuoteFresh',
         'jsonRpcQuoteRpc',
+        'launchedTokenFromReceipt',
         'minOut',
         'parseUnits',
         'poolKeyFromApi',
         'quoteExactIn',
         'quoteExactOut',
+        'randomSalt',
+        'validateLaunch',
       ].sort(),
     );
   });
