@@ -213,3 +213,63 @@ describe('explainRevert', () => {
     }
   });
 });
+
+describe('explainRevert in a launch', () => {
+  const launch = { slippageBps: 200, symbolIn: 'STRK', action: 'launch' as const };
+  const hex = (s: string) => `0x${[...s].map((c) => c.charCodeAt(0).toString(16)).join('')}`;
+
+  it('maps DEV_BUY_CAP to the 5% sentence, as text or as a felt, in any context', () => {
+    const cap = 'The dev buy would take more than 5% of supply; lower the amount.';
+    expect(explainRevert("Failure reason: 'DEV_BUY_CAP'", launch)).toBe(cap);
+    expect(explainRevert(`execution failed: ${hex('DEV_BUY_CAP')}`, launch)).toBe(cap);
+    expect(explainRevert('DEV_BUY_CAP', { slippageBps: 100, symbolIn: 'STRK' })).toBe(cap);
+  });
+
+  it('says a dev buy below its minimum is a launch problem, not a swap slippage', () => {
+    const msg = explainRevert('CLEAR_AT_LEAST_MINIMUM', launch);
+    expect(msg).toBe(
+      'The price moved before your launch went through, so the dev buy would get less than its minimum; refresh the estimate and launch again.',
+    );
+    expect(explainRevert('CLEAR_AT_LEAST_MINIMUM', { ...launch, action: 'swap' })).toBe(
+      'Price moved more than 2%. Try again or raise slippage.',
+    );
+  });
+
+  it('maps the Launcher checks the form cannot see in advance', () => {
+    expect(explainRevert('NAME_LENGTH', launch)).toBe(
+      'The name or ticker is too long for the contract; shorten it and launch again.',
+    );
+    expect(explainRevert(hex('SYMBOL_LENGTH'), launch)).toBe(
+      'The name or ticker is too long for the contract; shorten it and launch again.',
+    );
+    expect(explainRevert('QUOTE_DISABLED', launch)).toBe(
+      'Launches against this pair are paused right now; pick another pair.',
+    );
+    expect(explainRevert('POOL_PRICE_MISMATCH', launch)).toBe(
+      'The pool for this token address was opened at another price; start the launch again to get a new address.',
+    );
+    for (const reason of ['TAX_RANGE', 'TAX_STEP', 'WALLET_BPS', 'GUARD_OPTION', 'ZERO_PAYOUT']) {
+      expect(explainRevert(reason, launch)).toBe(
+        'The contract refused the launch settings; check the tax, split, guard and payout wallet, then launch again.',
+      );
+    }
+  });
+
+  it('keeps the balance and rejection sentences and uses no banned words', () => {
+    expect(explainRevert('ERC20: insufficient balance', launch)).toMatch(/Your STRK balance/);
+    expect(explainRevert('User abort', launch)).toMatch(/You declined/);
+    expect(explainRevert('', launch)).toBe(UNKNOWN_REVERT_MESSAGE);
+    const banned =
+      /revolutionary|seamless|unleash|moon|guaranteed|dividend|shares|profit|yield|reward|airdrop|!/i;
+    for (const reason of [
+      'DEV_BUY_CAP',
+      'CLEAR_AT_LEAST_MINIMUM',
+      'NAME_LENGTH',
+      'QUOTE_DISABLED',
+      'POOL_PRICE_MISMATCH',
+      'TAX_STEP',
+    ]) {
+      expect(explainRevert(reason, launch)).not.toMatch(banned);
+    }
+  });
+});

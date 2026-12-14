@@ -39,7 +39,7 @@ import {
   u256Calldata,
 } from './quote.ts';
 import type { Route } from './routes.ts';
-import { minOut } from './swap-calls.ts';
+import { DEV_BUY_CAP_MESSAGE, minOut } from './swap-calls.ts';
 
 export type { GuardSeconds } from './protocol.ts';
 
@@ -81,7 +81,6 @@ export interface DevBuyPayment {
 
 const SYMBOL = /^[A-Z0-9]+$/;
 
-const DEV_BUY_CAP_MESSAGE = 'The dev buy would take more than 5% of supply; lower the amount.';
 /** The largest minimum `estimateDevBuy` gives for an output within `DEV_BUY_SAFE_MAX_OUT`. */
 const MAX_DEV_BUY_MIN_OUT = minOut(DEV_BUY_SAFE_MAX_OUT, DEV_BUY_SLIPPAGE_BPS);
 

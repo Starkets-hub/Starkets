@@ -130,19 +130,53 @@ const INSUFFICIENT_BALANCE = ['ERC20: insufficient balance', 'u256_sub Overflow'
 const USER_REJECTED =
   /USER_REFUSED_OP|\buser (?:abort(?:ed)?|rejected|refused|denied|cancel(?:l)?ed)\b|\brejected by (?:the )?user\b/i;
 
+/**
+ * Launcher assertions (contracts/src/launcher.cairo `Errors`, and `TAX_RANGE` / `TAX_STEP` in
+ * contracts/src/math/fees.cairo) and the sentence each one becomes. `validateLaunch` checks
+ * most of them before signing; these cover a launch that still reverts on-chain.
+ */
+export const DEV_BUY_CAP_MESSAGE =
+  'The dev buy would take more than 5% of supply; lower the amount.';
+const LAUNCH_REVERTS: readonly (readonly [readonly string[], string])[] = [
+  [
+    ['NAME_LENGTH', 'SYMBOL_LENGTH'],
+    'The name or ticker is too long for the contract; shorten it and launch again.',
+  ],
+  [['QUOTE_DISABLED'], 'Launches against this pair are paused right now; pick another pair.'],
+  [
+    ['POOL_PRICE_MISMATCH'],
+    'The pool for this token address was opened at another price; start the launch again to get a new address.',
+  ],
+  [
+    ['TAX_RANGE', 'TAX_STEP', 'WALLET_BPS', 'GUARD_OPTION', 'ZERO_PAYOUT'],
+    'The contract refused the launch settings; check the tax, split, guard and payout wallet, then launch again.',
+  ],
+];
+const LAUNCH_BELOW_MINIMUM =
+  'The price moved before your launch went through, so the dev buy would get less than its minimum; refresh the estimate and launch again.';
+
 export const UNKNOWN_REVERT_MESSAGE =
   'The transaction failed on-chain. Nothing was spent beyond gas; try again.';
 
 /**
- * A one-sentence explanation of a failed trade, naming the cause and the fix. `reason` is the
- * revert or wallet error as reported, in plain text or with hex felts. Never throws: it runs in
- * error handlers, so a malformed `slippageBps` only drops the percentage from the message.
+ * A one-sentence explanation of a failed trade or launch, naming the cause and the fix.
+ * `reason` is the revert or wallet error as reported, in plain text or with hex felts.
+ * `action` is `'swap'` (the default) or `'launch'`: in a launch, `CLEAR_AT_LEAST_MINIMUM` means
+ * the dev buy fell below its minimum. `DEV_BUY_CAP` and the other Launcher assertions are only
+ * raised by a launch and map in either context. The launch guard's wallet cap cannot fail a
+ * launch: the Launcher sends the dev buy itself, and its transfers are never capped. Never
+ * throws: it runs in error handlers, so a malformed `slippageBps` only drops the percentage.
  */
 export function explainRevert(
   reason: string,
-  ctx: { slippageBps: number; symbolIn: string },
+  ctx: { slippageBps: number; symbolIn: string; action?: 'swap' | 'launch' },
 ): string {
+  if (carries(reason, 'DEV_BUY_CAP')) return DEV_BUY_CAP_MESSAGE;
+  for (const [errors, message] of LAUNCH_REVERTS) {
+    if (errors.some((e) => carries(reason, e))) return message;
+  }
   if (carries(reason, CLEAR_AT_LEAST_MINIMUM)) {
+    if (ctx.action === 'launch') return LAUNCH_BELOW_MINIMUM;
     const bps = ctx.slippageBps;
     const valid = Number.isInteger(bps) && bps >= 0 && bps < 10_000;
     const limit = valid ? percent(bps) : 'your slippage allows';
