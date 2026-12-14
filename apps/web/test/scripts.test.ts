@@ -11,9 +11,15 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
 
 describe('package scripts', () => {
   it('run every Next.js command through the launcher that turns telemetry off', () => {
-    for (const name of ['dev', 'build', 'start']) {
+    for (const name of ['dev', 'build']) {
       expect(pkg.scripts[name], name).toMatch(/^node scripts\/next\.mjs /);
     }
+    // start runs the standalone server, which builds no telemetry client; the script turns the
+    // variable on all the same.
+    expect(pkg.scripts.start).toBe('node scripts/start.mjs');
+    expect(readFileSync(join(root, 'scripts', 'start.mjs'), 'utf8')).toContain(
+      "process.env.NEXT_TELEMETRY_DISABLED = '1';",
+    );
     for (const [name, script] of Object.entries(pkg.scripts)) {
       expect(script, name).not.toMatch(/(^|[\s;&|])next\s/);
     }
@@ -21,7 +27,9 @@ describe('package scripts', () => {
 
   it('serve dev and start on port 3001, leaving 3000 to the API', () => {
     expect(pkg.scripts.dev).toBe('node scripts/next.mjs dev --port 3001');
-    expect(pkg.scripts.start).toBe('node scripts/next.mjs start --port 3001');
+    expect(readFileSync(join(root, 'scripts', 'start.mjs'), 'utf8')).toContain(
+      "process.env.PORT = '3001';",
+    );
   });
 
   it('the launcher reports Next.js telemetry as disabled', () => {

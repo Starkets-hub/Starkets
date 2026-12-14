@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node scripts/next.mjs dev --port 3001",
     "build": "node scripts/next.mjs build",
-    "start": "node scripts/next.mjs start --port 3001",
+    "start": "node scripts/start.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
