@@ -205,6 +205,16 @@ export function ariaNumber(
   return unit === undefined ? text : `${text} ${unit}`;
 }
 
+/** Orders two decimal strings exactly: -1, 0 or 1. "1.10" and "1.1" are equal. */
+export function compareDecimal(a: string, b: string): -1 | 0 | 1 {
+  const x = fromDecimal(a);
+  const y = fromDecimal(b);
+  const scale = Math.max(x.scale, y.scale);
+  const signed = (v: Signed) => (v.negative ? -v.units : v.units) * pow10(scale - v.scale);
+  const [sx, sy] = [signed(x), signed(y)];
+  return sx < sy ? -1 : sx > sy ? 1 : 0;
+}
+
 /** The full USD decimal for screen readers: "0.000000000001234 US dollars". */
 export const ariaUsd = (decimal: string): string => ariaNumber(decimal, 'US dollars');
 

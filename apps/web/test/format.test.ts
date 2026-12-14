@@ -3,6 +3,7 @@ import {
   ariaNumber,
   ariaPct,
   ariaUsd,
+  compareDecimal,
   formatAmount,
   formatPct,
   formatUsd,
@@ -165,6 +166,17 @@ describe('ariaNumber', () => {
     expect(ariaNumber('-12.50', 'US dollars')).toBe('-12.5 US dollars');
     expect(ariaNumber(1n, 18)).toBe('0.000000000000000001');
     expect(ariaNumber(1_240_000n * 10n ** 18n, 18, '$MEME')).toBe('1240000 $MEME');
+  });
+});
+
+describe('compareDecimal', () => {
+  it('orders decimal strings exactly, at any size', () => {
+    expect(compareDecimal('1.10', '1.1')).toBe(0);
+    expect(compareDecimal('-0', '0.000')).toBe(0);
+    expect(compareDecimal('0.000000000001235', '0.000000000001234')).toBe(1);
+    expect(compareDecimal('99999999999999999999.1', '100000000000000000000')).toBe(-1);
+    expect(compareDecimal('-2', '-1')).toBe(-1);
+    expect(compareDecimal('-1', '0.5')).toBe(-1);
   });
 });
 

@@ -69,6 +69,18 @@
   --transition-duration-slow: 400ms;
   --transition-duration-flash: 600ms;
 
+  /* A price cell flashes: an overlay at 12% of the up or down colour fades out over 600ms. */
+  --animate-flash: flash var(--transition-duration-flash) var(--ease-standard) both;
+
+  @keyframes flash {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
   /* Layout: 12 columns, at most 1320px wide, 24px gutters; one column below 768px (md). */
   --container-page: 1320px;
   --spacing-gutter: 24px;

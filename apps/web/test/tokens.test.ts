@@ -176,6 +176,19 @@ describe('design tokens', () => {
     // Colours outside the spec do not exist.
     expect(rule('bg-red-500')).toBeUndefined();
   });
+
+  it('the price flash is a 600ms opacity fade of a 12% up or down overlay', async () => {
+    const css = await buildCss(['animate-flash', 'bg-up/12', 'bg-down/12']);
+    expect(css).toMatch(/\.animate-flash \{\s*animation: var\(--animate-flash\);\s*\}/);
+    expect(Object.fromEntries(declarations(tokens))['--animate-flash']).toBe(
+      'flash var(--transition-duration-flash) var(--ease-standard) both',
+    );
+    // The keyframes move opacity and nothing else.
+    const keyframes = /@keyframes flash \{([\s\S]*?\})\s*\}/.exec(css)?.[1] ?? '';
+    expect(keyframes.match(/[\w-]+(?=:)/g)).toEqual(['opacity', 'opacity']);
+    expect(css).toContain('color-mix(in oklab, var(--color-up) 12%, transparent)');
+    expect(css).toContain('color-mix(in oklab, var(--color-down) 12%, transparent)');
+  });
 });
 
 /** WCAG 2 contrast ratio of two #RRGGBB colours. */
