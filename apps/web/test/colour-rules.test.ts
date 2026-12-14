@@ -41,13 +41,16 @@ describe('colour rules', () => {
     expect(offenders(/#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/i, except())).toEqual([]);
   });
 
+  // Tests may name these classes to assert them; the rules are about where the app applies them.
+  const inTests = (file: string) => file.startsWith('test/');
+
   it('gold marks only stock badges', () => {
-    expect(
-      offenders(/\b[\w:-]*-stock(?:\/\d+)?\b/, except('components/ui/StockBadge.tsx')),
-    ).toEqual([]);
+    const allowed = except('components/ui/StockBadge.tsx');
+    expect(offenders(/\b[\w:-]*-stock(?:\/\d+)?\b/, (f) => allowed(f) || inTests(f))).toEqual([]);
   });
 
   it('the gradient fills only the primary button among the UI kit', () => {
-    expect(offenders(/gradient-button/, except('components/ui/Button.tsx'))).toEqual([]);
+    const allowed = except('components/ui/Button.tsx');
+    expect(offenders(/gradient-button/, (f) => allowed(f) || inTests(f))).toEqual([]);
   });
 });
