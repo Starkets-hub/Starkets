@@ -81,14 +81,16 @@ describe('formatUsd', () => {
   it('formatUsd never returns NaN, Infinity or "e"', () => {
     const random = mulberry32(0x5eed);
     for (let i = 0; i < 1000; i++) {
-      const value = randomDecimal(random);
+      const value = randomSigned(random);
       const out = formatUsd(value);
       expect(out, value).not.toMatch(/NaN|Infinity|e/i);
       // A stable shape: one of the four layouts, nothing else.
       expect(out, value).toMatch(USD_SHAPE);
+      // A minus exactly when the value is below zero.
+      expect(out.startsWith('-'), `${value} -> ${out}`).toBe(compareDecimal(value, '0') < 0);
       // Reading the display back lands within half a unit of its last digit.
-      const back = readDisplay(out.slice(1));
-      expect(withinHalfUnit(parse(value), back), `${value} -> ${out}`).toBe(true);
+      const back = readDisplay(out.replace(/^-?\$/, ''));
+      expect(withinHalfUnit(parse(value.replace(/^-/, '')), back), `${value} -> ${out}`).toBe(true);
     }
   });
 });
@@ -128,11 +130,14 @@ describe('formatAmount', () => {
     const random = mulberry32(0xba1a);
     for (let i = 0; i < 1000; i++) {
       const digits = 1 + Math.floor(random() * 48);
-      let raw = '';
-      for (let d = 0; d < digits; d++) raw += String(Math.floor(random() * 10));
-      const out = formatAmount(BigInt(raw), 18);
-      expect(out, raw).not.toMatch(/NaN|Infinity|e/i);
-      expect(out, raw).toMatch(AMOUNT_SHAPE);
+      let text = '';
+      for (let d = 0; d < digits; d++) text += String(Math.floor(random() * 10));
+      // Every fiftieth balance is zero; the others take a random sign.
+      const raw = i % 50 === 0 ? 0n : BigInt(text) * (random() < 0.5 ? -1n : 1n);
+      const out = formatAmount(raw, 18);
+      expect(out, String(raw)).not.toMatch(/NaN|Infinity|e/i);
+      expect(out, String(raw)).toMatch(AMOUNT_SHAPE);
+      expect(out.startsWith('-'), String(raw)).toBe(raw < 0n);
     }
   });
 });
@@ -246,6 +251,15 @@ function withinHalfUnit(a: Exact, b: Exact & { unitScale: number }): boolean {
   const diff = at(a) - at(b);
   const halfUnit = 5n * 10n ** BigInt(scale - b.unitScale - 1);
   return (diff < 0n ? -diff : diff) <= halfUnit;
+}
+
+/**
+ * A decimal from randomDecimal with a random sign, or one in twenty times zero, written as "0"
+ * or "-0.000".
+ */
+function randomSigned(random: () => number): string {
+  if (random() < 0.05) return random() < 0.5 ? '0' : '-0.000';
+  return (random() < 0.5 ? '-' : '') + randomDecimal(random);
 }
 
 /** A decimal between 10^-30 and 10^30 with 1 to 20 significant digits. */
