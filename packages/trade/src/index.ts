@@ -10,6 +10,8 @@ export {
   type GuardSeconds,
   type LaunchInput,
   type LaunchReceipt,
+  LaunchReceiptError,
+  type LaunchReceiptErrorCode,
   launchedTokenFromReceipt,
   randomSalt,
   validateLaunch,

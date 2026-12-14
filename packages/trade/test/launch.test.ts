@@ -14,6 +14,7 @@ import {
   buildLaunchCalls,
   byteArrayCalldata,
   type LaunchInput,
+  LaunchReceiptError,
   launchedTokenFromReceipt,
   randomSalt,
   validateLaunch,
@@ -484,5 +485,48 @@ describe('launchedTokenFromReceipt', () => {
     expect(() => launchedTokenFromReceipt({ events: [launched, launched] }, sepolia)).toThrow(
       /more than one/,
     );
+    try {
+      launchedTokenFromReceipt({ events: [launched, launched] }, sepolia);
+    } catch (e) {
+      expect(e).toBeInstanceOf(LaunchReceiptError);
+      expect((e as LaunchReceiptError).code).toBe('multiple_launches');
+    }
+  });
+
+  const launched = launchFx.receipt.events.find((e) => N(e.from_address) === sepolia.launcher);
+  if (launched === undefined) throw new Error('fixture has no launch');
+
+  it('throws a typed malformed_launch error for a Launcher TokenLaunched of the wrong shape', () => {
+    for (const bad of [
+      { ...launched, data: launched.data.slice(0, 10) },
+      { ...launched, keys: launched.keys.slice(0, 2) },
+      { ...launched, data: launched.data.map((d, i) => (i === 1 ? '0x10000' : d)) },
+    ]) {
+      let caught: unknown;
+      try {
+        launchedTokenFromReceipt({ events: [bad] }, sepolia);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(LaunchReceiptError);
+      expect((caught as LaunchReceiptError).code).toBe('malformed_launch');
+    }
+  });
+
+  it('skips events with a non-address emitter or selector and other Launcher events', () => {
+    const noise = [
+      { from_address: 'hello', keys: launched.keys, data: launched.data },
+      { from_address: `0x${'f'.repeat(64)}`, keys: launched.keys, data: launched.data },
+      { from_address: launched.from_address, keys: ['not-a-felt'], data: [] },
+      { from_address: launched.from_address, keys: [], data: [] },
+      // A FeesCollected-selector event of the wrong shape: not a launch, so not read.
+      {
+        from_address: launched.from_address,
+        keys: [selectorOf('FeesCollected')],
+        data: ['0x1'],
+      },
+    ];
+    expect(launchedTokenFromReceipt({ events: noise }, sepolia)).toBeNull();
+    expect(launchedTokenFromReceipt({ events: [...noise, launched] }, sepolia)).toBe(SMOKE);
   });
 });

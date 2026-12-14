@@ -7,6 +7,7 @@ describe('package entry point', () => {
       [
         'MAX_HOPS',
         'QUOTE_MAX_AGE_MS',
+        'LaunchReceiptError',
         'QuoteError',
         'UNKNOWN_REVERT_MESSAGE',
         'autoSlippageBps',

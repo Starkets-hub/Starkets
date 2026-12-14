@@ -12,7 +12,13 @@
  * `quote.transfer_from(creator, router, amount)` (contracts/src/launcher.cairo, launch step 5),
  * so the Launcher itself is the spender. The caller approves it for exactly that amount.
  */
-import { decodeEvent, type Network, normalizeAddress, type RawEvent } from '@starkets/chain';
+import {
+  decodeEvent,
+  type Network,
+  normalizeAddress,
+  type RawEvent,
+  SELECTORS,
+} from '@starkets/chain';
 import {
   DEV_BUY_SAFE_MAX_OUT,
   DEV_BUY_SLIPPAGE_BPS,
@@ -335,10 +341,32 @@ export interface LaunchReceipt {
   events: readonly RawEvent[];
 }
 
+export type LaunchReceiptErrorCode =
+  /** A Launcher `TokenLaunched` event does not match its Cairo layout. */
+  | 'malformed_launch'
+  /** The receipt holds more than one launch, which `buildLaunchCalls` never sends. */
+  | 'multiple_launches';
+
+export class LaunchReceiptError extends Error {
+  readonly code: LaunchReceiptErrorCode;
+
+  constructor(code: LaunchReceiptErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'LaunchReceiptError';
+    this.code = code;
+  }
+}
+
 /**
  * The address of the token a launch transaction deployed, read from the Launcher's
- * `TokenLaunched` event (keys: selector, token, creator). Null for a reverted receipt or one
- * with no launch; throws for a receipt with more than one, which these calls never send.
+ * `TokenLaunched` event (keys: selector, token, creator; launcher.cairo `TokenLaunched`).
+ *
+ * Only events whose emitter is the network's Launcher and whose first key is the
+ * `TokenLaunched` selector are read; every other event, including one with a non-address
+ * emitter or a non-felt selector, is skipped. Returns null for a reverted receipt or one with
+ * no launch. Throws only `LaunchReceiptError`: `malformed_launch` when a Launcher
+ * `TokenLaunched` event does not decode (the `DecodeError` is its `cause`), and
+ * `multiple_launches` for a receipt with more than one launch.
  */
 export function launchedTokenFromReceipt(receipt: LaunchReceipt, network: Network): string | null {
   if (receipt.execution_status === 'REVERTED') return null;
@@ -346,9 +374,23 @@ export function launchedTokenFromReceipt(receipt: LaunchReceipt, network: Networ
   const tokens: string[] = [];
   for (const ev of receipt.events) {
     if (addressOrNull(ev.from_address) !== network.launcher) continue;
-    const decoded = decodeEvent(ev, ctx);
+    const selector = ev.keys[0];
+    // `normalizeAddress` accepts any felt, so it also canonicalises the selector.
+    if (selector === undefined || addressOrNull(selector) !== SELECTORS.TokenLaunched) continue;
+    let decoded: ReturnType<typeof decodeEvent>;
+    try {
+      decoded = decodeEvent(ev, ctx);
+    } catch (e) {
+      throw new LaunchReceiptError(
+        'malformed_launch',
+        `the Launcher TokenLaunched event does not decode: ${String(e)}`,
+        { cause: e },
+      );
+    }
     if (decoded?.kind === 'TokenLaunched') tokens.push(decoded.token);
   }
-  if (tokens.length > 1) throw new Error('the receipt holds more than one launch');
+  if (tokens.length > 1) {
+    throw new LaunchReceiptError('multiple_launches', 'the receipt holds more than one launch');
+  }
   return tokens[0] ?? null;
 }
