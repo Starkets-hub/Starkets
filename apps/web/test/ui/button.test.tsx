@@ -70,4 +70,16 @@ describe('Button', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  it('a busy button does not press, and callers cannot clear its busy state', () => {
+    render(
+      <Button busy aria-busy={false} aria-disabled={false}>
+        Buy $MEME
+      </Button>,
+    );
+    const button = screen.getByRole('button');
+    expect(button.className).not.toContain('active:scale-98');
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+  });
 });

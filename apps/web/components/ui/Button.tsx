@@ -56,21 +56,24 @@ export function Button({
   };
   return (
     <button
+      {...rest}
       type={type}
-      aria-busy={busy || undefined}
-      aria-disabled={busy || undefined}
+      // Busy wins over whatever the caller passes, so the state cannot be cleared by accident.
+      aria-busy={busy ? true : rest['aria-busy']}
+      aria-disabled={busy ? true : rest['aria-disabled']}
       onClick={handleClick}
       className={cx(
         'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium',
-        'transition-transform duration-hover ease-standard active:scale-98',
-        'disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+        'transition-transform duration-hover ease-standard',
+        // Only a button that will act presses in.
+        busy || rest.disabled ? undefined : 'active:scale-98',
+        'disabled:cursor-not-allowed disabled:opacity-40',
         busy && 'cursor-progress',
         VARIANT[variant],
         SIZE[size],
         block && 'w-full',
         className,
       )}
-      {...rest}
     >
       {busy ? busyLabel : children}
     </button>
