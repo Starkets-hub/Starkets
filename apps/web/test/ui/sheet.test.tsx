@@ -312,4 +312,32 @@ describe('Sheet', () => {
       ).toBe(name);
     }
   });
+
+  it('leaves a Tab that a control inside has already handled, or one with a modifier', () => {
+    restore = mockReducedMotion(true);
+    render(
+      <Sheet open title="Note" onClose={() => {}}>
+        <button
+          type="button"
+          onKeyDown={(event) => {
+            // A widget that uses Tab itself, such as an editor indenting a line.
+            if (event.key === 'Tab') event.preventDefault();
+          }}
+        >
+          Editor
+        </button>
+        <button type="button">After</button>
+      </Sheet>,
+    );
+    const editor = screen.getByRole('button', { name: 'Editor' });
+    act(() => editor.focus());
+    fireEvent.keyDown(editor, { key: 'Tab' });
+    expect(document.activeElement).toBe(editor);
+    const after = screen.getByRole('button', { name: 'After' });
+    act(() => after.focus());
+    for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
+      fireEvent.keyDown(after, { key: 'Tab', [modifier]: true });
+      expect(document.activeElement, modifier).toBe(after);
+    }
+  });
 });

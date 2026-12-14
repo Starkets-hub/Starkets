@@ -252,7 +252,15 @@ export function Sheet({ open, onClose, title, description, children, className }
       if (event.key === 'Escape') {
         event.preventDefault();
         requestClose();
-      } else if (event.key === 'Tab' && panel.current !== null) {
+      } else if (
+        event.key === 'Tab' &&
+        panel.current !== null &&
+        // A control inside that handled Tab itself keeps it, and so does a shortcut.
+        !event.defaultPrevented &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey
+      ) {
         cycleTab(event, panel.current);
       }
     };
