@@ -1,4 +1,37 @@
-export * from './quote.ts';
-export * from './routes.ts';
-export * from './swap-calls.ts';
-export * from './units.ts';
+/**
+ * The public trade API. The calldata encoders stay internal so that every swap is built by
+ * `buildSwapCalls`, with its minimum-output guard.
+ */
+export {
+  type BlockId,
+  type Call,
+  type FetchLike,
+  isQuoteFresh,
+  jsonRpcQuoteRpc,
+  QUOTE_MAX_AGE_MS,
+  QuoteError,
+  type QuoteErrorCode,
+  type QuoteRpc,
+  quoteExactIn,
+  quoteExactOut,
+} from './quote.ts';
+export {
+  type ApiPoolKey,
+  buildPoolGraph,
+  findRoute,
+  type GraphPool,
+  type Hop,
+  MAX_HOPS,
+  type PoolGraph,
+  poolKeyFromApi,
+  type Route,
+} from './routes.ts';
+export {
+  autoSlippageBps,
+  buildSwapCalls,
+  explainRevert,
+  minOut,
+  type SwapParams,
+  UNKNOWN_REVERT_MESSAGE,
+} from './swap-calls.ts';
+export { formatUnits, parseUnits } from './units.ts';
