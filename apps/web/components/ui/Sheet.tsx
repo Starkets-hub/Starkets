@@ -205,7 +205,7 @@ export function Sheet({ open, onClose, title, description, children, className }
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="-mr-2 inline-flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2 transition-transform duration-hover ease-standard hover:bg-surface-3 hover:text-fg-1 active:scale-98"
+            className="-mt-1.5 -mr-2 inline-flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2 transition-transform duration-hover ease-standard hover:bg-surface-3 hover:text-fg-1 active:scale-98"
           >
             <X size={20} weight="light" aria-hidden="true" />
           </button>
