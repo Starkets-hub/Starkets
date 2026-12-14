@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChipGroup } from '../../components/ui/ChipGroup.tsx';
@@ -143,9 +143,10 @@ describe('Sheet', () => {
     expect(screen.getByRole('dialog', { name: 'Second' })).toBeDefined();
   });
 
-  it('closes an earlier sheet even when its owner forgets to', () => {
+  it('closes an earlier sheet even when its owner forgets to, and stops all its handlers', () => {
     restore = mockReducedMotion(true);
     const closeFirst = vi.fn();
+    const closeSecond = vi.fn();
     const { rerender } = render(
       <Sheet open title="First" onClose={closeFirst}>
         x
@@ -156,20 +157,31 @@ describe('Sheet', () => {
         <Sheet open title="First" onClose={closeFirst}>
           x
         </Sheet>
-        <Sheet open title="Second" onClose={() => {}}>
-          y
+        <Sheet open title="Second" onClose={closeSecond}>
+          <button type="button">Confirm</button>
         </Sheet>
       </>,
     );
     expect(closeFirst).toHaveBeenCalledOnce();
-    // Only the newest sheet is live: the stale one is inert behind it, so the two never fight
-    // over focus, and focus stays in the second.
+    // The stale sheet is inert behind the live one.
     const second = screen.getByRole('dialog', { name: 'Second' });
     const first = screen.getByRole('dialog', { name: 'First', hidden: true });
     expect(first.hasAttribute('inert')).toBe(true);
     expect(second.closest('[inert]')).toBeNull();
-    act(() => first.focus());
-    expect(second.contains(document.activeElement)).toBe(true);
+
+    // Its handlers are gone, not merely blocked by inert: focus and Tab run only through the
+    // second sheet, and Esc closes only the second.
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    const close = within(second).getByRole('button', { name: 'Close' });
+    act(() => confirm.focus());
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab' });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: 'Escape' });
+    expect(closeSecond).toHaveBeenCalledOnce();
+    expect(closeFirst).toHaveBeenCalledOnce();
   });
 
   it('locks page scroll while any sheet is open, across a hand-over', () => {
