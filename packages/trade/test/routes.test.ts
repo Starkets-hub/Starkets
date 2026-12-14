@@ -125,6 +125,55 @@ describe('findRoute', () => {
   });
 });
 
+describe('findRoute over many launch pools', () => {
+  const QUOTES = [STRK, USDC, ETH, NVDAON];
+  const COUNT = 4_000;
+  /** Launched token i, at a synthetic address, paired with QUOTES[i % 4]. */
+  const meme = (i: number): string => N(`0x${(0x100000 + i).toString(16)}`);
+  const launches = Array.from({ length: COUNT }, (_, i) => key(meme(i), QUOTES[i % 4] as string));
+  const graph = buildPoolGraph(testNetwork(), launches);
+
+  it('indexes every pool under both of its tokens', () => {
+    expect(graph.pools).toHaveLength(3 + COUNT);
+    expect(graph.poolsByToken.get(meme(7))).toHaveLength(1);
+    // STRK: its pricing pool plus every fourth launch.
+    expect(graph.poolsByToken.get(STRK)).toHaveLength(1 + COUNT / 4);
+    for (const [token, indexes] of graph.poolsByToken) {
+      for (const i of indexes) {
+        const k = graph.pools[i]?.key;
+        expect(k?.token0 === token || k?.token1 === token).toBe(true);
+      }
+    }
+  });
+
+  it('finds the same routes as over a small graph', () => {
+    const tokensOf = (from: string, to: string, allowStocks = true) =>
+      findRoute(graph, from, to, { allowStocks })?.map((h) => h.tokenOut) ?? null;
+    // Buy: USDC -> STRK -> meme.
+    expect(tokensOf(USDC, meme(0))).toEqual([STRK, meme(0)]);
+    // Meme to meme across two quotes: meme(4) -> STRK -> USDC -> meme(5).
+    expect(tokensOf(meme(4), meme(5))).toEqual([STRK, USDC, meme(5)]);
+    // Same quote: meme(0) -> STRK -> meme(4).
+    expect(tokensOf(meme(0), meme(4))).toEqual([STRK, meme(4)]);
+    // A stock-paired meme from STRK: STRK -> USDC -> NVDAon -> meme(3).
+    expect(tokensOf(STRK, meme(3))).toEqual([USDC, NVDAON, meme(3)]);
+    expect(tokensOf(STRK, meme(3), false)).toBeNull();
+    // STRK-paired to ETH-paired needs 4 hops.
+    expect(tokensOf(meme(0), meme(2))).toBeNull();
+    expect(tokensOf(meme(COUNT - 1), USDC)).toEqual([NVDAON, USDC]);
+  });
+
+  it('never passes through a launched token', () => {
+    // A second launch pool for MEME_STRK, paired with another launched token: OTHER would
+    // reach STRK only through MEME_STRK, which is a launched token, not a quote.
+    const OTHER = N('0x0aaa');
+    const g = buildPoolGraph(testNetwork(), [LAUNCH_STRK, key(MEME_STRK, OTHER)]);
+    expect(findRoute(g, OTHER, MEME_STRK, { allowStocks: true })).toHaveLength(1);
+    expect(findRoute(g, OTHER, STRK, { allowStocks: true })).toBeNull();
+    expect(findRoute(g, OTHER, USDC, { allowStocks: true })).toBeNull();
+  });
+});
+
 describe('poolKeyFromApi', () => {
   const api = {
     token0: '0x4718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',

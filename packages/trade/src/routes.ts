@@ -25,9 +25,16 @@ export interface GraphPool {
   stock: boolean;
 }
 
-/** Pools in preference order: official pools first, then launch pools as given. */
 export interface PoolGraph {
+  /** Pools in preference order: official pools first, then launch pools as given. */
   readonly pools: readonly GraphPool[];
+  /** Indexes into `pools` of every pool listing the token, ascending. */
+  readonly poolsByToken: ReadonlyMap<string, readonly number[]>;
+  /**
+   * Tokens a route may pass through: the network's quote assets, stocks included. A launched
+   * token is only ever a route's start or end.
+   */
+  readonly hubs: ReadonlySet<string>;
 }
 
 /** Most pools a route may cross. */
@@ -110,7 +117,15 @@ export function buildPoolGraph(network: Network, launchPools: readonly PoolKey[]
   for (const s of network.stocks) add(s.entryPool, true);
   for (const q of network.quotes) if (q.usd.source === 'pool') add(q.usd.poolKey, true);
   for (const k of launchPools) add(k, false);
-  return { pools };
+  const poolsByToken = new Map<string, number[]>();
+  pools.forEach(({ key }, index) => {
+    for (const token of [key.token0, key.token1]) {
+      const list = poolsByToken.get(token);
+      if (list === undefined) poolsByToken.set(token, [index]);
+      else list.push(index);
+    }
+  });
+  return { pools, poolsByToken, hubs: new Set(network.quotes.map((q) => q.address)) };
 }
 
 interface Path {
@@ -139,7 +154,10 @@ function compare(graph: PoolGraph, a: Path, b: Path): number {
 
 /**
  * The best route from `tokenIn` to `tokenOut`, or null when none crosses at most `MAX_HOPS`
- * pools. With `allowStocks` false, no pool with a stock on either side is used.
+ * pools. With `allowStocks` false, no pool with a stock on either side is used. Routes pass
+ * only through the graph's hubs (quote assets); launched tokens are never intermediates. Each
+ * step reads the token's pools from `poolsByToken`, so the cost grows with the pools of the
+ * tokens visited, not with every pool in the graph.
  *
  * The search is breadth-first, so the first level that reaches `tokenOut` has the fewest hops.
  * Among routes of that length, ties go to the route crossing more official pools, then to the
@@ -160,19 +178,23 @@ export function findRoute(
     const next: Path[] = [];
     const arrived: Path[] = [];
     for (const path of level) {
-      graph.pools.forEach((pool, index) => {
-        if (pool.stock && !opts.allowStocks) return;
+      for (const index of graph.poolsByToken.get(path.token) ?? []) {
+        const pool = graph.pools[index];
+        if (pool === undefined || (pool.stock && !opts.allowStocks)) continue;
         const { token0, token1 } = pool.key;
-        const other = path.token === token0 ? token1 : path.token === token1 ? token0 : null;
-        if (other === null || path.visited.has(other)) return;
+        const other = path.token === token0 ? token1 : token0;
+        if (path.visited.has(other)) continue;
+        // Only the target and quote assets are worth reaching: a launched token is a dead end.
+        const arrives = other === to;
+        if (!arrives && (depth === MAX_HOPS || !graph.hubs.has(other))) continue;
         const extended: Path = {
           hops: [...path.hops, { pool: pool.key, tokenIn: path.token, tokenOut: other }],
           indexes: [...path.indexes, index],
           visited: new Set([...path.visited, other]),
           token: other,
         };
-        (other === to ? arrived : next).push(extended);
-      });
+        (arrives ? arrived : next).push(extended);
+      }
     }
     if (arrived.length > 0) {
       const best = arrived.reduce((a, b) => (compare(graph, b, a) < 0 ? b : a));
