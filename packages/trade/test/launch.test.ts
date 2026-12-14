@@ -18,6 +18,8 @@ import {
   randomSalt,
   validateLaunch,
 } from '../src/launch.ts';
+import { estimateDevBuy, maxDevBuyQuote } from '../src/preview.ts';
+import { DEV_BUY_MAX_OUT, WAD } from '../src/protocol.ts';
 import type { Route } from '../src/routes.ts';
 import launchFx from './fixtures/sepolia/launch.json' with { type: 'json' };
 
@@ -47,6 +49,8 @@ const SMOKE_INPUT: LaunchInput = {
   devBuyMinOut: 1n,
   salt: 0x736d6f6b6531n,
   viaAgent: false,
+  // The launch tick Ekubo reported for SMOKE (negated there: the meme sorts as token1).
+  startTick: -9_490_000,
 };
 
 const valid = (patch: Partial<LaunchInput> = {}): LaunchInput => ({ ...SMOKE_INPUT, ...patch });
@@ -142,7 +146,6 @@ describe('validateLaunch', () => {
       expect(validateLaunch(valid({ guardSeconds }))).toBeNull();
     }
     expect(validateLaunch(valid({ devBuyQuoteAmount: 0n, devBuyMinOut: 0n }))).toBeNull();
-    expect(validateLaunch(valid({ devBuyMinOut: 50_000_000n * 10n ** 18n }))).toBeNull();
   });
 
   it('validateLaunch rejects a 33-byte name made of 11 three-byte characters', () => {
@@ -193,9 +196,11 @@ describe('validateLaunch', () => {
     expect(validateLaunch(valid({ devBuyQuoteAmount: 1n << 128n }))).toMatch(/dev buy amount/);
     expect(validateLaunch(valid({ devBuyMinOut: 0n }))).toMatch(/minimum/);
     expect(validateLaunch(valid({ devBuyMinOut: 1n << 128n }))).toMatch(/minimum/);
-    expect(validateLaunch(valid({ devBuyMinOut: 50_000_000n * 10n ** 18n + 1n }))).toMatch(
-      /5% of supply/,
-    );
+    expect(validateLaunch(valid({ devBuyMinOut: DEV_BUY_MAX_OUT }))).toMatch(/5% of supply/);
+    expect(validateLaunch(valid({ devBuyMinOut: DEV_BUY_MAX_OUT + 1n }))).toMatch(/5% of supply/);
+    for (const startTick of [Number.NaN, 1.5, -88_723_000, 88_723_000]) {
+      expect(validateLaunch(valid({ startTick }))).toMatch(/opening price of this pair/);
+    }
     expect(validateLaunch(valid({ salt: -1n }))).toMatch(/salt/);
     expect(validateLaunch(valid({ salt: (1n << 251n) - 1n }))).toBeNull();
     const prime = 2n ** 251n + 17n * 2n ** 192n + 1n;
@@ -221,6 +226,48 @@ describe('validateLaunch', () => {
       expect(m).toMatch(/^[A-Z][^.!]*(?:\.\d[^.!]*)*\.$/);
       expect(m).not.toMatch(/!/);
     }
+  });
+});
+
+describe('the dev buy cap', () => {
+  const START = SMOKE_INPUT.startTick;
+  const withBuy = (quoteIn: bigint, taxBps = 100): LaunchInput => {
+    const est = estimateDevBuy({ startTick: START, taxBps, quoteIn });
+    return valid({ taxBps, devBuyQuoteAmount: quoteIn, devBuyMinOut: est.devBuyMinOut });
+  };
+
+  it('accepts the largest dev buy maxDevBuyQuote allows and refuses one raw unit more', () => {
+    for (const taxBps of [30, 100, 500]) {
+      const max = maxDevBuyQuote({ startTick: START, taxBps });
+      expect(validateLaunch(withBuy(max, taxBps))).toBeNull();
+      expect(validateLaunch(withBuy(max + 1n, taxBps))).toMatch(/5% of supply/);
+      expect(() => buildLaunchCalls(sepolia, withBuy(max + 1n, taxBps))).toThrow(/5% of supply/);
+      // One unit more is still under the cap itself: the refusal is the one-token margin.
+      const over = estimateDevBuy({ startTick: START, taxBps, quoteIn: max + 1n }).memeOutRaw;
+      expect(over > DEV_BUY_MAX_OUT - WAD && over <= DEV_BUY_MAX_OUT).toBe(true);
+    }
+  });
+
+  it('refuses an output over the cap even when its 98% minimum is under it', () => {
+    const max = maxDevBuyQuote({ startTick: START, taxBps: 100 });
+    const input = withBuy((max * 102n) / 100n);
+    const est = estimateDevBuy({ startTick: START, taxBps: 100, quoteIn: input.devBuyQuoteAmount });
+    // About 1% over the cap, with a minimum the old minimum-only check let through.
+    expect(est.memeOutRaw > DEV_BUY_MAX_OUT).toBe(true);
+    expect(est.memeOutRaw < (DEV_BUY_MAX_OUT * 102n) / 100n).toBe(true);
+    expect(input.devBuyMinOut <= DEV_BUY_MAX_OUT).toBe(true);
+    expect(validateLaunch(input)).toMatch(/5% of supply/);
+    // A lower minimum does not help: the Launcher compares the realised output.
+    expect(validateLaunch({ ...input, devBuyMinOut: 1n })).toMatch(/5% of supply/);
+  });
+
+  it('refuses a minimum above the expected output, which must revert at the Router', () => {
+    const input = withBuy(WAD);
+    const expected = estimateDevBuy({ startTick: START, taxBps: 100, quoteIn: WAD }).memeOutRaw;
+    expect(validateLaunch({ ...input, devBuyMinOut: expected })).toBeNull();
+    expect(validateLaunch({ ...input, devBuyMinOut: expected + 1n })).toMatch(
+      /minimum is above the expected output/,
+    );
   });
 });
 

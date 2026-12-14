@@ -14,8 +14,13 @@
  */
 import { decodeEvent, type Network, normalizeAddress, type RawEvent } from '@starkets/chain';
 import {
+  DEV_BUY_SAFE_MAX_OUT,
+  DEV_BUY_SLIPPAGE_BPS,
+  estimateDevBuy,
+  launchTick,
+} from './preview.ts';
+import {
   BPS_DENOMINATOR,
-  DEV_BUY_MAX_OUT,
   FELT_PRIME,
   GUARD_OPTIONS,
   type GuardSeconds,
@@ -34,6 +39,7 @@ import {
   u256Calldata,
 } from './quote.ts';
 import type { Route } from './routes.ts';
+import { minOut } from './swap-calls.ts';
 
 export type { GuardSeconds } from './protocol.ts';
 
@@ -55,6 +61,12 @@ export interface LaunchInput {
   salt: bigint;
   /** Recorded on-chain; this front end never launches as an agent. */
   viaAgent: false;
+  /**
+   * The quote's registry start tick (`QuoteRegistry.get_quote(quote).start_tick`, the tick of
+   * quote raw per meme raw with the meme as token0). Not sent: the Launcher reads it itself.
+   * It places the launch position, so validation can check the dev buy against the 5% cap.
+   */
+  startTick: number;
 }
 
 /** How the dev buy is paid when the wallet pays in a token other than the quote. */
@@ -68,6 +80,19 @@ export interface DevBuyPayment {
 }
 
 const SYMBOL = /^[A-Z0-9]+$/;
+
+const DEV_BUY_CAP_MESSAGE = 'The dev buy would take more than 5% of supply; lower the amount.';
+/** The largest minimum `estimateDevBuy` gives for an output within `DEV_BUY_SAFE_MAX_OUT`. */
+const MAX_DEV_BUY_MIN_OUT = minOut(DEV_BUY_SAFE_MAX_OUT, DEV_BUY_SLIPPAGE_BPS);
+
+function isValidStartTick(startTick: number): boolean {
+  try {
+    launchTick(startTick);
+    return true;
+  } catch {
+    return false;
+  }
+}
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 const utf8 = new TextEncoder();
@@ -106,7 +131,13 @@ function addressOrNull(address: string): string | null {
  * - creator wallet share 0 to 10000 bps: `WALLET_BPS`;
  * - guard 0, 300, 600 or 1800 seconds: `GUARD_OPTION` (`is_guard_option`);
  * - a non-zero payout wallet: `ZERO_PAYOUT`;
- * - dev buy minimum at most 5% of supply: `DEV_BUY_CAP` would fail any output above it.
+ * - a dev buy whose expected output stays under 5% of supply: `DEV_BUY_CAP` compares the
+ *   realised output, not the minimum, with `DEV_BUY_MAX_OUT`. The output is estimated with
+ *   exact bigint math over the launch position at `startTick` and must stay at least one whole
+ *   token under the cap, the bound `maxDevBuyQuote` gives the form; the minimum may not exceed
+ *   the minimum of that largest output either;
+ * - a dev buy minimum at or below the expected output: below the minimum the Router's
+ *   `clear_minimum_to_recipient` reverts `CLEAR_AT_LEAST_MINIMUM`.
  * The quote must also be enabled in the QuoteRegistry (`QUOTE_DISABLED`); `buildLaunchCalls`
  * checks it against the network's quote list. The remaining checks keep each value inside its
  * Cairo type and keep the dev buy guarded by a non-zero minimum.
@@ -156,8 +187,20 @@ export function validateLaunch(input: LaunchInput): string | null {
   if (min < 0n || min >= U128_LIMIT || (amount > 0n && min === 0n)) {
     return 'The dev buy has no valid minimum output; refresh the estimate and try again.';
   }
-  if (min > DEV_BUY_MAX_OUT) {
-    return 'The dev buy would take more than 5% of supply; lower the amount.';
+  if (!isValidStartTick(input.startTick)) {
+    return 'The opening price of this pair is not available; reload the pair and try again.';
+  }
+  if (min > MAX_DEV_BUY_MIN_OUT) return DEV_BUY_CAP_MESSAGE;
+  if (amount > 0n) {
+    const expected = estimateDevBuy({
+      startTick: input.startTick,
+      taxBps: input.taxBps,
+      quoteIn: amount,
+    }).memeOutRaw;
+    if (expected > DEV_BUY_SAFE_MAX_OUT) return DEV_BUY_CAP_MESSAGE;
+    if (min > expected) {
+      return 'The dev buy minimum is above the expected output; refresh the estimate and try again.';
+    }
   }
   if (input.salt < 0n || input.salt >= FELT_PRIME) {
     return 'The launch salt is out of range; start the launch again.';

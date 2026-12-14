@@ -199,7 +199,7 @@ function checkQuoteIn(quoteIn: bigint): void {
 }
 
 /** The dev buy's slippage floor: the minimum output is 98% of the estimate. */
-const DEV_BUY_SLIPPAGE_BPS = 200;
+export const DEV_BUY_SLIPPAGE_BPS = 200;
 
 export interface DevBuyEstimate {
   /** Whole meme out. Display-only `number` (launch preview). */
@@ -218,6 +218,12 @@ export interface DevBuyEstimate {
  * The launch dev buy: `quoteIn` raw quote units swapped into the fresh launch pool, at the
  * registry `startTick` and the creator's tax. The display figures are `number`; the raw output
  * and the minimum output are exact bigint math.
+ *
+ * The fresh-pool assumption holds even if someone initialised the pool before the launch (the
+ * Launcher accepts a pool already at the launch tick): the token does not exist before the
+ * launch transaction deploys it and the Launcher holds the whole supply, so no one else can
+ * place meme above the price, and quote-only liquidity below the price is never crossed by a
+ * buy, which moves the price away from it.
  */
 export function estimateDevBuy({
   startTick,
@@ -247,15 +253,17 @@ export function estimateDevBuy({
 }
 
 /**
- * Margin kept under `DEV_BUY_MAX_OUT` (one whole token, 2e-8 of the cap) so that rounding
- * differences between this estimate and Ekubo cannot push the real output over the cap, where
- * the Launcher reverts with `DEV_BUY_CAP`.
+ * The largest dev buy output this package plans for: one whole token (2e-8 of the cap) under
+ * `DEV_BUY_MAX_OUT`, so that rounding differences between this estimate and Ekubo (about 1e-18
+ * of the output on the SMOKE launch) cannot push the real output over the cap, where the
+ * Launcher reverts with `DEV_BUY_CAP`.
  */
-const DEV_BUY_CAP_MARGIN = WAD;
+export const DEV_BUY_SAFE_MAX_OUT = DEV_BUY_MAX_OUT - WAD;
 
 /**
- * The largest dev buy, in raw quote units, whose estimated output stays at least one whole
- * token under the 5% cap (`DEV_BUY_MAX_OUT`). Found by bisection over the exact estimate, which
+ * The largest dev buy, in raw quote units, whose estimated output stays within
+ * `DEV_BUY_SAFE_MAX_OUT`. The launch form must bound its dev buy input with it:
+ * `validateLaunch` refuses any larger amount. Found by bisection over the exact estimate, which
  * never decreases as the input grows.
  */
 export function maxDevBuyQuote({
@@ -266,7 +274,7 @@ export function maxDevBuyQuote({
   taxBps: number;
 }): bigint {
   const pool = launchPool(startTick, taxBps);
-  const target = DEV_BUY_MAX_OUT - DEV_BUY_CAP_MARGIN;
+  const target = DEV_BUY_SAFE_MAX_OUT;
   let lo = 0n;
   let hi = U128_LIMIT - 1n;
   if (buyFromLaunchPool(pool, hi).out <= target) return hi;
