@@ -52,7 +52,7 @@ set -a; . ./.env; set +a
 | `STARKETS_NETWORK`                       | both          | `sepolia`                         | `mainnet` is refused until it has a deployment.                  |
 | `STARKNET_RPC_URL`                       | indexer       | keyless public RPC of the network | May carry a key; never logged.                                   |
 | `STARKETS_STRK_USD`, `STARKETS_ETH_USD`  | both          | `0.0595`, `1469.27`               | Sepolia only: fixed quote prices.                                |
-| `IPFS_GATEWAY`                           | both          | `https://ipfs.io/ipfs/`           | Metadata fetches (indexer) and image links (API).                |
+| `IPFS_GATEWAY`                           | all           | `https://ipfs.io/ipfs/`           | Metadata fetches (indexer), image links (API), next/image (web). |
 | `INDEXER_POLL_INTERVAL_MS`               | indexer       | `1000`                            | Pause after an idle or lagging poll (100 to 600000).             |
 | `POINTS_EPOCH_INTERVAL_SECONDS`          | indexer       | `300`                             | Points epoch runs (10 to 86400).                                 |
 | `INDEXER_QUERY_TIMEOUT_SECONDS`          | indexer       | `120`                             | Per-statement limit of the query pool (10 to 3600).              |
@@ -69,8 +69,13 @@ set -a; . ./.env; set +a
 | `IPFS_PIN_AUTHORIZATION`                 | API           | unset                             | Authorization header value for the node; never logged.           |
 | `IPFS_PIN_TIMEOUT_MS`                    | API           | `20000`                           | Longest one pin may take (1000 to 120000).                       |
 | `METADATA_MAX_UPLOADS_IN_FLIGHT`         | API           | `4`                               | Uploads one process handles at once (1 to 64).                   |
+| `NEXT_PUBLIC_API_URL`                    | web           | `http://localhost:3000`           | API base URL; built into the page.                               |
+| `NEXT_PUBLIC_WS_URL`                     | web           | `ws://localhost:3000/v1/stream`   | Live stream WebSocket (ws or wss).                               |
+| `NEXT_PUBLIC_NETWORK`                    | web           | `sepolia`                         | sepolia or mainnet.                                              |
+| `NEXT_PUBLIC_RPC_URL`                    | web           | keyless public RPC of the network | Starknet RPC the browser reads from.                             |
+| `NEXT_PUBLIC_PAYMASTER_URL`              | web           | AVNU paymaster of the network     | SNIP-29 paymaster (gas in the spent token).                      |
 
-An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host.
+An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host. A bad web app value fails `pnpm --filter web build` the same way.
 
 ### Migrate, then start
 
