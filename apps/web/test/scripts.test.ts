@@ -52,3 +52,19 @@ describe('package scripts', () => {
     }
   }, 30_000);
 });
+
+describe('a bad setting', () => {
+  it('stops the build with exit 2 and one sentence, as the API and the indexer do', () => {
+    const run = spawnSync(process.execPath, ['scripts/next.mjs', 'build'], {
+      cwd: root,
+      env: { ...process.env, IPFS_GATEWAY: 'http://gw.example/ipfs/' },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status).toBe(2);
+    expect(run.stderr.trim()).toBe(
+      'IPFS_GATEWAY must be an https URL ending in "/"; got "http://gw.example/ipfs/".',
+    );
+    expect(`${run.stdout}${run.stderr}`).not.toMatch(/^\s+at /m);
+  }, 30_000);
+});

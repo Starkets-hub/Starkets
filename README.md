@@ -75,7 +75,7 @@ set -a; . ./.env; set +a
 | `NEXT_PUBLIC_RPC_URL`                    | web           | keyless public RPC of the network | Starknet RPC the browser reads from.                             |
 | `NEXT_PUBLIC_PAYMASTER_URL`              | web           | AVNU paymaster of the network     | SNIP-29 paymaster (gas in the spent token).                      |
 
-An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host. A bad web app value fails `pnpm --filter web build` the same way.
+An invalid value stops the indexer or the API at startup (exit 2) with one sentence that names the variable, and no stack trace; so does a network the API cannot serve. URLs in logs and errors show only their scheme and host. A bad web app value stops `pnpm --filter web build` the same way, also with exit 2.
 
 ### Migrate, then start
 

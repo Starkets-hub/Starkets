@@ -6,9 +6,10 @@ function loadConfig(): WebConfig {
   try {
     return parseWebConfig(process.env);
   } catch (error) {
-    // One sentence that names the variable, without a stack trace.
+    // One sentence that names the variable, without a stack trace, and exit 2 as the API and
+    // the indexer do on a bad setting.
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
+    process.exit(2);
   }
 }
 
