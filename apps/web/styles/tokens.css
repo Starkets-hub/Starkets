@@ -1,0 +1,109 @@
+/*
+ * Design tokens of the visual system (spec 5.9.4). Each one is a CSS variable and a Tailwind
+ * theme value: --color-surface-2 is bg-surface-2, --radius-card is rounded-card, and so on.
+ * The Tailwind defaults for colours, radii, type sizes, weights and easing are cleared, so only
+ * these values exist. Spacing keeps the Tailwind 4px step: the 8px grid is p-2, p-4, p-6.
+ */
+@theme static {
+  /* Colours. Green and red mean only up and down; gold means only a real stock asset; the
+   * accent marks only primary actions, focus, active tabs and selected chips. fg-3 is for
+   * placeholders, disabled controls and decorative separators only. */
+  --color-*: initial;
+  --color-bg: #07080b;
+  --color-surface-1: #0d0f14;
+  --color-surface-2: #12151c;
+  --color-surface-3: #181c25;
+  --color-line: rgba(255, 255, 255, 0.07);
+  --color-line-hover: rgba(255, 255, 255, 0.12);
+  --color-fg-1: #f2f4f8;
+  --color-fg-2: #a6acb8;
+  --color-fg-3: #6b7180;
+  --color-accent: #8b9cff;
+  --color-up: #2ed18a;
+  --color-down: #ff5d6c;
+  --color-warn: #f2b544;
+  --color-stock: #e2c27d;
+
+  /* The one gradient. Only the three gradient-* classes below may use it. */
+  --gradient-brand: linear-gradient(135deg, #8b9cff, #b79cff);
+
+  /* Radii: 10 / 16 / 24, and rounded-full. */
+  --radius-*: initial;
+  --radius-input: 10px;
+  --radius-card: 16px;
+  --radius-panel: 24px;
+
+  /* Type scale in px, 14 the base; 56 is for the landing header only. */
+  --text-*: initial;
+  --text-eyebrow: 11px;
+  --text-eyebrow--line-height: 16px;
+  --text-eyebrow--letter-spacing: 0.08em;
+  --text-12: 12px;
+  --text-12--line-height: 16px;
+  --text-13: 13px;
+  --text-13--line-height: 18px;
+  --text-14: 14px;
+  --text-14--line-height: 20px;
+  --text-16: 16px;
+  --text-16--line-height: 24px;
+  --text-20: 20px;
+  --text-20--line-height: 28px;
+  --text-28: 28px;
+  --text-28--line-height: 36px;
+  --text-40: 40px;
+  --text-40--line-height: 48px;
+  --text-56: 56px;
+  --text-56--line-height: 64px;
+
+  /* 400 and 500, and 600 for headings. */
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* Motion. Only transform and opacity animate. */
+  --ease-*: initial;
+  --ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
+  --transition-duration-hover: 160ms;
+  --transition-duration-base: 240ms;
+  --transition-duration-slow: 400ms;
+  --transition-duration-flash: 600ms;
+
+  /* Layout: 12 columns, at most 1320px wide, 24px gutters; one column below 768px (md). */
+  --container-page: 1320px;
+  --spacing-gutter: 24px;
+}
+
+/* Geist and Geist Mono come from the local geist package, which defines these variables. */
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/* Numbers, tickers and addresses use Geist Mono with tabular figures, so columns never jitter. */
+@utility font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Eyebrows and table headers: 11px uppercase with +0.08em tracking. */
+@utility eyebrow {
+  font-size: var(--text-eyebrow);
+  line-height: var(--text-eyebrow--line-height);
+  letter-spacing: var(--text-eyebrow--letter-spacing);
+  text-transform: uppercase;
+}
+
+/* The only three uses of the gradient. */
+@utility gradient-button {
+  background-image: var(--gradient-brand);
+}
+
+@utility gradient-graduation {
+  background-image: var(--gradient-brand);
+}
+
+@utility gradient-glow {
+  background-image: var(--gradient-brand);
+  opacity: 0.12;
+}
