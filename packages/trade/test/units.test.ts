@@ -36,7 +36,8 @@ describe('parseUnits', () => {
       '0x10',
       'Infinity',
       'NaN',
-      '١',
+      // ARABIC-INDIC DIGIT ONE: only ASCII digits are amounts.
+      String.fromCharCode(0x661),
       '0.0000000000000000001',
     ]) {
       expect(parseUnits(text, 18), JSON.stringify(text)).toBeNull();
