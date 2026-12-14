@@ -2,9 +2,9 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { cx } from './cx.ts';
 
 export interface PanelProps extends HTMLAttributes<HTMLElement> {
-  as?: 'section' | 'div' | 'aside' | 'form';
+  as?: 'section' | 'div' | 'aside' | 'form' | undefined;
   /** Classes of the inner surface, such as its padding. */
-  innerClassName?: string;
+  innerClassName?: string | undefined;
   children: ReactNode;
 }
 

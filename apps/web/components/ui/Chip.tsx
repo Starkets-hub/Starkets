@@ -14,7 +14,7 @@ export function chipClass(selected: boolean, disabled = false): string {
 }
 
 export interface ChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  selected?: boolean;
+  selected?: boolean | undefined;
   children: ReactNode;
 }
 

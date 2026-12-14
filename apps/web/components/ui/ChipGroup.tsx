@@ -7,7 +7,7 @@ import { cx } from './cx.ts';
 export interface ChipOption<T extends string> {
   value: T;
   label: ReactNode;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }
 
 export interface ChipGroupProps<T extends string> {
@@ -16,7 +16,7 @@ export interface ChipGroupProps<T extends string> {
   options: readonly ChipOption<T>[];
   value: T;
   onChange: (value: T) => void;
-  className?: string;
+  className?: string | undefined;
 }
 
 /**

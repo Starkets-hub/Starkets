@@ -7,7 +7,7 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: ReactNode;
   /** Buy is up and sell is down; any other choice stays neutral. */
-  tone?: 'up' | 'down';
+  tone?: 'up' | 'down' | undefined;
 }
 
 export interface SegmentedProps<T extends string> {
@@ -16,7 +16,7 @@ export interface SegmentedProps<T extends string> {
   options: readonly SegmentedOption<T>[];
   value: T;
   onChange: (value: T) => void;
-  className?: string;
+  className?: string | undefined;
 }
 
 const TONE = { up: 'text-up', down: 'text-down' } as const;

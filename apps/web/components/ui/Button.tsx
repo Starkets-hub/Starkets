@@ -6,16 +6,16 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** primary carries the brand gradient and marks the one main action of a view. */
-  variant?: ButtonVariant;
-  size?: ButtonSize;
+  variant?: ButtonVariant | undefined;
+  size?: ButtonSize | undefined;
   /** Fills the width of its container, as the launch and trade buttons do. */
-  block?: boolean;
+  block?: boolean | undefined;
   /**
    * The action is in flight: the button shows busyLabel, refuses clicks and stays focusable,
    * so a keyboard user keeps their place.
    */
-  busy?: boolean;
-  busyLabel?: string;
+  busy?: boolean | undefined;
+  busyLabel?: string | undefined;
   children: ReactNode;
 }
 

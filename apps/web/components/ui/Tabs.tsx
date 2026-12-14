@@ -14,10 +14,10 @@ export interface TabsProps<T extends string> {
   label: string;
   items: readonly TabItem<T>[];
   /** The selected tab when controlled. */
-  value?: T;
-  defaultValue?: T;
-  onChange?: (value: T) => void;
-  className?: string;
+  value?: T | undefined;
+  defaultValue?: T | undefined;
+  onChange?: ((value: T) => void) | undefined;
+  className?: string | undefined;
 }
 
 /**

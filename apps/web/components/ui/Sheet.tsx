@@ -23,7 +23,7 @@ export interface SheetProps {
   title: string;
   description?: ReactNode;
   children: ReactNode;
-  className?: string;
+  className?: string | undefined;
 }
 
 /** The panel and sheet duration token, in ms: the sheet unmounts once it has slid out. */
