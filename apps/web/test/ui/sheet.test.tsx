@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChipGroup } from '../../components/ui/ChipGroup.tsx';
 import { Sheet } from '../../components/ui/Sheet.tsx';
 import { mockReducedMotion } from './motion.ts';
 
@@ -180,5 +181,45 @@ describe('Sheet', () => {
     expect(root.style.overflow).toBe('hidden');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(root.style.overflow).toBe('');
+  });
+
+  it('wraps Tab over the real stops: one per radio group, and nothing hidden', () => {
+    restore = mockReducedMotion(true);
+    const TAX = [
+      { value: '100', label: '1%' },
+      { value: '200', label: '2%' },
+      { value: '300', label: '3%' },
+    ];
+    const { rerender } = render(
+      <Sheet open title="Tax" onClose={() => {}}>
+        <ChipGroup label="Tax" options={TAX} value="200" onChange={() => {}} />
+        <button type="button" hidden>
+          Hidden
+        </button>
+        <div hidden>
+          <button type="button">Inside hidden</button>
+        </div>
+      </Sheet>,
+    );
+    const close = screen.getByRole('button', { name: 'Close' });
+    const checked = screen.getByRole('radio', { name: '2%' });
+    // The group is the last stop, through its checked radio, not its last one.
+    act(() => close.focus());
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(checked);
+    fireEvent.keyDown(checked, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab' });
+    expect(document.activeElement).toBe(checked);
+
+    // With nothing checked, the group's stop is its first radio.
+    rerender(
+      <Sheet open title="Tax" onClose={() => {}}>
+        <ChipGroup label="Tax" options={TAX} value="none" onChange={() => {}} />
+      </Sheet>,
+    );
+    act(() => close.focus());
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: '1%' }));
   });
 });

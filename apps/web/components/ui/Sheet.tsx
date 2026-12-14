@@ -39,9 +39,31 @@ export const ABOVE_MODAL = '[data-above-modal]';
 
 const aboveModal = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(ABOVE_MODAL)];
 
-/** The elements Tab stops at inside a container, in order. */
+/** Whether an element is rendered: not under [hidden] or [inert], and not display:none. */
+function rendered(el: HTMLElement): boolean {
+  if (el.closest('[hidden], [inert]') !== null) return false;
+  return typeof el.checkVisibility === 'function'
+    ? el.checkVisibility({ visibilityProperty: true })
+    : true;
+}
+
+/**
+ * The elements Tab stops at inside a container, in order, as the browser takes them: rendered
+ * ones only, and one stop per radio group, its checked radio or else its first.
+ */
 function tabStops(root: Element): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  const all = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(rendered);
+  const radios = new Map<string, HTMLInputElement[]>();
+  for (const el of all) {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '') {
+      radios.set(el.name, [...(radios.get(el.name) ?? []), el]);
+    }
+  }
+  return all.filter((el) => {
+    if (!(el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '')) return true;
+    const group = radios.get(el.name) ?? [];
+    return el === (group.find((radio) => radio.checked) ?? group[0]);
+  });
 }
 
 /**
