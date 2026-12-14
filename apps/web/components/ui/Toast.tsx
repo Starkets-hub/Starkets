@@ -50,14 +50,23 @@ export interface ToastProviderProps {
  * `duration`, but not while the pointer or the focus is on it.
  */
 export function ToastProvider({ children, duration = 6000 }: ToastProviderProps) {
-  const [toast, setToast] = useState<(ToastInput & { id: number }) | null>(null);
+  const [toast, setToast] = useState<(ToastInput & { id: number; takeFocus: boolean }) | null>(
+    null,
+  );
   const [held, setHeld] = useState(false);
   const next = useRef(0);
+  const region = useRef<HTMLDivElement>(null);
+  // Where Dismiss sends focus back to; it outlives a toast that another replaces.
+  const returnFocus = useRef<HTMLElement | null>(null);
 
   const show = useCallback((input: ToastInput) => {
     next.current += 1;
+    // A toast replaced while it has focus hands focus to the new one, which keeps the place to
+    // return it to; otherwise the new one starts afresh.
+    const takeFocus = region.current?.contains(document.activeElement) ?? false;
+    if (!takeFocus) returnFocus.current = null;
     setHeld(false);
-    setToast({ ...input, id: next.current });
+    setToast({ ...input, id: next.current, takeFocus });
   }, []);
   const dismiss = useCallback(() => setToast(null), []);
   const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
@@ -79,6 +88,7 @@ export function ToastProvider({ children, duration = 6000 }: ToastProviderProps)
         // trade sheet is still open. It then keeps clear of the sheet's actions: at the top of
         // the window over a bottom sheet, and left of the side panel (440px wide, 12px from the
         // edge, plus a 24px gap).
+        ref={region}
         data-above-modal=""
         className={cx(
           'pointer-events-none fixed inset-x-4 bottom-4 z-60 flex justify-center md:inset-x-auto md:right-6 md:bottom-6',
@@ -86,7 +96,16 @@ export function ToastProvider({ children, duration = 6000 }: ToastProviderProps)
           'in-data-sheet-open:md:left-6 in-data-sheet-open:md:right-[calc(440px+12px+24px)]',
         )}
       >
-        {toast && <Toast key={toast.id} toast={toast} onDismiss={dismiss} onHold={setHeld} />}
+        {toast && (
+          <Toast
+            key={toast.id}
+            toast={toast}
+            onDismiss={dismiss}
+            onHold={setHeld}
+            takeFocus={toast.takeFocus}
+            returnFocus={returnFocus}
+          />
+        )}
       </div>
     </ToastContext.Provider>
   );
@@ -97,6 +116,10 @@ export interface ToastProps {
   onDismiss: () => void;
   /** Told when the pointer or the focus arrives on the toast or leaves it. */
   onHold?: ((held: boolean) => void) | undefined;
+  /** Moves focus to Dismiss as it appears, for a toast that replaces one that had focus. */
+  takeFocus?: boolean | undefined;
+  /** Where Dismiss returns focus, shared across toasts; each card keeps its own otherwise. */
+  returnFocus?: { current: HTMLElement | null } | undefined;
 }
 
 /** Whether the pointer rests on an element, for one that appears under it. */
@@ -113,23 +136,28 @@ function hovered(node: Element): boolean {
  * element that had it before focus came to the toast, if that element is still in the page;
  * otherwise the browser leaves it on the page body.
  */
-export function Toast({ toast, onDismiss, onHold }: ToastProps) {
+export function Toast({ toast, onDismiss, onHold, takeFocus = false, returnFocus }: ToastProps) {
   const card = useRef<HTMLDivElement>(null);
-  const before = useRef<HTMLElement | null>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const own = useRef<HTMLElement | null>(null);
+  const before = returnFocus ?? own;
 
   // Where focus was as the toast appeared, until focus arrives on the toast from somewhere else.
+  // A replacing toast finds focus on the body, and keeps the place it was handed.
   useEffect(() => {
     const node = card.current;
     if (node === null) return;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body) before.current = active;
+    if (active instanceof HTMLElement && active !== document.body && !node.contains(active)) {
+      before.current = active;
+    }
     const onFocusIn = (event: FocusEvent) => {
       const from = event.relatedTarget;
       if (from instanceof HTMLElement && !node.contains(from)) before.current = from;
     };
     node.addEventListener('focusin', onFocusIn);
     return () => node.removeEventListener('focusin', onFocusIn);
-  }, []);
+  }, [before]);
 
   const dismiss = () => {
     const target = before.current;
@@ -182,6 +210,11 @@ export function Toast({ toast, onDismiss, onHold }: ToastProps) {
     };
   }, [onHold]);
 
+  // After the hold listeners, so the focus it takes also holds it.
+  useEffect(() => {
+    if (takeFocus) close.current?.focus();
+  }, [takeFocus]);
+
   return (
     <div
       ref={card}
@@ -210,6 +243,7 @@ export function Toast({ toast, onDismiss, onHold }: ToastProps) {
         )}
       </div>
       <button
+        ref={close}
         type="button"
         aria-label="Dismiss"
         onClick={dismiss}

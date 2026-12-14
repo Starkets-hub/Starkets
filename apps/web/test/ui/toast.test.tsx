@@ -148,6 +148,34 @@ describe('Toast', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('a focused toast that is replaced hands focus to the new one, and Dismiss still returns it', () => {
+    render(<Page withBuy />);
+    const buy = screen.getByRole('button', { name: 'Buy' });
+    act(() => buy.focus());
+    act(() => show(FILLED));
+    act(() => screen.getByRole('link', { name: /View on explorer/ }).focus());
+    act(() => show({ message: 'Sold 25% of $MEME' }));
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(screen.getByText('Sold 25% of $MEME').closest('[data-toast]')).toBe(
+      dismiss.closest('[data-toast]'),
+    );
+    expect(document.activeElement).toBe(dismiss);
+    // Focus on it holds it.
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByText('Sold 25% of $MEME')).not.toBeNull();
+    fireEvent.click(dismiss);
+    expect(document.activeElement).toBe(buy);
+  });
+
+  it('a toast that is replaced while focus is elsewhere leaves focus alone', () => {
+    render(<Page withBuy />);
+    const buy = screen.getByRole('button', { name: 'Buy' });
+    act(() => show(FILLED));
+    act(() => buy.focus());
+    act(() => show({ message: 'Sold 25% of $MEME' }));
+    expect(document.activeElement).toBe(buy);
+  });
+
   it('useToast outside a provider says what is missing', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Grab />)).toThrow('useToast needs a ToastProvider above it.');
