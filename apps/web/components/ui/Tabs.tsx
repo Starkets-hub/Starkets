@@ -42,6 +42,11 @@ export function Tabs<T extends string>({
     items.findIndex((item) => item.value === current),
   );
   const active = items[index];
+  // The tab that has focus, while focus is in the list. Arrows move from it and the one tab stop
+  // follows it, so a controlled Tabs whose owner does not change the value (manual activation)
+  // never falls out of step with the focus.
+  const [focused, setFocused] = useState<number | null>(null);
+  const from = focused ?? index;
 
   const select = (next: number) => {
     const item = items[next];
@@ -55,13 +60,13 @@ export function Tabs<T extends string>({
     const last = items.length - 1;
     const next =
       event.key === 'ArrowRight'
-        ? index === last
+        ? from === last
           ? 0
-          : index + 1
+          : from + 1
         : event.key === 'ArrowLeft'
-          ? index === 0
+          ? from === 0
             ? last
-            : index - 1
+            : from - 1
           : event.key === 'Home'
             ? 0
             : event.key === 'End'
@@ -89,9 +94,15 @@ export function Tabs<T extends string>({
               aria-selected={selected}
               // Only the active panel exists, so only its tab points at it.
               aria-controls={selected ? `${id}-panel` : undefined}
-              tabIndex={selected ? 0 : -1}
+              tabIndex={i === from ? 0 : -1}
               onClick={() => select(i)}
               onKeyDown={onKeyDown}
+              onFocus={() => setFocused(i)}
+              onBlur={(event) => {
+                if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) {
+                  setFocused(null);
+                }
+              }}
               className={cx(
                 'relative h-10 px-3 text-14 font-medium',
                 selected ? 'text-fg-1' : 'text-fg-2 hover:text-fg-1',

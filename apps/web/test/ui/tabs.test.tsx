@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Tabs } from '../../components/ui/Tabs.tsx';
 
@@ -57,5 +57,26 @@ describe('Tabs', () => {
     expect(screen.getByRole('tabpanel').textContent).toBe('Holders table');
     rerender(<Tabs label="A" items={ITEMS} value="earnings" />);
     expect(screen.getByRole('tabpanel').textContent).toBe('Earnings table');
+  });
+
+  it('controlled with no onChange, arrows move focus from the focused tab and stay in sync', () => {
+    render(<Tabs label="A" items={ITEMS} value="holders" />);
+    const tabs = screen.getAllByRole('tab') as HTMLElement[];
+    const [trades, holders, earnings] = tabs as [HTMLElement, HTMLElement, HTMLElement];
+    act(() => holders.focus());
+    fireEvent.keyDown(holders, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(earnings);
+    // The one tab stop follows focus, so Tab out and back returns here.
+    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, -1, 0]);
+    fireEvent.keyDown(earnings, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(trades);
+    fireEvent.keyDown(trades, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(earnings);
+    // The selection is the owner's: it has not moved.
+    expect(holders.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel').textContent).toBe('Holders table');
+    // Once focus leaves the list, its tab stop is the selected tab again.
+    act(() => earnings.blur());
+    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, 0, -1]);
   });
 });
