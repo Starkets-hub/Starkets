@@ -80,6 +80,21 @@ describe('Tooltip', () => {
     document.removeEventListener('keydown', behind);
   });
 
+  it('stays inside the viewport: it shifts away from an edge and flips below when there is no room above', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    // Wider than the space to the left of its centre, and above the top of the window.
+    rect.mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') !== 'tooltip') return DOMRect.fromRect();
+      return DOMRect.fromRect({ x: -40, y: -20, width: 240, height: 48 });
+    });
+    render(<Tip />);
+    act(() => screen.getByRole('button', { name: 'Tax' }).focus());
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip.style.marginLeft).toBe('48px');
+    expect(tooltip.className).toContain('top-full');
+    rect.mockRestore();
+  });
+
   it('a tap toggles it on touch screens', () => {
     render(<Tip />);
     const trigger = screen.getByRole('button', { name: 'Tax' });

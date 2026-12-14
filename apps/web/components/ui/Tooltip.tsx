@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -22,6 +23,13 @@ export interface TooltipProps {
 /** Time to cross from the trigger to the tooltip before it closes, in ms. */
 const LEAVE_MS = 120;
 
+/** The closest a tooltip comes to the edge of the window, in px. */
+const EDGE = 8;
+
+/** Where an open tooltip sits: shifted sideways off an edge, and flipped when it lacks room. */
+type Placement = { shift: number; flip: boolean };
+const CENTRED: Placement = { shift: 0, flip: false };
+
 /**
  * A short explanation for a control, such as a technical term (spec 5.9.5). It opens on hover
  * and on keyboard focus, a tap toggles it on touch screens, it stays while the pointer is on it,
@@ -31,6 +39,28 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
   const id = useId();
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
+  const [placement, setPlacement] = useState<Placement>(CENTRED);
+
+  // Measured before paint, from the centred position (each close resets it), so it never shows
+  // cut off by the edge of the window.
+  useLayoutEffect(() => {
+    const node = tip.current;
+    if (!open || node === null) {
+      setPlacement(CENTRED);
+      return;
+    }
+    const box = node.getBoundingClientRect();
+    const shift =
+      box.left < EDGE
+        ? EDGE - box.left
+        : box.right > window.innerWidth - EDGE
+          ? window.innerWidth - EDGE - box.right
+          : 0;
+    const flip = side === 'top' ? box.top < EDGE : box.bottom > window.innerHeight - EDGE;
+    setPlacement({ shift, flip });
+  }, [open, side]);
+  const above = (side === 'top') !== placement.flip;
 
   // Native listeners on the wrapper cover the trigger and the tooltip itself, so the pointer
   // can cross from one to the other.
@@ -96,15 +126,18 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
     <span ref={wrapper} className={cx('relative inline-flex', className)}>
       {cloneElement(children, { 'aria-describedby': id })}
       <span
+        ref={tip}
         role="tooltip"
         id={id}
         aria-hidden={!open}
         className={cx(
           'absolute left-1/2 z-50 w-max max-w-72 -translate-x-1/2 whitespace-normal rounded-input border border-line bg-surface-3 px-3 py-2 text-left text-12 font-normal text-fg-1',
           'transition-opacity duration-hover ease-standard',
-          side === 'top' ? 'bottom-full mb-2' : 'top-full mt-2',
+          above ? 'bottom-full mb-2' : 'top-full mt-2',
           open ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
+        // Layout only: the sideways shift that keeps it inside the window.
+        style={placement.shift === 0 ? undefined : { marginLeft: `${placement.shift}px` }}
       >
         {content}
       </span>
