@@ -2,7 +2,6 @@
 
 import { X } from '@phosphor-icons/react/dist/ssr/X';
 import {
-  type KeyboardEvent,
   type ReactNode,
   useEffect,
   useEffectEvent,
@@ -31,6 +30,49 @@ const EXIT_MS = 240;
 
 const FOCUSABLE =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Layers that stay usable above an open sheet, such as the toast: they paint above it, focus may
+ * go to them, and Tab runs through them after the sheet's own controls.
+ */
+export const ABOVE_MODAL = '[data-above-modal]';
+
+const aboveModal = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(ABOVE_MODAL)];
+
+/** The elements Tab stops at inside a container, in order. */
+function tabStops(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)];
+}
+
+/**
+ * Moves focus one Tab stop on, through the sheet and then the layers above it, wrapping at both
+ * ends. Each move is made here rather than left to the browser: the sheet is the last thing in
+ * the page, so a native Tab past its end would leave for the browser's own controls.
+ */
+function cycleTab(event: globalThis.KeyboardEvent, panel: HTMLElement): void {
+  const own = tabStops(panel);
+  const stops = [...own, ...aboveModal().flatMap(tabStops)];
+  event.preventDefault();
+  const count = stops.length;
+  if (count === 0) {
+    panel.focus();
+    return;
+  }
+  const back = event.shiftKey;
+  const active = document.activeElement;
+  const at = stops.indexOf(active as HTMLElement);
+  let next: HTMLElement | undefined;
+  if (at >= 0) next = stops[(at + (back ? -1 : 1) + count) % count];
+  else if (active instanceof Node && active !== panel && panel.contains(active)) {
+    // Focus on something that is not a stop of its own: go to the stop on the side of it.
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    next = back
+      ? (own.findLast((stop) => follows(stop, active)) ?? stops[count - 1])
+      : (own.find((stop) => follows(active, stop)) ?? stops[own.length % count]);
+  } else next = back ? stops[count - 1] : stops[0];
+  next?.focus();
+}
 
 /**
  * The sheet on screen. Sheets never stack: opening one closes the one before, which hands over
@@ -96,12 +138,17 @@ export function Sheet({ open, onClose, title, description, children, className }
 
     const onFocusIn = (event: FocusEvent) => {
       const node = panel.current;
-      if (node && event.target instanceof Node && !node.contains(event.target)) node.focus();
+      const target = event.target;
+      if (node === null || !(target instanceof Node) || node.contains(target)) return;
+      if (aboveModal().some((layer) => layer.contains(target))) return;
+      node.focus();
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         requestClose();
+      } else if (event.key === 'Tab' && panel.current !== null) {
+        cycleTab(event, panel.current);
       }
     };
     const unlock = lockScroll();
@@ -134,25 +181,6 @@ export function Sheet({ open, onClose, title, description, children, className }
     };
   }, [open, client, id]);
 
-  const trapTab = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab' || panel.current === null) return;
-    const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    const first = items[0];
-    const last = items.at(-1);
-    if (first === undefined || last === undefined) {
-      event.preventDefault();
-      return;
-    }
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === panel.current)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
   if (!present || !client) return null;
   const state = open ? 'open' : 'closed';
 
@@ -176,7 +204,6 @@ export function Sheet({ open, onClose, title, description, children, className }
         aria-describedby={description ? `${id}-description` : undefined}
         tabIndex={-1}
         data-state={state}
-        onKeyDown={trapTab}
         className={cx(
           'fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-panel border-t border-line bg-surface-2 shadow-[inset_0_1px_0_var(--color-line-hover)] outline-none',
           'md:inset-y-3 md:right-3 md:left-auto md:max-h-none md:w-[440px] md:rounded-panel md:border',

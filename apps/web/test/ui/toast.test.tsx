@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Sheet } from '../../components/ui/Sheet.tsx';
 import { type ToastInput, ToastProvider, useToast } from '../../components/ui/Toast.tsx';
+import { mockReducedMotion } from './motion.ts';
 
 let show: (toast: ToastInput) => void = () => {};
 
@@ -86,5 +88,49 @@ describe('Toast', () => {
   it('useToast outside a provider says what is missing', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Grab />)).toThrow('useToast needs a ToastProvider above it.');
+  });
+});
+
+/** The z-index of a fixed layer, from its z-<n> class. */
+const layer = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1]);
+
+describe('Toast over an open sheet', () => {
+  it('stacks above the sheet, and its explorer link takes focus and joins the Tab cycle', () => {
+    const restore = mockReducedMotion(true);
+    render(
+      <ToastProvider>
+        <Grab />
+        <Sheet open title="Confirm launch" onClose={() => {}}>
+          <button type="button">Launch token</button>
+        </Sheet>
+      </ToastProvider>,
+    );
+    act(() => show(FILLED));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm launch' });
+    const region = screen.getByRole('status');
+    expect(layer(region)).toBeGreaterThan(layer(dialog));
+    expect(layer(region)).toBeGreaterThan(
+      layer(document.querySelector('[data-sheet-backdrop]') as Element),
+    );
+
+    // Focus can sit on the link: the sheet does not pull it back.
+    const link = screen.getByRole('link', { name: /View on explorer/ });
+    act(() => link.focus());
+    expect(document.activeElement).toBe(link);
+
+    // Tab runs from the sheet's last control into the toast, and from the toast's last control
+    // back to the sheet's first.
+    const close = screen.getByRole('button', { name: 'Close' });
+    const launch = screen.getByRole('button', { name: 'Launch token' });
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    act(() => launch.focus());
+    fireEvent.keyDown(launch, { key: 'Tab' });
+    expect(document.activeElement).toBe(link);
+    act(() => dismiss.focus());
+    fireEvent.keyDown(dismiss, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(dismiss);
+    restore();
   });
 });

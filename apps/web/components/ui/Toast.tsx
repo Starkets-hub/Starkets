@@ -75,7 +75,10 @@ export function ToastProvider({ children, duration = 6000 }: ToastProviderProps)
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex justify-center md:inset-x-auto md:right-6 md:bottom-6"
+        // Above an open sheet, and reachable from it: a filled trade's toast appears while the
+        // trade sheet is still open.
+        data-above-modal=""
+        className="pointer-events-none fixed inset-x-4 bottom-4 z-60 flex justify-center md:inset-x-auto md:right-6 md:bottom-6"
       >
         {toast && <Toast key={toast.id} toast={toast} onDismiss={dismiss} onHold={setHeld} />}
       </div>
