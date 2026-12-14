@@ -93,14 +93,49 @@ export interface ToastProps {
   onHold?: ((held: boolean) => void) | undefined;
 }
 
-/** One toast card. It rises in by transform and opacity. */
+/** Whether the pointer rests on an element, for one that appears under it. */
+function hovered(node: Element): boolean {
+  try {
+    return node.matches(':hover');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One toast card. It rises in by transform and opacity. After Dismiss, focus goes back to the
+ * element that had it before focus came to the toast, if that element is still in the page;
+ * otherwise the browser leaves it on the page body.
+ */
 export function Toast({ toast, onDismiss, onHold }: ToastProps) {
   const card = useRef<HTMLDivElement>(null);
+  const before = useRef<HTMLElement | null>(null);
+
+  // Where focus was as the toast appeared, until focus arrives on the toast from somewhere else.
+  useEffect(() => {
+    const node = card.current;
+    if (node === null) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) before.current = active;
+    const onFocusIn = (event: FocusEvent) => {
+      const from = event.relatedTarget;
+      if (from instanceof HTMLElement && !node.contains(from)) before.current = from;
+    };
+    node.addEventListener('focusin', onFocusIn);
+    return () => node.removeEventListener('focusin', onFocusIn);
+  }, []);
+
+  const dismiss = () => {
+    const target = before.current;
+    if (card.current?.contains(document.activeElement) && target?.isConnected) target.focus();
+    onDismiss();
+  };
 
   useEffect(() => {
     const node = card.current;
     if (node === null || onHold === undefined) return;
-    let pointer = false;
+    // A toast that replaces one under a resting pointer gets no pointerenter: start held.
+    let pointer = hovered(node);
     let focus = false;
     const update = () => onHold(pointer || focus);
     const listeners: [string, (event: Event) => void][] = [
@@ -135,6 +170,7 @@ export function Toast({ toast, onDismiss, onHold }: ToastProps) {
       ],
     ];
     for (const [type, listener] of listeners) node.addEventListener(type, listener);
+    if (pointer) update();
     return () => {
       for (const [type, listener] of listeners) node.removeEventListener(type, listener);
     };
@@ -170,7 +206,7 @@ export function Toast({ toast, onDismiss, onHold }: ToastProps) {
       <button
         type="button"
         aria-label="Dismiss"
-        onClick={onDismiss}
+        onClick={dismiss}
         className="-m-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-fg-2 transition-transform duration-hover ease-standard hover:bg-surface-2 hover:text-fg-1 active:scale-98"
       >
         <X size={16} weight="light" aria-hidden="true" />

@@ -11,6 +11,15 @@ function Grab() {
   return null;
 }
 
+function Page({ withBuy }: { withBuy: boolean }) {
+  return (
+    <ToastProvider>
+      <Grab />
+      {withBuy && <button type="button">Buy</button>}
+    </ToastProvider>
+  );
+}
+
 const FILLED: ToastInput = {
   message: 'Bought 1.24M $MEME for $50.00',
   link: { href: 'https://sepolia.voyager.online/tx/0xabc' },
@@ -83,6 +92,60 @@ describe('Toast', () => {
     act(() => show({ message: 'Fees claimed' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText('Fees claimed')).toBeNull();
+  });
+
+  it('a toast that replaces one under a resting pointer is held from the start', () => {
+    render(
+      <ToastProvider duration={6000}>
+        <Grab />
+      </ToastProvider>,
+    );
+    act(() => show(FILLED));
+    fireEvent.pointerEnter(screen.getByText(/Bought/).closest('[data-toast]') as Element);
+    // The new card appears under the pointer, so no pointerenter reaches it.
+    const matches = Element.prototype.matches;
+    const hover = vi.spyOn(Element.prototype, 'matches');
+    hover.mockImplementation(function (this: Element, selector: string) {
+      return selector === ':hover' ? this.hasAttribute('data-toast') : matches.call(this, selector);
+    });
+    act(() => show({ message: 'Sold 25% of $MEME' }));
+    hover.mockRestore();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByText('Sold 25% of $MEME')).not.toBeNull();
+    fireEvent.pointerLeave(
+      screen.getByText('Sold 25% of $MEME').closest('[data-toast]') as Element,
+    );
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.queryByText('Sold 25% of $MEME')).toBeNull();
+  });
+
+  it('after Dismiss, focus goes back to where it was before the toast', () => {
+    render(
+      <ToastProvider>
+        <Grab />
+        <button type="button">Buy</button>
+      </ToastProvider>,
+    );
+    const buy = screen.getByRole('button', { name: 'Buy' });
+    act(() => buy.focus());
+    act(() => show(FILLED));
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    act(() => dismiss.focus());
+    fireEvent.click(dismiss);
+    expect(screen.queryByText(/Bought/)).toBeNull();
+    expect(document.activeElement).toBe(buy);
+  });
+
+  it('after Dismiss, focus falls to the page when that element is gone', () => {
+    const { rerender } = render(<Page withBuy />);
+    act(() => screen.getByRole('button', { name: 'Buy' }).focus());
+    act(() => show(FILLED));
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    act(() => dismiss.focus());
+    rerender(<Page withBuy={false} />);
+    fireEvent.click(dismiss);
+    expect(screen.queryByText(/Bought/)).toBeNull();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('useToast outside a provider says what is missing', () => {
