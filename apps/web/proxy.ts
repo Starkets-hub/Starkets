@@ -20,13 +20,9 @@ export function proxy(request: NextRequest): NextResponse {
 
 export const config = {
   matcher: [
-    {
-      // Pages only: static files, optimized images and prefetches carry no scripts to stamp.
-      source: '/((?!_next/static|_next/image|favicon.ico).*)',
-      missing: [
-        { type: 'header', key: 'next-router-prefetch' },
-        { type: 'header', key: 'purpose', value: 'prefetch' },
-      ],
-    },
+    // Every page, prefetched or not, so no HTML document ever goes out without the policy. Only
+    // static assets are skipped: build output, optimized images and files whose extension is not
+    // .html, such as the favicon.
+    '/((?!_next/static/|_next/image|(?:.*/)?[^/]*\\.(?!html?$)[^/.]+$).*)',
   ],
 };
