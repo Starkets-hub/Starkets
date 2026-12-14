@@ -1,13 +1,15 @@
 'use client';
 
 import { type ReactNode, useId } from 'react';
-import { chipClass } from './Chip.tsx';
+import { chipClass, isFigures } from './Chip.tsx';
 import { cx } from './cx.ts';
 
 export interface ChipOption<T extends string> {
   value: T;
   label: ReactNode;
   disabled?: boolean | undefined;
+  /** Geist Mono; on by default for a label of figures alone. */
+  mono?: boolean | undefined;
 }
 
 export interface ChipGroupProps<T extends string> {
@@ -41,7 +43,7 @@ export function ChipGroup<T extends string>({
             <label
               key={option.value}
               className={cx(
-                chipClass(checked, option.disabled),
+                chipClass(checked, option.disabled, option.mono ?? isFigures(option.label)),
                 // The radio itself is hidden, so its focus ring is drawn on the chip.
                 'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
                 !option.disabled && 'cursor-pointer',

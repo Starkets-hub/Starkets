@@ -73,3 +73,32 @@ describe('ChipGroup', () => {
     expect(one.className).not.toContain('border-accent');
   });
 });
+
+describe('chip labels', () => {
+  it('sets numbers and amounts in Geist Mono and words in the interface face', () => {
+    render(
+      <>
+        <Chip>$25</Chip>
+        <Chip>Stocks</Chip>
+        <Chip mono>Max</Chip>
+        <ChipGroup
+          label="Tax"
+          value="100"
+          onChange={() => {}}
+          options={[
+            { value: '100', label: '1%' },
+            { value: 'custom', label: 'Custom' },
+          ]}
+        />
+      </>,
+    );
+    const face = (el: HTMLElement) => el.className.split(' ').includes('font-mono');
+    expect(face(screen.getByRole('button', { name: '$25' }))).toBe(true);
+    expect(face(screen.getByRole('button', { name: 'Stocks' }))).toBe(false);
+    expect(face(screen.getByRole('button', { name: 'Max' }))).toBe(true);
+    const chip = (name: string) =>
+      screen.getByRole('radio', { name }).closest('label') as HTMLElement;
+    expect(face(chip('1%'))).toBe(true);
+    expect(face(chip('Custom'))).toBe(false);
+  });
+});
