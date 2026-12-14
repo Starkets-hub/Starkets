@@ -16,6 +16,22 @@ function Tip() {
   );
 }
 
+/**
+ * Boxes for a tooltip test: the trigger's wrapper at the given place, and a 240 by 48 tooltip.
+ * The window is happy-dom's 1024 by 768.
+ */
+function mockRects(anchor: () => { x: number; y: number; width: number; height: number }) {
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  rect.mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute('role') === 'tooltip')
+      return DOMRect.fromRect({ width: 240, height: 48 });
+    if (this.lastElementChild?.getAttribute('role') === 'tooltip')
+      return DOMRect.fromRect(anchor());
+    return DOMRect.fromRect();
+  });
+  return rect;
+}
+
 describe('StockBadge', () => {
   it('StockBadge tooltip contains the exact provenance line', () => {
     render(<StockBadge ticker="NVDAon" />);
@@ -81,18 +97,73 @@ describe('Tooltip', () => {
   });
 
   it('stays inside the viewport: it shifts away from an edge and flips below when there is no room above', () => {
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
-    // Wider than the space to the left of its centre, and above the top of the window.
-    rect.mockImplementation(function (this: HTMLElement) {
-      if (this.getAttribute('role') !== 'tooltip') return DOMRect.fromRect();
-      return DOMRect.fromRect({ x: -40, y: -20, width: 240, height: 48 });
-    });
+    const anchor = { x: 20, y: 10, width: 40, height: 24 };
+    const rect = mockRects(() => anchor);
     render(<Tip />);
     act(() => screen.getByRole('button', { name: 'Tax' }).focus());
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip.style.marginLeft).toBe('48px');
+    // Centred on a trigger at 20..60 it would start at -80: it moves right to the 8px margin.
+    expect(tooltip.style.marginLeft).toBe('88px');
+    // Above, it would start at 10 - 8 - 48 = -46: it goes below instead.
     expect(tooltip.className).toContain('top-full');
     rect.mockRestore();
+  });
+
+  it('measures again on scroll and resize while open, and stops listening once closed', () => {
+    let anchor = { x: 400, y: 300, width: 40, height: 24 };
+    const rect = mockRects(() => anchor);
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    render(<Tip />);
+    const trigger = screen.getByRole('button', { name: 'Tax' });
+    act(() => trigger.focus());
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip.style.marginLeft).toBe('');
+    for (const type of ['scroll', 'resize']) {
+      expect(add, type).toHaveBeenCalledWith(type, expect.any(Function), {
+        capture: true,
+        passive: true,
+      });
+    }
+
+    // The page scrolls the trigger towards the right edge: centred, it would end at 1140.
+    anchor = { x: 1000, y: 300, width: 40, height: 24 };
+    act(() => {
+      window.dispatchEvent(new Event('scroll'));
+    });
+    expect(tooltip.style.marginLeft).toBe(`${1016 - 1140}px`);
+    // The window narrows to the trigger's other side, then the trigger scrolls up to the top.
+    anchor = { x: 20, y: 10, width: 40, height: 24 };
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(tooltip.style.marginLeft).toBe('88px');
+    expect(tooltip.className).toContain('top-full');
+
+    act(() => trigger.blur());
+    for (const type of ['scroll', 'resize']) {
+      const handler = add.mock.calls.find(([name]) => name === type)?.[1];
+      expect(remove, type).toHaveBeenCalledWith(type, handler, { capture: true });
+    }
+    add.mockRestore();
+    remove.mockRestore();
+    rect.mockRestore();
+  });
+
+  it('adds itself to a description the trigger already has', () => {
+    render(
+      <>
+        <p id="tax-limit">At most 5% each way.</p>
+        <Tooltip content="Charged on buys and sells.">
+          <button type="button" aria-describedby="tax-limit">
+            Tax
+          </button>
+        </Tooltip>
+      </>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Tax' });
+    const tooltip = screen.getByRole('tooltip', { hidden: true });
+    expect(trigger.getAttribute('aria-describedby')).toBe(`tax-limit ${tooltip.id}`);
   });
 
   it('a tap toggles it on touch screens', () => {

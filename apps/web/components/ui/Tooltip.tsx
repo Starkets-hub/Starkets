@@ -26,6 +26,9 @@ const LEAVE_MS = 120;
 /** The closest a tooltip comes to the edge of the window, in px. */
 const EDGE = 8;
 
+/** The space between the trigger and the tooltip, in px: mb-2 and mt-2. */
+const GAP = 8;
+
 /** Where an open tooltip sits: shifted sideways off an edge, and flipped when it lacks room. */
 type Placement = { shift: number; flip: boolean };
 const CENTRED: Placement = { shift: 0, flip: false };
@@ -42,23 +45,40 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
   const tip = useRef<HTMLSpanElement>(null);
   const [placement, setPlacement] = useState<Placement>(CENTRED);
 
-  // Measured before paint, from the centred position (each close resets it), so it never shows
-  // cut off by the edge of the window.
+  // Measured before paint, and again on any scroll or resize while open, so it never shows cut
+  // off by the edge of the window. Each measure starts from the trigger's box, not from where the
+  // tooltip last sat.
   useLayoutEffect(() => {
+    const anchor = wrapper.current;
     const node = tip.current;
-    if (!open || node === null) {
+    if (!open || anchor === null || node === null) {
       setPlacement(CENTRED);
       return;
     }
-    const box = node.getBoundingClientRect();
-    const shift =
-      box.left < EDGE
-        ? EDGE - box.left
-        : box.right > window.innerWidth - EDGE
-          ? window.innerWidth - EDGE - box.right
-          : 0;
-    const flip = side === 'top' ? box.top < EDGE : box.bottom > window.innerHeight - EDGE;
-    setPlacement({ shift, flip });
+    const measure = () => {
+      const at = anchor.getBoundingClientRect();
+      const { width, height } = node.getBoundingClientRect();
+      const left = at.left + at.width / 2 - width / 2;
+      const right = left + width;
+      const shift =
+        left < EDGE
+          ? EDGE - left
+          : right > window.innerWidth - EDGE
+            ? window.innerWidth - EDGE - right
+            : 0;
+      const roomAbove = at.top - GAP - height >= EDGE;
+      const roomBelow = at.bottom + GAP + height <= window.innerHeight - EDGE;
+      const flip = side === 'top' ? !roomAbove && roomBelow : !roomBelow && roomAbove;
+      setPlacement((was) => (was.shift === shift && was.flip === flip ? was : { shift, flip }));
+    };
+    measure();
+    // Capture catches a scroll in any container, not only the page.
+    window.addEventListener('scroll', measure, { capture: true, passive: true });
+    window.addEventListener('resize', measure, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('scroll', measure, { capture: true });
+      window.removeEventListener('resize', measure, { capture: true });
+    };
   }, [open, side]);
   const above = (side === 'top') !== placement.flip;
 
@@ -124,7 +144,10 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
 
   return (
     <span ref={wrapper} className={cx('relative inline-flex', className)}>
-      {cloneElement(children, { 'aria-describedby': id })}
+      {cloneElement(children, {
+        // Added to a description the trigger already has, not put in its place.
+        'aria-describedby': [children.props['aria-describedby'], id].filter(Boolean).join(' '),
+      })}
       <span
         ref={tip}
         role="tooltip"
