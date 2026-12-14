@@ -70,7 +70,7 @@ export function AmountInput({
             placeholder={placeholder}
             value={value}
             onChange={(event) => onValueChange(event.target.value)}
-            className="h-full min-w-0 flex-1 bg-transparent font-mono text-20 text-fg-1 outline-none placeholder:text-fg-3 disabled:cursor-not-allowed disabled:text-fg-3"
+            className="h-full w-0 min-w-0 flex-1 bg-transparent font-mono text-20 text-fg-1 outline-none placeholder:text-fg-3 disabled:cursor-not-allowed disabled:text-fg-3"
           />
           {suffix && <span className="shrink-0 font-mono text-14 text-fg-2">{suffix}</span>}
         </div>

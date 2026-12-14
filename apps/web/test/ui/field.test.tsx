@@ -63,6 +63,8 @@ describe('AmountInput', () => {
     expect(input.inputMode).toBe('decimal');
     expect(input.getAttribute('autocomplete')).toBe('off');
     expect(input.className).toContain('font-mono');
+    // It grows from zero, so its default 20-character width never widens a narrow column.
+    expect(input.className.split(' ')).toEqual(expect.arrayContaining(['w-0', 'flex-1']));
     // No float step: the text goes to the caller untouched, to be parsed into a bigint there.
     for (const text of ['0.0000000000000000001', '1,000.50', ' 25 ', '.5']) {
       fireEvent.change(input, { target: { value: text } });
