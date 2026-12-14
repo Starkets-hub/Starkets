@@ -56,3 +56,10 @@ describe('nameMatchesListedStock', () => {
     expect(nameMatchesListedStock('NVIDIA Moon', 'NVDAON', [])).toBe(false);
   });
 });
+
+describe('shared impersonation check', () => {
+  it('impersonation check flags "Nvidia Coin" against a listed NVDA stock', () => {
+    const nvda = [{ ticker: 'NVDA', fullName: 'NVIDIA (Ondo Tokenized)' }];
+    expect(nameMatchesListedStock('Nvidia Coin', 'NVC', nvda)).toBe(true);
+  });
+});

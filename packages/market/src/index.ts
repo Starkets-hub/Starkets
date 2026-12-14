@@ -1,6 +1,7 @@
 export * from './calendar.ts';
 export * from './deviation.ts';
 export * from './entry-depth.ts';
+export * from './impersonation.ts';
 export * from './ip-policy.ts';
 export * from './links.ts';
 export * from './metadata-sanitize.ts';
