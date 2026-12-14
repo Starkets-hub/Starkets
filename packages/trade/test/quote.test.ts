@@ -1,4 +1,4 @@
-import { normalizeAddress, selectorOf } from '@starkets/chain';
+import { MAX_SQRT_RATIO, MIN_SQRT_RATIO, normalizeAddress, selectorOf } from '@starkets/chain';
 import { describe, expect, it } from 'vitest';
 import {
   type Call,
@@ -47,6 +47,35 @@ function fixtureRpc(f: Fixture): QuoteRpc & { calls: Call[] } {
   };
 }
 
+/**
+ * A -> B -> C over pools A/B and C/B, where 0x1 = A < 0x2 = C < 0x3 = B: A is token0 of the
+ * first pool and B is token1 of both, so the hops move the price in opposite directions.
+ */
+function twoHopRoute(): Route {
+  const [A, C, B] = ['0x1', '0x2', '0x3'].map((a) => normalizeAddress(a)) as [
+    string,
+    string,
+    string,
+  ];
+  const pool = (token0: string, token1: string) => ({
+    token0,
+    token1,
+    fee: 0n,
+    tickSpacing: 1n,
+    extension: normalizeAddress('0x0'),
+  });
+  return [
+    { pool: pool(A, B), tokenIn: A, tokenOut: B },
+    { pool: pool(C, B), tokenIn: B, tokenOut: C },
+  ];
+}
+
+/** A route node as calldata for a fee-0, spacing-1 pool: tokens, fee, spacing, extension, limit, skip. */
+function nodeFelts([token0, token1]: [string, string], limit: bigint): string[] {
+  const mask = (1n << 128n) - 1n;
+  return [token0, token1, '0x0', '0x1', '0x0', felt(limit & mask), felt(limit >> 128n), '0x0'];
+}
+
 describe('fixtures', () => {
   it('were captured on Sepolia against the SMOKE launch pool through the Ekubo Router', () => {
     for (const f of [exactIn, exactOut, partial]) {
@@ -83,6 +112,40 @@ describe('quoteExactIn', () => {
     );
     expect(err).toBeInstanceOf(QuoteError);
     expect((err as QuoteError).code).toBe('insufficient_liquidity');
+  });
+
+  it('chains a two-hop exact input, each hop taking the previous output', async () => {
+    let seen: Call | undefined;
+    const rpc: QuoteRpc = {
+      call: async (call) => {
+        seen = call;
+        // A/B (A in 100, B out 80), then C/B (B in 80, C out 60).
+        return ['0x2', '0x64', '0x0', '0x50', '0x1', '0x3c', '0x1', '0x50', '0x0'];
+      },
+    };
+    const q = await quoteExactIn(rpc, ROUTER, twoHopRoute(), 100n);
+    expect(q.amountOut).toBe(60n);
+    expect(seen?.calldata).toEqual([
+      '0x2',
+      // A/B, specifying its token0 A as an exact input: the price falls.
+      ...nodeFelts(['0x1', '0x3'], MIN_SQRT_RATIO),
+      // C/B, specifying its token1 B as an exact input: the price rises.
+      ...nodeFelts(['0x2', '0x3'], MAX_SQRT_RATIO),
+      '0x1',
+      '0x64',
+      '0x0',
+    ]);
+  });
+
+  it('throws insufficient_liquidity when the second hop takes only part of its input', async () => {
+    // C/B takes 79 of the 80 B that A/B paid out.
+    const rpc: QuoteRpc = {
+      call: async () => ['0x2', '0x64', '0x0', '0x50', '0x1', '0x3c', '0x1', '0x4f', '0x0'],
+    };
+    const err = await quoteExactIn(rpc, ROUTER, twoHopRoute(), 100n).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuoteError);
+    expect((err as QuoteError).code).toBe('insufficient_liquidity');
+    expect((err as QuoteError).message).toMatch(/^hop 1 /);
   });
 
   it('rejects malformed Router responses', async () => {
@@ -138,33 +201,27 @@ describe('quoteExactOut', () => {
   });
 
   it('walks a multi-hop route from the output side', async () => {
-    const A = normalizeAddress('0x1');
-    const B = normalizeAddress('0x2');
-    const C = normalizeAddress('0x3');
-    const pool = (t0: string, t1: string) => ({
-      token0: t0,
-      token1: t1,
-      fee: 0n,
-      tickSpacing: 1n,
-      extension: normalizeAddress('0x0'),
-    });
-    const route: Route = [
-      { pool: pool(A, B), tokenIn: A, tokenOut: B },
-      { pool: pool(B, C), tokenIn: B, tokenOut: C },
-    ];
+    const route = twoHopRoute();
     let seen: Call | undefined;
     const rpc: QuoteRpc = {
       call: async (call) => {
         seen = call;
-        // B/C first (C out 50, B in 70), then A/B (B out 70, A in 90).
-        return ['0x2', '0x46', '0x0', '0x32', '0x1', '0x5a', '0x0', '0x46', '0x1'];
+        // C/B first (C out 50, B in 70), then A/B (B out 70, A in 90).
+        return ['0x2', '0x32', '0x1', '0x46', '0x0', '0x5a', '0x0', '0x46', '0x1'];
       },
     };
     const q = await quoteExactOut(rpc, ROUTER, route, 50n);
     expect(q.amountIn).toBe(90n);
-    // Route length, then the B/C pool key first.
-    expect(seen?.calldata.slice(0, 3)).toEqual(['0x2', '0x2', '0x3']);
-    expect(seen?.calldata.slice(-3)).toEqual(['0x3', '0x32', '0x1']);
+    expect(seen?.calldata).toEqual([
+      '0x2',
+      // C/B, specifying its token0 C as an exact output: the price rises.
+      ...nodeFelts(['0x2', '0x3'], MAX_SQRT_RATIO),
+      // A/B, specifying its token1 B as an exact output: the price falls.
+      ...nodeFelts(['0x1', '0x3'], MIN_SQRT_RATIO),
+      '0x2',
+      '0x32',
+      '0x1',
+    ]);
   });
 
   it('throws insufficient_liquidity when the pool cannot pay the full output', async () => {
