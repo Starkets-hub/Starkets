@@ -21,7 +21,7 @@ export interface TabsProps<T extends string> {
 }
 
 /**
- * Tabs such as Trades · Holders · Earnings & burns. Arrow keys move and select, Home and End
+ * Tabs such as Trades, Holders, and Earnings & burns. Arrow keys move and select, Home and End
  * jump to the ends; only the active panel renders. The accent underline of the active tab grows
  * with a transform.
  */

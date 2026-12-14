@@ -14,7 +14,7 @@ export interface AmountInputProps {
   prefix?: string | undefined;
   /** A unit after the number, such as a ticker. */
   suffix?: ReactNode;
-  /** The secondary line, such as the quote-asset amount: "≈ 0.000143 NVDAon". */
+  /** The secondary line, such as the quote-asset amount of a USD amount. */
   hint?: ReactNode;
   error?: ReactNode;
   placeholder?: string | undefined;
