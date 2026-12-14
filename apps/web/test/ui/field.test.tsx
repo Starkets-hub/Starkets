@@ -48,7 +48,7 @@ describe('Field', () => {
   });
 
   it('control styling shows an accent border on focus and an amber one when invalid', () => {
-    expect(controlClass).toContain('focus-visible:border-accent');
+    expect(controlClass).toContain('focus-visible:not-aria-invalid:border-accent');
     expect(controlClass).toContain('aria-invalid:border-warn');
     expect(controlClass).toContain('placeholder:text-fg-3');
   });
