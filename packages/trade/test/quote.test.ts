@@ -148,6 +148,14 @@ describe('quoteExactIn', () => {
     expect((err as QuoteError).message).toMatch(/^hop 1 /);
   });
 
+  it('throws too_small when a dust input quotes no output at all', async () => {
+    // The pool takes the whole 1 wei of STRK and pays out nothing.
+    const rpc: QuoteRpc = { call: async () => ['0x1', '0x1', '0x0', '0x0', '0x0'] };
+    const err = await quoteExactIn(rpc, ROUTER, routeOf(exactIn), 1n).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuoteError);
+    expect((err as QuoteError).code).toBe('too_small');
+  });
+
   it('rejects malformed Router responses', async () => {
     const route = routeOf(exactIn);
     const amount = BigInt(exactIn.amount);

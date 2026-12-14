@@ -33,6 +33,8 @@ export interface QuoteRpc {
 export type QuoteErrorCode =
   /** The route cannot fill the whole amount: the pools ran out of liquidity in range. */
   | 'insufficient_liquidity'
+  /** The amount is so small that the route pays out nothing. */
+  | 'too_small'
   /** The call reverted; the message carries the revert data. */
   | 'reverted'
   /** The RPC could not be reached or answered with something other than a result. */
@@ -205,7 +207,8 @@ async function callQuote(rpc: QuoteRpc, router: string, calldata: string[]): Pro
 /**
  * The output of selling exactly `amountIn` of the route's first token along `route`, quoted by
  * the Router at the latest block. `quotedAt` is the epoch ms at which the request was sent.
- * Throws `QuoteError` `insufficient_liquidity` when any hop cannot take its whole input.
+ * Throws `QuoteError` `insufficient_liquidity` when any hop cannot take its whole input, and
+ * `too_small` when the output rounds down to nothing.
  */
 export async function quoteExactIn(
   rpc: QuoteRpc,
@@ -228,6 +231,9 @@ export async function quoteExactIn(
     }
     amount = paidOut;
   });
+  if (amount === 0n) {
+    throw new QuoteError('too_small', `${amountIn} is too small: the route pays out nothing`);
+  }
   return { amountOut: amount, quotedAt };
 }
 
