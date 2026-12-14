@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ariaUsd, compareDecimal, formatUsd } from '../../lib/format.ts';
 import { useReducedMotion } from '../../lib/use-reduced-motion.ts';
 import { cx } from './cx.ts';
+import { NumberText } from './NumberText.tsx';
 
 export interface PriceCellProps {
   /** An exact decimal string, such as a USD price from the API. */
@@ -57,7 +58,7 @@ export function PriceCell({
       )}
       <span className="sr-only">{spoken(value)}</span>
       <span aria-hidden="true" className="relative">
-        {format(value)}
+        <NumberText text={format(value)} />
       </span>
     </span>
   );
