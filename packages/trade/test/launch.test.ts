@@ -333,6 +333,19 @@ describe('buildLaunchCalls', () => {
     expect(same).toEqual(calls);
   });
 
+  it('checks maxIn on a dev buy paid in the quote: it must cover the exact amount spent', () => {
+    const pay = (maxIn: bigint) => ({ payToken: STRK, route: [], maxIn });
+    expect(buildLaunchCalls(sepolia, SMOKE_INPUT, pay(2n * WAD))).toEqual(
+      buildLaunchCalls(sepolia, SMOKE_INPUT),
+    );
+    expect(() => buildLaunchCalls(sepolia, SMOKE_INPUT, pay(WAD - 1n))).toThrow(
+      /maxIn .* below the dev buy amount/,
+    );
+    for (const maxIn of [0n, -1n, 1n << 128n]) {
+      expect(() => buildLaunchCalls(sepolia, SMOKE_INPUT, pay(maxIn))).toThrow(/maxIn/);
+    }
+  });
+
   it('launches alone when there is no dev buy', () => {
     const input = valid({ devBuyQuoteAmount: 0n, devBuyMinOut: 0n });
     const calls = buildLaunchCalls(sepolia, input);

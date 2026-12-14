@@ -233,8 +233,9 @@ function launchParamsCalldata(input: LaunchInput): string[] {
  * for a quote the network does not list or a payment that does not fit.
  *
  * - No dev buy: `launcher.launch(params)`.
- * - A dev buy paid in the quote (no `devBuy`, or `devBuy.payToken` is the quote and its route
- *   is empty): `quote.approve(launcher, amount)`, then `launch`.
+ * - A dev buy paid in the quote (no `devBuy`, or `devBuy.payToken` is the quote, with an empty
+ *   route and a `maxIn` that covers the amount): `quote.approve(launcher, amount)`, then
+ *   `launch`.
  * - A dev buy paid in another token: an exact-output swap through the Ekubo Router to exactly
  *   `devBuyQuoteAmount` of the quote, then approve and launch:
  *   1. `payToken.transfer(router, maxIn)`;
@@ -274,11 +275,15 @@ export function buildLaunchCalls(
   if (devBuy === undefined) return [approve, launch];
 
   const payToken = normalizeAddress(devBuy.payToken);
+  checkAmount('maxIn', devBuy.maxIn);
   if (payToken === quote) {
     if (devBuy.route.length > 0) throw new Error('a dev buy paid in the quote needs no route');
+    // The Launcher pulls exactly the dev buy amount, so the spending limit must cover it.
+    if (devBuy.maxIn < amount) {
+      throw new Error(`maxIn ${devBuy.maxIn} is below the dev buy amount ${amount}`);
+    }
     return [approve, launch];
   }
-  checkAmount('maxIn', devBuy.maxIn);
   const hops = normalizeRoute(devBuy.route);
   const first = hops[0];
   const last = hops[hops.length - 1];
