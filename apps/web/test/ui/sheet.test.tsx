@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChipGroup } from '../../components/ui/ChipGroup.tsx';
 import { Sheet } from '../../components/ui/Sheet.tsx';
+import { Tabs } from '../../components/ui/Tabs.tsx';
 import { mockReducedMotion } from './motion.ts';
 
 function Confirm({ onClose }: { onClose?: () => void }) {
@@ -264,5 +265,51 @@ describe('Sheet', () => {
     );
     expect(before.hasAttribute('inert')).toBe(true);
     before.remove();
+  });
+
+  it('takes the stops the browser takes: tabindex -1 skipped, summary and contenteditable kept', () => {
+    restore = mockReducedMotion(true);
+    render(
+      <Sheet open title="Token" onClose={() => {}}>
+        <Tabs
+          label="Token details"
+          items={[
+            { value: 'trades', label: 'Trades', panel: <button type="button">Load more</button> },
+            { value: 'holders', label: 'Holders', panel: 'Holders table' },
+            { value: 'earnings', label: 'Earnings', panel: 'Earnings table' },
+          ]}
+        />
+        <button type="button" tabIndex={-1}>
+          Not a stop
+        </button>
+        <details>
+          <summary>Fee split</summary>
+          Half to the creator.
+        </details>
+        <div contentEditable suppressContentEditableWarning>
+          Note
+        </div>
+      </Sheet>,
+    );
+    const order = ['Close', 'Trades', 'Load more', 'Fee split', 'Note'];
+    const named = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].find(
+        (el) => (el.getAttribute('aria-label') ?? el.textContent) === name,
+      ) as HTMLElement;
+    act(() => named('Close').focus());
+    for (const name of [...order.slice(1), order[0] as string]) {
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' });
+      expect(
+        (document.activeElement as HTMLElement).getAttribute('aria-label') ??
+          document.activeElement?.textContent,
+      ).toBe(name);
+    }
+    for (const name of [...order].reverse()) {
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Tab', shiftKey: true });
+      expect(
+        (document.activeElement as HTMLElement).getAttribute('aria-label') ??
+          document.activeElement?.textContent,
+      ).toBe(name);
+    }
   });
 });

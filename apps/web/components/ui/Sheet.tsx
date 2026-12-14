@@ -28,8 +28,51 @@ export interface SheetProps {
 /** The panel and sheet duration token, in ms: the sheet unmounts once it has slid out. */
 const EXIT_MS = 240;
 
-const FOCUSABLE =
-  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+/** Everything that may be a Tab stop; tabIndexOf decides which ones are. */
+const CANDIDATES =
+  'a, area, button, input, select, textarea, iframe, object, embed, summary, audio, video, [contenteditable], [tabindex]';
+
+/**
+ * An element's place in the Tab order, -1 for none: its tabindex attribute when it has a valid
+ * one, otherwise 0 for what the browser makes tabbable on its own. Worked out here because
+ * tabIndex does not say it reliably: it is 0 for a link without href and a disabled button.
+ */
+function tabIndexOf(el: HTMLElement): number {
+  if ((el as HTMLElement & { disabled?: unknown }).disabled === true) return -1;
+  if (el instanceof HTMLInputElement && el.type === 'hidden') return -1;
+  const attribute = el.getAttribute('tabindex');
+  if (attribute !== null && /^\s*[+-]?\d+\s*$/.test(attribute))
+    return Number.parseInt(attribute, 10);
+  if (el instanceof HTMLAnchorElement || el instanceof HTMLAreaElement) {
+    return el.hasAttribute('href') ? 0 : -1;
+  }
+  if (el instanceof HTMLMediaElement) return el.controls ? 0 : -1;
+  if (el.tagName === 'SUMMARY') {
+    // Only the first summary of a details element is its toggle.
+    const parent = el.parentElement;
+    return parent?.tagName === 'DETAILS' && parent.querySelector(':scope > summary') === el
+      ? 0
+      : -1;
+  }
+  if (
+    el instanceof HTMLButtonElement ||
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLIFrameElement ||
+    el instanceof HTMLObjectElement ||
+    el instanceof HTMLEmbedElement
+  ) {
+    return 0;
+  }
+  // An editing host, not an element inside one.
+  const editable = el.getAttribute('contenteditable');
+  if (editable !== null && editable.toLowerCase() !== 'false') {
+    const host = el.parentElement?.closest('[contenteditable]');
+    return host && host.getAttribute('contenteditable')?.toLowerCase() !== 'false' ? -1 : 0;
+  }
+  return -1;
+}
 
 /**
  * Layers that stay usable above an open sheet, such as the toast: they paint above it, focus may
@@ -48,11 +91,15 @@ function rendered(el: HTMLElement): boolean {
 }
 
 /**
- * The elements Tab stops at inside a container, in order, as the browser takes them: rendered
- * ones only, and one stop per radio group, its checked radio or else its first.
+ * The elements Tab stops at inside a container, in document order, as the browser takes them:
+ * those with a tab index of 0 or more that are rendered and enabled, and one stop per radio
+ * group, its checked radio or else its first. Positive tab indexes are not reordered; the kit
+ * does not use them.
  */
 function tabStops(root: Element): HTMLElement[] {
-  const all = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(rendered);
+  const all = [...root.querySelectorAll<HTMLElement>(CANDIDATES)].filter(
+    (el) => tabIndexOf(el) >= 0 && rendered(el),
+  );
   const radios = new Map<string, HTMLInputElement[]>();
   for (const el of all) {
     if (el instanceof HTMLInputElement && el.type === 'radio' && el.name !== '') {
