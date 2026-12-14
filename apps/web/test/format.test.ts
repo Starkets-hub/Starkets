@@ -156,6 +156,16 @@ describe('formatPct', () => {
     expect(ariaPct('-1.05')).toBe('down 1.05 percent');
     expect(ariaPct('0.000')).toBe('unchanged, 0 percent');
   });
+
+  it('tells screen readers no direction when the display shows none', () => {
+    for (const small of ['0.004', '-0.004', '0.004999']) {
+      expect(formatPct(small)).toBe('0.00%');
+      expect(ariaPct(small), small).toBe('unchanged, less than 0.01 percent');
+    }
+    expect(formatPct('0.005')).toBe('▲ 0.01%');
+    expect(ariaPct('0.005')).toBe('up 0.005 percent');
+    expect(ariaPct('-0.005')).toBe('down 0.005 percent');
+  });
 });
 
 describe('ariaNumber', () => {

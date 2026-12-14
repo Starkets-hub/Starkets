@@ -218,10 +218,15 @@ export function compareDecimal(a: string, b: string): -1 | 0 | 1 {
 /** The full USD decimal for screen readers: "0.000000000001234 US dollars". */
 export const ariaUsd = (decimal: string): string => ariaNumber(decimal, 'US dollars');
 
-/** A percentage change for screen readers: "up 3.2 percent", "down 1.05 percent". */
+/**
+ * A percentage change for screen readers: "up 3.2 percent", "down 1.05 percent", and
+ * "unchanged" when the display shows 0.00%.
+ */
 export function ariaPct(decimal: string): string {
   const value = fromDecimal(decimal);
   const text = plain({ ...value, negative: false });
   if (isZero(value)) return `unchanged, ${text} percent`;
+  // Agrees with formatPct: a change it shows as 0.00%, with no arrow, has no direction here.
+  if (isZero(roundTo(value, 2))) return 'unchanged, less than 0.01 percent';
   return `${value.negative ? 'down' : 'up'} ${text} percent`;
 }
